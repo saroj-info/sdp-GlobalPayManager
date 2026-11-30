@@ -164,7 +164,16 @@ export default function QuoteEditor() {
       setJurisdictionTouched(false);
       setFxTouched(false);
     }
-    setDraft((d) => (d ? { ...d, ...patch } : d));
+    setDraft((d) => {
+      if (!d) return d;
+      const next = { ...d, ...patch };
+      if (patch.costLines) {
+        const ids = new Set(patch.costLines.map(l => l.id));
+        next.costLines = patch.costLines.map(l => ({ ...l, basisCostIds: l.calcType === "flat" ? [] : l.basisCostIds?.filter(id => ids.has(id)) }));
+        next.feeLines = next.feeLines.map(l => ({ ...l, basisCostIds: l.basisCostIds?.filter(id => ids.has(id)) }));
+      }
+      return next;
+    });
   };
   // Picking a comparison currency applies today's cross rate when the provider has it; otherwise the rate is typed by hand.
   const onComparisonChange = (code: string) => {
@@ -189,7 +198,7 @@ export default function QuoteEditor() {
   };
   const reloadCostDefaults = () => {
     setCostLinesTouched(false);
-    if (defaults) setDraft((d) => (d ? { ...d, costLines: defaults.costLines } : d));
+    if (defaults) update({ costLines: defaults.costLines });
   };
   const reloadFeeDefaults = () => {
     setFeeLinesTouched(false);
@@ -286,7 +295,13 @@ export default function QuoteEditor() {
     saveMutation.mutate(draft);
   };
 
-  const handlePdf = () => downloadQuotePdf({ draft, result, countryName });
+  const handlePdf = () => {
+    if (problem) {
+      toast({ title: "Complete the quote details", description: problem, variant: "destructive" });
+      return;
+    }
+    downloadQuotePdf({ draft, result, countryName });
+  };
 
   const dirty = savedPayload != null && JSON.stringify(draftToPayload(draft)) !== savedPayload;
   const converted = !!meta?.convertedContractId;

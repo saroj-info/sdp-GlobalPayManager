@@ -20,6 +20,7 @@
  * (`deriveContractFields`).
  */
 import { z } from "zod";
+import { evaluateCostDependencies, validateCostDependencies } from "./costBasis";
 import {
   COST_CALC_TYPES,
   COST_CALC_TYPE_LABELS,
@@ -75,6 +76,8 @@ export const QUOTE_STATUS_LABELS: Record<QuoteStatus, string> = {
 
 export const QUOTE_RATE_TYPES = ["hourly", "daily", "annual"] as const;
 export type QuoteRateType = (typeof QUOTE_RATE_TYPES)[number];
+export const QUOTE_PRESENTATION_BASES = ["hourly", "daily", "monthly", "annual"] as const;
+export type QuotePresentationBasis = (typeof QUOTE_PRESENTATION_BASES)[number];
 export const QUOTE_RATE_TYPE_LABELS: Record<QuoteRateType, string> = {
   hourly: "Hourly rate",
   daily: "Daily rate",
@@ -184,6 +187,8 @@ export interface QuoteCostLine {
   /** Percent for the percent types; the annual local amount for `flat`. */
   value: number;
   capAmount?: number | null;
+  /** Snapshot IDs of employer costs added to gross pay for this calculation. */
+  basisCostIds?: string[];
   source: QuoteCostLineSource;
   sourceId?: string | null;
   applies: boolean;
@@ -202,6 +207,9 @@ export interface QuoteFeeLine {
   applies: boolean;
   sortOrder: number;
   note?: string | null;
+  /** Missing = legacy behavior, preserved for existing quotes. */
+  calculationBasis?: "legacy" | "gross_pay" | "employer_cost" | "selected_costs";
+  basisCostIds?: string[];
 }
 
 export interface QuoteInput {
@@ -212,6 +220,7 @@ export interface QuoteInput {
   isForClient: boolean;
   sdpIsBillingAgent: boolean;
   rateType: QuoteRateType;
+  presentationBasis?: QuotePresentationBasis;
   /** The worker's gross rate, or the all-inclusive rate when `rateIncludesOnCosts`. */
   rate: number;
   hoursPerWeek: number;
@@ -341,8 +350,20 @@ export function calcCostLineAmount(line: CostCalcInput, base: number): { amount:
  * when a capped line is present. `shortfall` when the flat amounts alone exceed
  * the target (pay is then 0).
  */
-export function solveGrossPay(target: number, lines: CostCalcInput[]): { pay: number; shortfall: boolean } {
+export function solveGrossPay(target: number, lines: (CostCalcInput & { id?: string; basisCostIds?: string[]; applies?: boolean })[]): { pay: number; shortfall: boolean } {
   const t = Number.isFinite(target) && target > 0 ? target : 0;
+  const graphLines = lines.map((l, i) => ({ ...l, id: l.id ?? `cost-${i}` }));
+  if (lines.some(l => l.basisCostIds?.length)) {
+    const cost = (pay: number) => [...evaluateCostDependencies(graphLines, pay).values()].reduce((sum, l) => sum + l.amount, 0);
+    if (cost(0) > t) return { pay: 0, shortfall: true };
+    let lo = 0, hi = t;
+    for (let i = 0; i < 100; i++) {
+      const mid = (lo + hi) / 2;
+      if (mid + cost(mid) > t) hi = mid; else lo = mid;
+    }
+    return { pay: round2((lo + hi) / 2), shortfall: false };
+  }
+  lines = lines.filter(l => l.applies !== false);
   const flats = lines.filter((l) => l.calcType === "flat").reduce((s, l) => s + (Number.isFinite(l.value) ? l.value : 0), 0);
   const remaining = t - flats;
   if (remaining <= 0) return { pay: 0, shortfall: remaining < 0 };
@@ -408,8 +429,9 @@ export function computeQuote(input: QuoteInput, fx: QuoteFx): QuoteResult {
   const applying = sortedLines.filter((l) => l.applies);
 
   const computeLines = (pay: number): { lines: QuoteComputedCostLine[]; statutory: number } => {
+    const amounts = evaluateCostDependencies(sortedLines, pay);
     const lines = sortedLines.map((line) => {
-      const calc = line.applies ? calcCostAmount(line, pay) : { amount: 0, effectiveBase: pay };
+      const calc = amounts.get(line.id)!;
       const annualLocal = round2(calc.amount);
       return {
         ...line,
@@ -425,7 +447,7 @@ export function computeQuote(input: QuoteInput, fx: QuoteFx): QuoteResult {
   let shortfall = false;
   let computed = computeLines(annualPayLocal);
   if (input.rateIncludesOnCosts) {
-    const solved = solveGrossPay(annualEntered, applying);
+    const solved = solveGrossPay(annualEntered, sortedLines);
     shortfall = solved.shortfall;
     annualPayLocal = solved.pay;
     computed = computeLines(annualPayLocal);
@@ -451,7 +473,16 @@ export function computeQuote(input: QuoteInput, fx: QuoteFx): QuoteResult {
           if (usdRate) annualLocal = round2(annualUsd * usdRate);
           else if (annualUsd > 0) feesNeedUsdRate = true;
         } else {
-          annualLocal = round2((feeBaseLocal * (line.rate || 0)) / 100);
+          const basis = line.calculationBasis ?? "legacy";
+          const base = basis === "gross_pay" ? annualPayLocal
+            : basis === "employer_cost" ? annualPayLocal + statutoryLocal
+            : basis === "selected_costs" ? annualPayLocal + (line.basisCostIds ?? []).reduce((sum, id) => {
+              const cost = costLines.find(c => c.id === id);
+              if (!cost) throw new Error("An SDP fee calculation base references a missing cost item.");
+              return sum + (cost.applies ? cost.annual.local : 0);
+            }, 0)
+            : feeBaseLocal;
+          annualLocal = round2((base * (line.rate || 0)) / 100);
         }
       }
       return { ...line, annual: money(annualLocal), monthly: money(annualLocal / 12) };
@@ -514,6 +545,7 @@ export function costItemToCostLine(item: CountryCostItem, sortOrder: number): Qu
     calcType: item.calcType,
     value: Number(item.value) || 0,
     capAmount: item.capAmount != null ? Number(item.capAmount) : null,
+    basisCostIds: [],
     source,
     sourceId: item.id,
     applies: true,
@@ -531,7 +563,15 @@ export function buildDefaultCostLines(args: {
   category: QuoteEngagementCategory;
   jurisdiction: string | null;
 }): QuoteCostLine[] {
-  return costItemsFor(args.items, { category: args.category, jurisdiction: args.jurisdiction }).map((item, idx) => costItemToCostLine(item, idx));
+  const items = costItemsFor(args.items, { category: args.category, jurisdiction: args.jurisdiction });
+  return items.map((item, idx) => ({
+    ...costItemToCostLine(item, idx),
+    basisCostIds: (item.basisCostKeys ?? []).filter(key => items.some(i => i.itemKey === key)).map(key => {
+      const dep = items.find(i => i.itemKey === key);
+      if (!dep) throw new Error(`${item.name}: required base item ${key} is unavailable for this engagement.`);
+      return `${dep.stateProvince ? "jurisdiction" : "country"}:${dep.id}`;
+    }),
+  }));
 }
 
 export function feeDefaultsToLines(rows: Array<Pick<QuoteFeeDefaultInput, "description" | "lineType" | "rate" | "amountUsd" | "paidBy" | "sortOrder"> & { id?: string | null; isActive?: boolean | null }>): QuoteFeeLine[] {
@@ -596,6 +636,7 @@ export function normaliseCostLine(raw: any, idx: number): QuoteCostLine {
     calcType,
     value: Number(raw?.value) || 0,
     capAmount: raw?.capAmount != null && Number.isFinite(Number(raw.capAmount)) ? Number(raw.capAmount) : null,
+    basisCostIds: Array.isArray(raw?.basisCostIds) ? raw.basisCostIds.filter((id: unknown) => typeof id === "string") : [],
     source,
     sourceId: raw?.sourceId ?? null,
     applies: raw?.applies !== false,
@@ -714,12 +755,13 @@ export function fmtFxRate(localPerUnit: number, localCurrency: string, unitCurre
 }
 
 /** "12% of pay", "0.6% up to USD 7,000.00", "AUD 1,200.00 per year". */
-export function describeCostLineBasis(line: Pick<QuoteCostLine, "calcType" | "value" | "capAmount">, currencyCode: string): string {
+export function describeCostLineBasis(line: Pick<QuoteCostLine, "calcType" | "value" | "capAmount" | "basisCostIds">, currencyCode: string): string {
+  const base = line.basisCostIds?.length ? "pay + selected employer costs" : "pay";
   switch (line.calcType) {
     case "percent":
-      return `${fmtQuoteRate(line.value)} of pay`;
+      return `${fmtQuoteRate(line.value)} of ${base}`;
     case "percent_with_cap":
-      return line.capAmount ? `${fmtQuoteRate(line.value)} up to ${fmtQuoteMoney(line.capAmount, currencyCode)}` : `${fmtQuoteRate(line.value)} of pay`;
+      return line.capAmount ? `${fmtQuoteRate(line.value)} of ${base}, capped at ${fmtQuoteMoney(line.capAmount, currencyCode)}` : `${fmtQuoteRate(line.value)} of ${base}`;
     case "flat":
       return `${fmtQuoteMoney(line.value, currencyCode)} per year`;
     default:
@@ -728,9 +770,10 @@ export function describeCostLineBasis(line: Pick<QuoteCostLine, "calcType" | "va
 }
 
 /** "2% of pay", "2% of all-inclusive pay", "USD 399.00 per month". */
-export function describeFeeLineBasis(line: Pick<QuoteFeeLine, "lineType" | "rate" | "amountUsd">, inclusive = false): string {
+export function describeFeeLineBasis(line: Pick<QuoteFeeLine, "lineType" | "rate" | "amountUsd" | "calculationBasis">, inclusive = false): string {
   if (line.lineType === "fixed_amount") return `${fmtQuoteMoney(line.amountUsd || 0, "USD")} per month`;
-  return `${fmtQuoteRate(line.rate || 0)} of ${inclusive ? "all-inclusive pay" : "pay"}`;
+  const base = line.calculationBasis === "gross_pay" ? "gross pay" : line.calculationBasis === "employer_cost" ? "total employer cost before SDP fees" : line.calculationBasis === "selected_costs" ? "gross pay + selected employer costs" : inclusive ? "all-inclusive pay" : "pay";
+  return `${fmtQuoteRate(line.rate || 0)} of ${base}`;
 }
 
 // ─── Zod ─────────────────────────────────────────────────────────────────────
@@ -744,6 +787,7 @@ export const quoteCostLineSchema = z.object({
   calcType: z.enum(QUOTE_CALC_TYPES),
   value: z.number().min(0).max(1e12),
   capAmount: nullableMoney,
+  basisCostIds: z.array(z.string().min(1).max(80)).max(50).optional(),
   source: z.enum(QUOTE_COST_LINE_SOURCES),
   sourceId: z.string().max(120).nullable().optional(),
   applies: z.boolean(),
@@ -761,6 +805,8 @@ export const quoteFeeLineSchema = z
     applies: z.boolean(),
     sortOrder: z.number().int().min(0).max(1000),
     note: z.string().max(300).nullable().optional(),
+    calculationBasis: z.enum(["legacy", "gross_pay", "employer_cost", "selected_costs"]).optional(),
+    basisCostIds: z.array(z.string().min(1).max(80)).max(50).optional(),
   })
   .superRefine((line, ctx) => {
     if (line.lineType === "percentage_of_pay" && line.rate == null) {
@@ -779,6 +825,7 @@ const quoteInputBaseSchema = z.object({
   isForClient: z.boolean(),
   sdpIsBillingAgent: z.boolean(),
   rateType: z.enum(QUOTE_RATE_TYPES),
+  presentationBasis: z.enum(QUOTE_PRESENTATION_BASES).default("monthly"),
   rate: z.number().positive().max(1e9),
   hoursPerWeek: z.number().min(1).max(100),
   daysPerWeek: z.number().int().min(1).max(7),
@@ -790,6 +837,17 @@ const quoteInputBaseSchema = z.object({
 });
 
 function refineQuoteInput(v: z.infer<typeof quoteInputBaseSchema>, ctx: z.RefinementCtx) {
+  const dependencyError = validateCostDependencies(v.costLines);
+  if (dependencyError) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["costLines"], message: dependencyError });
+  const ids = new Set(v.costLines.map(l => l.id));
+  for (const fee of v.feeLines) {
+    if (new Set(fee.basisCostIds ?? []).size !== (fee.basisCostIds ?? []).length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["feeLines"], message: "An SDP fee base cannot include the same cost twice." });
+    }
+    if (fee.calculationBasis === "selected_costs" && fee.basisCostIds?.some(id => !ids.has(id))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["feeLines"], message: "A fee references a missing employer cost." });
+    }
+  }
   const employee = (EMPLOYEE_ENGAGEMENT_TYPE_VALUES as readonly string[]).includes(v.employmentType);
   const contractor = (CONTRACTOR_ENGAGEMENT_TYPE_VALUES as readonly string[]).includes(v.employmentType);
   if (v.engagementCategory === "employment" && !employee) {

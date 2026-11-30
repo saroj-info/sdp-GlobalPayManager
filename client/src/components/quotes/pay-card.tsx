@@ -21,6 +21,7 @@ import {
   type QuoteRateType,
   type QuoteResult,
 } from "@shared/quotes";
+import { QUOTE_PRESENTATION_BASES, QUOTE_PRESENTATION_LABELS, quotePresentationBasis } from "./quotePresentation";
 import { CostLinesTable } from "./cost-lines-table";
 import { MoneyPair } from "./money";
 import { num, type QuoteDraft } from "./quote-draft";
@@ -70,6 +71,10 @@ export function PayCard({
   const cmpRate = num(draft.fxLocalPerComparison);
   const rateInComparison = cmp && cmpRate > 0 ? num(draft.rate) / cmpRate : null;
   const inclusive = draft.rateIncludesOnCosts;
+  const presentationBasis = quotePresentationBasis(draft.presentationBasis ?? "monthly");
+  const showHours = draft.rateType === "hourly" || presentationBasis === "hourly";
+  const showDays = draft.rateType === "daily" || presentationBasis === "daily";
+  const showWeeks = draft.rateType !== "annual" || presentationBasis === "hourly" || presentationBasis === "daily";
   const fieldLabel = "mb-1 block text-xs font-medium text-secondary-600";
   const unit = QUOTE_RATE_UNIT_LABELS[draft.rateType];
   const rateLabel = inclusive
@@ -90,7 +95,23 @@ export function PayCard({
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="grid grid-cols-12 items-end gap-2">
-          <div className="col-span-6 md:col-span-3">
+          <div className="col-span-6 md:col-span-2">
+            <Label htmlFor="quote-presentation-basis" className={fieldLabel}>Quote presentation</Label>
+            <Select
+              value={presentationBasis}
+              onValueChange={(v) => onChange({ presentationBasis: quotePresentationBasis(v) })}
+            >
+              <SelectTrigger id="quote-presentation-basis" className="h-9" data-testid="select-quote-presentation-basis">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {QUOTE_PRESENTATION_BASES.map((basis) => (
+                  <SelectItem key={basis} value={basis}>{QUOTE_PRESENTATION_LABELS[basis]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="col-span-6 md:col-span-2">
             <Label htmlFor="quote-rate-type" className={fieldLabel}>Pay basis</Label>
             <Select value={draft.rateType} onValueChange={(v) => onChange({ rateType: v as QuoteRateType })}>
               <SelectTrigger id="quote-rate-type" className="h-9" data-testid="select-quote-rate-type">
@@ -103,7 +124,7 @@ export function PayCard({
               </SelectContent>
             </Select>
           </div>
-          <div className={cn("col-span-6", cmp ? "md:col-span-3" : "md:col-span-5")}>
+          <div className={cn("col-span-6", cmp ? "md:col-span-3" : "md:col-span-4")}>
             <Label htmlFor="quote-rate" className={fieldLabel}>{rateLabel}</Label>
             <div className="relative">
               <Input
@@ -128,22 +149,38 @@ export function PayCard({
               </div>
             </div>
           )}
-          {draft.rateType !== "annual" && (
-            <>
-              <div className="col-span-3 md:col-span-2">
-                <Label htmlFor="quote-units" className={fieldLabel}>{draft.rateType === "hourly" ? "Hours / week" : "Days / week"}</Label>
+          {showHours && (
+              <div className="col-span-6 md:col-span-2">
+                <Label htmlFor="quote-hours-per-week" className={fieldLabel}>Hours / week</Label>
                 <Input
-                  id="quote-units"
+                  id="quote-hours-per-week"
                   type="number"
-                  step={draft.rateType === "hourly" ? "0.5" : "1"}
+                  step="0.5"
                   min="1"
                   className="h-9 text-right tabular-nums"
-                  value={draft.rateType === "hourly" ? draft.hoursPerWeek : draft.daysPerWeek}
-                  onChange={(e) => onChange(draft.rateType === "hourly" ? { hoursPerWeek: e.target.value } : { daysPerWeek: e.target.value })}
-                  data-testid="input-quote-units-per-week"
+                  value={draft.hoursPerWeek}
+                  onChange={(e) => onChange({ hoursPerWeek: e.target.value })}
+                  data-testid="input-quote-hours-per-week"
                 />
               </div>
-              <div className="col-span-3 md:col-span-2">
+          )}
+          {showDays && (
+              <div className="col-span-6 md:col-span-2">
+                <Label htmlFor="quote-days-per-week" className={fieldLabel}>Days / week</Label>
+                <Input
+                  id="quote-days-per-week"
+                  type="number"
+                  step="1"
+                  min="1"
+                  className="h-9 text-right tabular-nums"
+                  value={draft.daysPerWeek}
+                  onChange={(e) => onChange({ daysPerWeek: e.target.value })}
+                  data-testid="input-quote-days-per-week"
+                />
+              </div>
+          )}
+          {showWeeks && (
+              <div className="col-span-6 md:col-span-2">
                 <Label htmlFor="quote-weeks" className={fieldLabel}>Weeks / year</Label>
                 <Input
                   id="quote-weeks"
@@ -157,7 +194,6 @@ export function PayCard({
                   data-testid="input-quote-weeks-per-year"
                 />
               </div>
-            </>
           )}
         </div>
 

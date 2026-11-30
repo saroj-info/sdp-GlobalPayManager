@@ -56,6 +56,7 @@ export function createCountryCostsService(deps: CountryCostsDeps) {
         calcType: item.calcType,
         value: String(item.value),
         capAmount: item.calcType === "percent_with_cap" && item.capAmount != null ? String(item.capAmount) : null,
+        basisCostKeys: item.calcType === "flat" ? [] : item.basisCostKeys,
         sortOrder: Number.isFinite(item.sortOrder) ? item.sortOrder : idx,
         isActive: item.isActive,
         updatedByUserId: user.id,

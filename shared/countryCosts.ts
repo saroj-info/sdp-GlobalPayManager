@@ -10,6 +10,7 @@
  * set) are added only when that state is picked.
  */
 import { z } from "zod";
+import { evaluateCostDependencies, validateCostDependencies } from "./costBasis";
 
 export const COST_CALC_TYPES = ["percent", "percent_with_cap", "flat"] as const;
 export type CostCalcType = (typeof COST_CALC_TYPES)[number];
@@ -44,6 +45,8 @@ export interface CountryCostItem {
   value: number;
   /** Annual wage cap in the local currency (`percent_with_cap`). */
   capAmount: number | null;
+  /** Stable country item keys added to gross pay when calculating this cost. */
+  basisCostKeys?: string[];
   sortOrder: number;
   isActive: boolean;
 }
@@ -129,6 +132,11 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 /** Employer cost of a gross annual pay against a (pre-filtered) item list — the calculator and the AI estimate use it. */
 export function computeCostBreakdown(items: CountryCostItem[], base: number): CostBreakdown {
   const b = Number.isFinite(base) ? base : 0;
+  const availableKeys = new Set(items.map(item => item.itemKey));
+  const calculated = evaluateCostDependencies(items.map(item => ({
+    ...item, id: item.itemKey, applies: item.isActive,
+    basisCostIds: (item.basisCostKeys ?? []).filter(key => availableKeys.has(key)),
+  })), b);
   const lines = items.map((item) => ({
     id: item.id,
     itemKey: item.itemKey,
@@ -138,7 +146,7 @@ export function computeCostBreakdown(items: CountryCostItem[], base: number): Co
     calcType: item.calcType,
     value: item.value,
     capAmount: item.capAmount,
-    amount: round2(calcCostAmount(item, b).amount),
+    amount: calculated.get(item.itemKey)!.amount,
   }));
   const onCostTotal = round2(lines.reduce((s, l) => s + l.amount, 0));
   return {
@@ -172,12 +180,24 @@ export const countryCostItemSchema = z.object({
   calcType: z.enum(COST_CALC_TYPES),
   value: z.number().min(0).max(1e12),
   capAmount: z.number().min(0).max(1e12).nullable().optional(),
+  basisCostKeys: z.array(z.string().min(1).max(60)).max(80).default([]),
   sortOrder: z.number().int().min(0).max(1000),
   isActive: z.boolean().default(true),
 });
 
 export const saveCountryCostItemsSchema = z.object({
   items: z.array(countryCostItemSchema).max(80),
+}).superRefine(({ items }, ctx) => {
+  const error = validateCostDependencies(items.map(item => ({ ...item, id: item.itemKey, basisCostIds: item.basisCostKeys })));
+  if (error) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["items"], message: error });
+  for (const item of items) {
+    for (const key of item.basisCostKeys) {
+      const dep = items.find(i => i.itemKey === key);
+      if (dep && dep.stateProvince && dep.stateProvince !== item.stateProvince) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["items"], message: `${item.name}: base item ${dep.name} must be country-wide or in the same state.` });
+      }
+    }
+  }
 });
 
 export type SaveCountryCostItemsInput = z.infer<typeof saveCountryCostItemsSchema>;

@@ -69,6 +69,7 @@ export function FeesNotesCard({ draft, result, fx, fxLoading, onChange, onFeeLin
           )}
           <FeeLinesTable
             lines={draft.feeLines}
+            costLines={draft.costLines}
             computed={result.feeLines}
             currency={currency}
             comparisonCurrency={comparisonCurrency}

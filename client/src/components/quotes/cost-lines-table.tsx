@@ -25,6 +25,7 @@ import {
   type QuoteMoney,
 } from "@shared/quotes";
 import { MoneyPair } from "./money";
+import { CostBasisPicker } from "./cost-basis-picker";
 
 export const LINE_ROW_GRID = "grid grid-cols-12 items-end gap-2";
 export const LINE_CELL_LABEL = "mb-1 block whitespace-nowrap text-[11px] font-medium uppercase tracking-wide text-secondary-600";
@@ -192,6 +193,10 @@ export function CostLinesTable({ lines, computed, currency, comparisonCurrency, 
               </div>
             </div>
 
+            {line.calcType !== "flat" && <CostBasisPicker
+              id={line.id} options={lines} selected={line.basisCostIds ?? []}
+              onChange={basisCostIds => patch(line.id, { basisCostIds })}
+            />}
             <div className="mt-1.5 pl-6">
               <AutoGrowTextarea
                 value={line.description ?? ""}

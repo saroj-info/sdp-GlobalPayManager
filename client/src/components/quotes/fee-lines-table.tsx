@@ -20,7 +20,9 @@ import {
   type QuoteFeeLineType,
   type QuoteFeePaidBy,
   type QuoteMoney,
+  type QuoteCostLine,
 } from "@shared/quotes";
+import { CostBasisPicker } from "./cost-basis-picker";
 import { LINE_CELL_LABEL, LINE_ROW_BOX, LINE_ROW_GRID } from "./cost-lines-table";
 import { MoneyPair } from "./money";
 
@@ -37,6 +39,7 @@ interface FeeLinesTableProps {
   subtotal?: QuoteMoney;
   addLabel?: string;
   emptyText?: string;
+  costLines?: QuoteCostLine[];
 }
 
 function numberOrNull(raw: string): number | null {
@@ -56,6 +59,7 @@ export function FeeLinesTable({
   subtotal,
   addLabel = "Add fee line",
   emptyText = "No SDP fee lines.",
+  costLines = [],
 }: FeeLinesTableProps) {
   const isQuote = mode === "quote";
   const sorted = [...lines].sort((a, b) => a.sortOrder - b.sortOrder);
@@ -76,6 +80,7 @@ export function FeeLinesTable({
         applies: true,
         sortOrder: lines.reduce((m, l) => Math.max(m, l.sortOrder), -1) + 1,
         note: null,
+        calculationBasis: "gross_pay",
       },
     ]);
 
@@ -190,6 +195,19 @@ export function FeeLinesTable({
                 </div>
               )}
             </div>
+            {isQuote && !fixed && <div className="mt-2">
+              <Label className={LINE_CELL_LABEL}>Percentage calculation base</Label>
+              <Select value={line.calculationBasis ?? "legacy"} onValueChange={value => patch(line.id, { calculationBasis: value as QuoteFeeLine["calculationBasis"] })}>
+                <SelectTrigger className="h-9 text-sm" data-testid="fee-calculation-basis"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="legacy">Existing behavior — pay, or inclusive package</SelectItem>
+                  <SelectItem value="gross_pay">Gross worker pay</SelectItem>
+                  <SelectItem value="employer_cost">Total employer cost before SDP fees</SelectItem>
+                  <SelectItem value="selected_costs">Gross pay plus selected employer costs</SelectItem>
+                </SelectContent>
+              </Select>
+              {line.calculationBasis === "selected_costs" && <CostBasisPicker id={line.id} options={costLines} selected={line.basisCostIds ?? []} validateGraph={false} onChange={basisCostIds => patch(line.id, { basisCostIds })} />}
+            </div>}
             <Button
               type="button"
               variant="ghost"

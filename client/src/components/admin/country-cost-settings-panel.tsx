@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { CostBasisPicker } from "@/components/quotes/cost-basis-picker";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -121,7 +122,8 @@ export function CountryCostSettingsPanel() {
 
   const change = (next: LocalItem[]) => {
     setDirty(true);
-    setItems(next);
+    const keys = new Set(next.map(i => i.itemKey));
+    setItems(next.map(i => ({ ...i, basisCostKeys: i.calcType === "flat" ? [] : i.basisCostKeys?.filter(key => keys.has(key)) })));
   };
   const patch = (id: string, p: Partial<LocalItem>) => change(items.map((i) => (i.id === id ? { ...i, ...p } : i)));
   const remove = (id: string) => change(items.filter((i) => i.id !== id));
@@ -160,6 +162,7 @@ export function CountryCostSettingsPanel() {
             calcType: i.calcType,
             value: i.value,
             capAmount: i.calcType === "percent_with_cap" ? i.capAmount : null,
+            basisCostKeys: i.calcType === "flat" ? [] : (i.basisCostKeys ?? []),
             sortOrder: idx,
             isActive: i.isActive,
           })),
@@ -299,6 +302,13 @@ export function CountryCostSettingsPanel() {
                 </div>
               </div>
             </div>
+            {item.calcType !== "flat" && <CostBasisPicker
+              id={item.itemKey}
+              disabled={readOnly}
+              options={items.filter(i => !i.stateProvince || i.stateProvince === item.stateProvince).map(i => ({ id: i.itemKey, name: i.name, basisCostIds: i.basisCostKeys }))}
+              selected={item.basisCostKeys ?? []}
+              onChange={basisCostKeys => patch(item.id, { basisCostKeys })}
+            />}
             <div className="mt-1.5">
               <AutoGrowTextarea
                 value={item.description}

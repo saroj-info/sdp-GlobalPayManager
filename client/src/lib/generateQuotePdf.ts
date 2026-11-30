@@ -2,11 +2,11 @@
  * Quote PDF (jsPDF + autotable), same look as generateInvoicePdf.ts: blue header
  * band, Helvetica, striped tables, right-aligned money. Rendered from the
  * editor draft + the shared engine result, so an unsaved quote can be printed.
- * The comparison-currency columns appear only when the quote has one; cost
- * items print their description under the name.
+ * The comparison-currency columns appear only when the quote has one;
+ * concise cost rows link to an explanatory appendix.
  */
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { jsPDF } from 'jspdf';
+import { autoTable } from 'jspdf-autotable';
 import { getEngagementTypeLabel } from '@shared/engagementTypes';
 import {
   QUOTE_BILLING_MODE_LABELS,
@@ -28,6 +28,7 @@ import {
   quoteCandidateName,
 } from '@shared/quotes';
 import { draftFx, type QuoteDraft } from '@/components/quotes/quote-draft';
+import { quoteMoneyInBasis, quotePresentationBasis, quotePresentationDivisor, QUOTE_PRESENTATION_LABELS, QUOTE_PRESENTATION_UNIT_LABELS } from '@/components/quotes/quotePresentation';
 
 export interface QuotePdfInput {
   draft: QuoteDraft;
@@ -63,6 +64,19 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
   const t = result.totals;
   const inclusive = result.inclusive;
   const unit = QUOTE_RATE_UNIT_LABELS[draft.rateType];
+  const presentationBasis = quotePresentationBasis(draft.presentationBasis ?? 'monthly');
+  const presentationLabel = QUOTE_PRESENTATION_LABELS[presentationBasis];
+  const presentationUnit = QUOTE_PRESENTATION_UNIT_LABELS[presentationBasis];
+  const divisor = quotePresentationDivisor(presentationBasis, {
+    hoursPerWeek: Number(draft.hoursPerWeek),
+    daysPerWeek: Number(draft.daysPerWeek),
+    weeksPerYear: Number(draft.weeksPerYear),
+  });
+  const inPresentation = (amount: QuoteMoney) => quoteMoneyInBasis(amount, divisor);
+  const formatPresentation = (amount: QuoteMoney, code: string): string => {
+    const converted = inPresentation(amount);
+    return converted ? num(converted.local, code) : '—';
+  };
 
   // Header band
   doc.setFillColor(BLUE);
@@ -110,6 +124,7 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
     ['Work', QUOTE_WORK_LOCATION_LABELS[draft.isForClient ? 'host_client' : 'internal']],
     ['Billing', QUOTE_BILLING_MODE_LABELS[billingMode]],
     ['Pay basis', payBasis],
+    ['Presentation', `${presentationLabel} ${presentationUnit}`],
   ];
   const colW = (PAGE_W - 28) / 2;
   doc.setFontSize(9);
@@ -136,17 +151,14 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
     footStyles: { fillColor: LIGHT_BLUE, textColor: DARK, fontStyle: 'bold' as const, fontSize: 8 },
     margin: { left: 14, right: 14 },
   };
-  /** Local (and comparison) annual + monthly cells for one money pair. */
-  const moneyCells = (annual: QuoteMoney, monthly: QuoteMoney): string[] =>
+  /** Every row uses the selected client-facing presentation basis. */
+  const moneyCells = (annual: QuoteMoney): string[] =>
     cmp
-      ? [num(annual.local, currency), num(annual.comparison, cmp), num(monthly.local, currency), num(monthly.comparison, cmp)]
-      : [num(annual.local, currency), num(monthly.local, currency)];
-  const moneyHead = cmp
-    ? [`Annual ${currency}`, `Annual ${cmp}`, `Monthly ${currency}`, `Monthly ${cmp}`]
-    : [`Annual ${currency}`, `Monthly ${currency}`];
-  const pair = (annual: number, comparison: number | null | undefined, monthly: number, monthlyComparison: number | null | undefined) =>
-    moneyCells({ local: annual, comparison: comparison ?? null }, { local: monthly, comparison: monthlyComparison ?? null });
-  const itemCell = (name: string, description?: string | null) => (description ? `${name}\n${description}` : name);
+      ? [formatPresentation(annual, currency), inPresentation(annual)?.comparison == null ? '—' : num(inPresentation(annual)!.comparison, cmp)]
+      : [formatPresentation(annual, currency)];
+  const moneyHead = cmp ? [`${presentationLabel} ${currency}`, `${presentationLabel} ${cmp}`] : [`${presentationLabel} ${currency}`];
+  const pair = (annual: number, comparison: number | null | undefined) =>
+    moneyCells({ local: annual, comparison: comparison ?? null });
 
   // Table 1 — pay and statutory costs
   doc.setFontSize(10);
@@ -156,14 +168,20 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
   y += 3;
   const payRows: any[][] = inclusive
     ? [
-        [{ content: 'All-inclusive pay', styles: { fontStyle: 'bold' } }, `${payBasis} · includes the costs below`, ...moneyCells(inclusive.annualTotal, inclusive.monthlyTotal)],
-        ['Gross pay to worker (derived)', draft.rateType !== 'annual' ? `≈ ${fmtQuoteMoney(inclusive.derivedRate.local, currency)} ${unit}` : 'After the statutory and employer costs', ...moneyCells(result.annualPay, result.monthlyPay)],
+        [{ content: 'All-inclusive pay', styles: { fontStyle: 'bold' } }, `${payBasis} · includes the costs below`, ...moneyCells(inclusive.annualTotal)],
+        ['Gross pay to worker (derived)', draft.rateType !== 'annual' ? `≈ ${fmtQuoteMoney(inclusive.derivedRate.local, currency)} ${unit}` : 'After the statutory and employer costs', ...moneyCells(result.annualPay)],
       ]
-    : [['Gross pay', payBasis, ...moneyCells(result.annualPay, result.monthlyPay)]];
+    : [['Gross pay', payBasis, ...moneyCells(result.annualPay)]];
+  const costLineNames = new Map<string, string>();
+  result.costLines.forEach((line) => {
+    const name = line.name || 'Untitled item';
+    costLineNames.set(line.id, name);
+    if (line.sourceId) costLineNames.set(line.sourceId, name);
+  });
   const costRows = printableCostLines(result.costLines).map((l) => [
-    itemCell(l.name || 'Untitled item', l.description),
+    l.name || 'Untitled item',
     describeCostLineBasis(l, currency),
-    ...moneyCells(l.annual, l.monthly),
+    ...moneyCells(l.annual),
   ]);
   autoTable(doc, {
     ...tableBase,
@@ -173,7 +191,7 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
     foot: [[
       'Total employer cost',
       inclusive ? `= the all-inclusive pay · on-costs ${t.onCostPct}% of gross pay` : `On-costs ${t.onCostPct}% of pay`,
-      ...pair(t.local.annual.employerCost, t.comparison?.annual.employerCost, t.local.monthly.employerCost, t.comparison?.monthly.employerCost),
+      ...pair(t.local.annual.employerCost, t.comparison?.annual.employerCost),
     ]],
     columnStyles: cmp ? { 0: { cellWidth: 58 }, 1: { cellWidth: 36 } } : { 0: { cellWidth: 76 }, 1: { cellWidth: 46 } },
     didParseCell: rightAlignMoney(2),
@@ -192,9 +210,9 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
     .filter((l) => l.applies)
     .map((l) => [
       l.description || 'Untitled fee',
-      `${describeFeeLineBasis(l, !!inclusive)}${l.lineType === 'fixed_amount' ? fixedFeeRate : ''}`,
+      `${describeFeeLineBasis(l, !!inclusive)}${l.lineType === 'fixed_amount' ? fixedFeeRate : ''}${l.calculationBasis === 'selected_costs' && l.basisCostIds?.length ? ` (${l.basisCostIds.map(id => costLineNames.get(id) ?? id).join(', ')})` : ''}`,
       draft.isForClient && l.paidBy === 'host_client' ? 'Host client' : 'Business',
-      ...moneyCells(l.annual, l.monthly),
+      ...moneyCells(l.annual),
     ]);
   const feeCols = 3 + moneyHead.length;
   autoTable(doc, {
@@ -206,11 +224,9 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
       'Total SDP fees',
       '',
       '',
-      ...pair(t.local.annual.fees, t.comparison?.annual.fees, t.local.monthly.fees, t.comparison?.monthly.fees),
+      ...pair(t.local.annual.fees, t.comparison?.annual.fees),
     ]],
-    // Fixed widths add up to the first table's (94 mm with a comparison, 122 mm
-    // without), so the money columns of both tables line up and their headers
-    // stay on one line.
+    // Keep the money columns aligned between tables where space permits.
     columnStyles: cmp ? { 0: { cellWidth: 40 }, 1: { cellWidth: 34 }, 2: { cellWidth: 20 } } : { 0: { cellWidth: 56 }, 1: { cellWidth: 44 }, 2: { cellWidth: 22 } },
     didParseCell: rightAlignMoney(3),
   });
@@ -219,20 +235,18 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
   // Totals block
   if (y > PAGE_H - 70) { doc.addPage(); y = 20; }
   const cmpText = (n: number | null | undefined) => (cmp && n != null ? fmtQuoteMoney(n, cmp) : '');
+  const cmpPresentationText = (n: number | null | undefined) => {
+    if (!cmp || n == null || divisor == null) return '';
+    return fmtQuoteMoney(n / divisor, cmp);
+  };
+  const selectedLocal = (n: number) => divisor == null ? '—' : fmtQuoteMoney(n / divisor, currency);
   const totalsLines: Array<[string, string, string, boolean]> = [
-    ['Total employer cost per year', fmtQuoteMoney(t.local.annual.employerCost, currency), cmpText(t.comparison?.annual.employerCost), false],
-    ['SDP fees per year', fmtQuoteMoney(t.local.annual.fees, currency), cmpText(t.comparison?.annual.fees), false],
-    ['Total quote per year', fmtQuoteMoney(t.local.annual.total, currency), cmpText(t.comparison?.annual.total), true],
-    ['Total quote per month', fmtQuoteMoney(t.local.monthly.total, currency), cmpText(t.comparison?.monthly.total), false],
+    [`Total employer cost ${presentationUnit}`, selectedLocal(t.local.annual.employerCost), cmpPresentationText(t.comparison?.annual.employerCost), false],
+    [`SDP fees ${presentationUnit}`, selectedLocal(t.local.annual.fees), cmpPresentationText(t.comparison?.annual.fees), false],
+    [`Total quote ${presentationUnit}`, selectedLocal(t.local.annual.total), cmpPresentationText(t.comparison?.annual.total), true],
+    ['Total quote per year (reference)', fmtQuoteMoney(t.local.annual.total, currency), cmpText(t.comparison?.annual.total), false],
+    ['Total quote per month (reference)', fmtQuoteMoney(t.local.monthly.total, currency), cmpText(t.comparison?.monthly.total), false],
   ];
-  if (result.perUnit) {
-    totalsLines.push([
-      `Loaded cost per ${result.perUnit.unit}`,
-      fmtQuoteMoney(result.perUnit.loadedCost.local, currency),
-      cmpText(result.perUnit.loadedCost.comparison),
-      false,
-    ]);
-  }
   // Three columns (label, local amount, comparison amount) laid out right-to-left
   // from the measured text, so a long label or a large amount can never run into
   // its neighbour. Fixed x offsets overlapped as soon as a quote had a comparison
@@ -276,6 +290,39 @@ export function buildQuotePdf({ draft, result, countryName }: QuotePdfInput): { 
     y += bold ? 7 : 6;
   });
   y += 4;
+
+  const explainedCostLines = printableCostLines(result.costLines);
+  if (explainedCostLines.length) {
+    if (y > PAGE_H - 34) { doc.addPage(); y = 20; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(DARK);
+    doc.text('Cost item explanations', 14, y);
+    y += 6;
+    for (const line of explainedCostLines) {
+      const dependencies = line.basisCostIds?.map((id) => costLineNames.get(id) ?? id) ?? [];
+      const title = line.name || 'Untitled item';
+      const titleLines: string[] = doc.splitTextToSize(title, PAGE_W - 28);
+      const details = [
+        `Basis: ${describeCostLineBasis(line, currency)}`,
+        ...(dependencies.length ? [`Selected cost items: ${dependencies.join(', ')}`] : []),
+        ...(line.calcType !== 'flat' && Number.isFinite(line.effectiveBase) ? [`Effective annual base: ${fmtQuoteMoney(line.effectiveBase, currency)}`] : []),
+        ...(line.description?.trim() ? [`Description: ${line.description.trim()}`] : []),
+      ];
+      const detailLines = details.flatMap((detail) => doc.splitTextToSize(detail, PAGE_W - 34) as string[]);
+      const blockHeight = titleLines.length * 4 + detailLines.length * 4 + 4;
+      if (y + blockHeight > PAGE_H - 18) { doc.addPage(); y = 20; }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.setTextColor(DARK);
+      doc.text(titleLines, 14, y);
+      y += titleLines.length * 4;
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(GRAY);
+      doc.text(detailLines, 18, y);
+      y += detailLines.length * 4 + 4;
+    }
+  }
 
   // Notes
   if (draft.notes.trim()) {

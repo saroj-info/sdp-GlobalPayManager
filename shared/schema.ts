@@ -952,6 +952,7 @@ export const quotes = pgTable("quotes", {
   daysPerWeek: integer("days_per_week").notNull().default(5),
   weeksPerYear: integer("weeks_per_year").notNull().default(52),
   rateIncludesOnCosts: boolean("rate_includes_on_costs").notNull().default(false), // the rate is the all-inclusive amount; gross pay is derived
+  presentationBasis: varchar("presentation_basis", { length: 10 }).notNull().default('monthly'),
   comparisonCurrency: varchar("comparison_currency", { length: 3 }), // second currency shown next to every figure; null = none
   fxLocalPerComparison: decimal("fx_local_per_comparison", { precision: 18, scale: 8 }), // local units per 1 comparison unit
   fxLocalPerUsd: decimal("fx_local_per_usd", { precision: 18, scale: 8 }), // local units per 1 USD — converts the fixed USD fee lines
@@ -1053,6 +1054,7 @@ export const countryCostItems = pgTable("country_cost_items", {
   calcType: costCalcTypeEnum("calc_type").notNull(),
   value: decimal("value", { precision: 10, scale: 4 }).notNull(), // percent, or the annual local amount for flat
   capAmount: decimal("cap_amount", { precision: 14, scale: 2 }), // percent_with_cap: annual wage cap, local currency
+  basisCostKeys: text("basis_cost_keys").array().notNull().default([]),
   sortOrder: integer("sort_order").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   updatedByUserId: varchar("updated_by_user_id").references(() => users.id),

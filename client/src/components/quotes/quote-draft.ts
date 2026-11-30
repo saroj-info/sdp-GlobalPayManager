@@ -41,6 +41,7 @@ export interface QuoteDraft {
   isForClient: boolean;
   sdpIsBillingAgent: boolean;
   rateType: QuoteRateType;
+  presentationBasis: "hourly" | "daily" | "monthly" | "annual";
   rate: string;
   hoursPerWeek: string;
   daysPerWeek: string;
@@ -89,6 +90,7 @@ export function emptyDraft(args: { countryId: string; currency: string }): Quote
     isForClient: false,
     sdpIsBillingAgent: false,
     rateType: "annual",
+    presentationBasis: "monthly",
     rate: "",
     hoursPerWeek: String(DEFAULT_HOURS_PER_WEEK),
     daysPerWeek: String(DEFAULT_DAYS_PER_WEEK),
@@ -136,10 +138,11 @@ export function draftToInput(draft: QuoteDraft): QuoteInput {
     isForClient: draft.isForClient,
     sdpIsBillingAgent: draft.isForClient ? draft.sdpIsBillingAgent : false,
     rateType: draft.rateType,
+    presentationBasis: draft.presentationBasis,
     rate: num(draft.rate),
-    hoursPerWeek: num(draft.hoursPerWeek, DEFAULT_HOURS_PER_WEEK),
-    daysPerWeek: num(draft.daysPerWeek, DEFAULT_DAYS_PER_WEEK),
-    weeksPerYear: num(draft.weeksPerYear, DEFAULT_WEEKS_PER_YEAR),
+    hoursPerWeek: num(draft.hoursPerWeek),
+    daysPerWeek: num(draft.daysPerWeek),
+    weeksPerYear: num(draft.weeksPerYear),
     jurisdiction: draft.jurisdiction || null,
     rateIncludesOnCosts: draft.rateIncludesOnCosts,
     costLines: draft.costLines,
@@ -179,6 +182,7 @@ export function quoteRowToDraft(row: QuoteDraftSource): QuoteDraft {
     isForClient: q.isForClient,
     sdpIsBillingAgent: q.sdpIsBillingAgent,
     rateType: q.rateType as QuoteRateType,
+    presentationBasis: (["hourly", "daily", "monthly", "annual"].includes(q.presentationBasis) ? q.presentationBasis : "monthly") as QuoteDraft["presentationBasis"],
     rate: String(num(q.rate)),
     hoursPerWeek: String(num(q.hoursPerWeek, DEFAULT_HOURS_PER_WEEK)),
     daysPerWeek: String(q.daysPerWeek ?? DEFAULT_DAYS_PER_WEEK),
@@ -248,9 +252,9 @@ export function draftProblem(draft: QuoteDraft): string | null {
   if (fixedFee && needsSeparateUsdRate(draft) && !(num(draft.fxLocalPerUsd) > 0)) {
     return "Enter the USD exchange rate used for the fixed SDP fees.";
   }
-  if (draft.rateType === "hourly" && !(num(draft.hoursPerWeek) > 0)) return "Enter hours per week.";
-  if (draft.rateType === "daily" && !(num(draft.daysPerWeek) > 0)) return "Enter days per week.";
-  if (draft.rateType !== "annual" && !(num(draft.weeksPerYear) > 0)) return "Enter weeks per year.";
+  if ((draft.rateType === "hourly" || draft.presentationBasis === "hourly") && !(num(draft.hoursPerWeek) > 0)) return "Enter hours per week.";
+  if ((draft.rateType === "daily" || draft.presentationBasis === "daily") && !(num(draft.daysPerWeek) > 0)) return "Enter days per week.";
+  if ((draft.rateType !== "annual" || draft.presentationBasis === "hourly" || draft.presentationBasis === "daily") && !(num(draft.weeksPerYear) > 0)) return "Enter weeks per year.";
   if (draft.costLines.some((l) => !l.name.trim())) return "Every cost item needs a name.";
   if (draft.feeLines.some((l) => !l.description.trim())) return "Every fee line needs a description.";
   return null;

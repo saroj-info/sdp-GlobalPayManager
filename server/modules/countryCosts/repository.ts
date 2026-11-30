@@ -31,6 +31,7 @@ export function toCostItem(row: CountryCostItemRow): CountryCostItem {
     calcType: row.calcType as CostCalcType,
     value: Number(row.value) || 0,
     capAmount: row.capAmount != null ? Number(row.capAmount) : null,
+    basisCostKeys: row.basisCostKeys ?? [],
     sortOrder: row.sortOrder,
     isActive: row.isActive !== false,
   };
