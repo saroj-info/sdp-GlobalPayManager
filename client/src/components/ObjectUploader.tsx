@@ -11,6 +11,8 @@ interface ObjectUploaderProps {
   }>;
   onComplete?: (result: any) => void;
   buttonClassName?: string;
+  /** File picker filter, e.g. ".pdf,image/png". Any file when omitted. */
+  accept?: string;
   children: ReactNode;
 }
 
@@ -26,6 +28,7 @@ export function ObjectUploader({
   onGetUploadParameters,
   onComplete,
   buttonClassName,
+  accept = "*/*",
   children,
 }: ObjectUploaderProps) {
   const [isUploading, setIsUploading] = useState(false);
@@ -57,7 +60,7 @@ export function ObjectUploader({
 
       if (response.ok) {
         onComplete?.({
-          successful: [{ uploadURL: url }],
+          successful: [{ uploadURL: url, name: file.name, type: file.type, size: file.size }],
         });
       } else {
         throw new Error('Upload failed');
@@ -91,7 +94,7 @@ export function ObjectUploader({
         type="file"
         style={{ display: 'none' }}
         onChange={handleFileUpload}
-        accept="*/*"
+        accept={accept}
       />
     </>
   );

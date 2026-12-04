@@ -1,4 +1,5 @@
 import {
+  businessEntities,
   users,
   businesses,
   countries,
@@ -385,7 +386,7 @@ export interface IStorage {
   
   // Payslip operations for SDP internal users
   getPayslipsByWorker(workerId: string): Promise<(Payslip & { worker: Worker & { country: Country }; business: Business; uploadedByUser: User })[]>;
-  getPayslipsByBusiness(businessId: string): Promise<(Payslip & { worker: Worker; uploadedByUser: User })[]>;
+  getPayslipsByBusiness(businessId: string): Promise<(Payslip & { worker: Worker & { country: Country }; business: Business; uploadedByUser: User })[]>;
   getPayslipsByCountries(countryIds: string[]): Promise<(Payslip & { worker: Worker & { country: Country }; business: Business; uploadedByUser: User })[]>;
   createPayslip(payslip: InsertPayslip): Promise<Payslip>;
   getPayslipById(id: string): Promise<Payslip | undefined>;
@@ -2648,15 +2649,24 @@ export class DatabaseStorage implements IStorage {
       })));
   }
 
-  async getPayslipsByBusiness(businessId: string): Promise<(Payslip & { worker: Worker; uploadedByUser: User })[]> {
+  async getPayslipsByBusiness(businessId: string): Promise<(Payslip & { worker: Worker & { country: Country }; business: Business; uploadedByUser: User })[]> {
+    // Same enriched shape as getPayslipsByWorker / getPayslipsByCountries so the
+    // business view of /payslips reuses the same table and details modal.
     return await db
       .select()
       .from(payslips)
       .leftJoin(workers, eq(payslips.workerId, workers.id))
+      .leftJoin(countries, eq(workers.countryId, countries.id))
+      .leftJoin(businesses, eq(payslips.businessId, businesses.id))
       .leftJoin(users, eq(payslips.uploadedBy, users.id))
       .where(eq(payslips.businessId, businessId))
       .orderBy(desc(payslips.createdAt))
-      .then(rows => rows.map(row => ({ ...row.payslips, worker: row.workers!, uploadedByUser: row.users! })));
+      .then(rows => rows.map(row => ({
+        ...row.payslips,
+        worker: { ...row.workers!, country: row.countries! },
+        business: row.businesses!,
+        uploadedByUser: row.users!,
+      })));
   }
 
   async getPayslipsByCountries(countryIds: string[]): Promise<(Payslip & { worker: Worker & { country: Country }; business: Business; uploadedByUser: User })[]> {
@@ -3061,11 +3071,52 @@ export class DatabaseStorage implements IStorage {
       throw new Error('Template, business, or worker not found');
     }
 
-    // Get country data for business location (for SDP entity details)
-    const country = await this.getCountryById(business.accessibleCountries?.[0] || 'us');
+    // Employer (who the contract names as the employing entity). From the saved
+    // contract when there is one, else from the caller's draft fields. SDP:
+    // its entity in `sdpEntityId ?? countryId` (falls back to the business's
+    // first country for a draft with no country). Own entity (SaaS): the
+    // business's `business_entities` row. The {{sdpEntity*}} variables resolve
+    // to whichever applies, so existing templates work unchanged.
+    let employerSource: any = contractData || {};
+    if (contractData?.contractId) {
+      const saved = await this.getContract(String(contractData.contractId));
+      if (saved) employerSource = saved;
+    }
+    const country = await this.getCountryById(
+      employerSource.sdpEntityId || employerSource.countryId || business.accessibleCountries?.[0] || 'us',
+    );
     if (!country) {
       throw new Error('Country data not found');
     }
+    let ownEntity: typeof businessEntities.$inferSelect | undefined;
+    if (employerSource.employerType === 'business_entity' && employerSource.businessEntityId) {
+      const [row] = await db.select().from(businessEntities)
+        .where(eq(businessEntities.id, String(employerSource.businessEntityId))).limit(1);
+      if (row && row.businessId === businessId) ownEntity = row;
+    }
+    const sdpCountryAddress = `${country.streetAddress || ''}, ${country.city || ''}, ${country.stateProvince || ''} ${country.postalCode || ''}`.trim().replace(/^,\s*|,\s*$/g, '');
+    const employer = ownEntity
+      ? {
+          // The business itself (its approved request; profile snapshot + bank details).
+          name: ownEntity.legalName,
+          registrationNumber: ownEntity.registrationNumber || '',
+          address: ownEntity.address || '',
+          taxId: ownEntity.taxIdentificationNumber || '',
+          vatNumber: '',
+          phone: '', email: '',
+          bankName: ownEntity.bankName || '', bankAccount: ownEntity.bankAccountNumber || ownEntity.iban || '',
+          swiftCode: ownEntity.swiftBicCode || '',
+        }
+      : {
+          name: country.companyName,
+          registrationNumber: country.companyRegistrationNumber || '',
+          address: sdpCountryAddress,
+          taxId: country.taxIdentificationNumber || '',
+          vatNumber: country.vatGstRegistrationNumber || '',
+          phone: country.phoneNumber || '', email: country.email || '',
+          bankName: country.bankName || '', bankAccount: country.bankAccountNumber || '',
+          swiftCode: country.swiftBicCode || '',
+        };
 
     // Format notice period
     let noticePeriod = '';
@@ -3190,7 +3241,7 @@ ${lines.map(line => `    <tr>
     // Pre-compute reusable strings
     const contractorFullName = `${worker.firstName} ${worker.lastName}`;
     const contractorAddressStr = `${worker.streetAddress || ''}, ${worker.suburb || ''}, ${worker.state || ''} ${worker.postcode || ''}`.trim().replace(/^,\s*|,\s*$/g, '');
-    const sdpAddressStr = `${(country as any).streetAddress || ''}, ${(country as any).city || ''}, ${(country as any).stateProvince || ''} ${(country as any).postalCode || ''}`.trim().replace(/^,\s*|,\s*$/g, '');
+    const sdpAddressStr = employer.address;
     const dob = (worker as any).dateOfBirth ? new Date((worker as any).dateOfBirth).toLocaleDateString() : '';
 
     // Merge all template variables
@@ -3292,22 +3343,29 @@ ${lines.map(line => `    <tr>
       commission: commission,
       allowance: allowance,
 
-      // SDP Entity details (from country where business operates) - canonical
-      sdpEntityName: country.companyName,
-      sdpRegistrationNumber: country.companyRegistrationNumber || '',
+      // Employer details (SDP's entity, or the business's own entity in SaaS
+      // mode) - canonical. Names keep the historical sdp* prefix.
+      sdpEntityName: employer.name,
+      sdpRegistrationNumber: employer.registrationNumber,
       sdpAddress: sdpAddressStr,
-      sdpTaxId: (country as any).taxIdentificationNumber || '',
+      sdpTaxId: employer.taxId,
       sdpCountry: country.name,
 
-      // SDP Entity aliases (match Variable Helper UI labels)
+      // Aliases (match Variable Helper UI labels)
       sdpEntityAddress: sdpAddressStr,
-      sdpEntityTaxId: (country as any).taxIdentificationNumber || '',
-      sdpEntityVatNumber: (country as any).vatGstRegistrationNumber || '',
-      sdpEntityPhone: (country as any).phoneNumber || '',
-      sdpEntityEmail: (country as any).email || '',
-      sdpEntityBankName: (country as any).bankName || '',
-      sdpEntityBankAccount: (country as any).bankAccountNumber || '',
-      sdpEntitySwiftCode: (country as any).swiftBicCode || '',
+      sdpEntityTaxId: employer.taxId,
+      sdpEntityVatNumber: employer.vatNumber,
+      sdpEntityPhone: employer.phone,
+      sdpEntityEmail: employer.email,
+      sdpEntityBankName: employer.bankName,
+      sdpEntityBankAccount: employer.bankAccount,
+      sdpEntitySwiftCode: employer.swiftCode,
+
+      // Neutral employer names, same values
+      employerName: employer.name,
+      employerAddress: sdpAddressStr,
+      employerTaxId: employer.taxId,
+      employerRegistrationNumber: employer.registrationNumber,
 
       // Legal jurisdiction (default to business country, can be overridden)
       governingLaw: contractData.governingLaw || `the laws of ${country.name}`,
@@ -3356,8 +3414,8 @@ ${variables.endDate ? `**End Date:** ${variables.endDate}` : '**Duration:** Ongo
 
 ${variables.noticePeriod ? `**Notice Period:** ${variables.noticePeriod}` : ''}
 
-**SDP Entity:** ${variables.sdpEntityName}
-${variables.sdpAddress ? `**SDP Address:** ${variables.sdpAddress}` : ''}
+**${ownEntity ? 'Employer' : 'SDP Entity'}:** ${variables.sdpEntityName}
+${variables.sdpAddress ? `**${ownEntity ? 'Employer' : 'SDP'} Address:** ${variables.sdpAddress}` : ''}
 ${variables.sdpCountry ? `**Jurisdiction:** ${variables.sdpCountry}` : ''}
 
 ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remunerationLines}` : ''}
@@ -3503,6 +3561,9 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
         invoiceNumber: sdpInvoices.invoiceNumber,
         sdpEntity: countries.companyName,
         businessName: businesses.name,
+        // SaaS (business's own entity employs the worker) vs PaaS (SDP is the employer),
+        // from the invoice's contract; invoices with no contract count as SDP.
+        employerMode: sql<string>`coalesce((select c.employer_type from contracts c where c.id = ${sdpInvoices.contractId}), 'sdp')`,
         serviceType: sdpInvoices.serviceType,
         invoiceDate: sdpInvoices.invoiceDate,
         dueDate: sdpInvoices.dueDate,
@@ -3578,7 +3639,9 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
         id: payslips.id,
         workerName: sql`CONCAT(${workers.firstName}, ' ', ${workers.lastName})`.as('workerName'),
         businessName: businesses.name,
-        sdpEntity: countries.companyName,
+        // Issuer: the business's own entity when it issued the payslip, else SDP's entity.
+        sdpEntity: sql<string>`coalesce((select be.legal_name from business_entities be where be.id = ${payslips.businessEntityId}), ${countries.companyName})`,
+        employerMode: sql<string>`case when ${payslips.businessEntityId} is not null then 'business_entity' else 'sdp' end`,
         payDate: payslips.payDate,
         payPeriodStart: payslips.payPeriodStart,
         payPeriodEnd: payslips.payPeriodEnd,

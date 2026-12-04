@@ -11,6 +11,7 @@
  * Always invoke these AFTER pagination so we enrich the page slice only.
  */
 
+import { businessEntitiesService } from "../businessEntities";
 import { storage } from "../../storage";
 import { getDerivedContractStatus } from "@shared/contractHelpers";
 import { fetchContractLinkSummaries, fetchRenewalsOf } from "./repository";
@@ -162,4 +163,17 @@ export async function addRenewalLinksToContracts<
     renewedFrom: c.renewedFromContractId ? sourceById.get(c.renewedFromContractId) ?? null : null,
     renewals: renewalsBySource.get(c.id) ?? [],
   }));
+}
+
+/**
+ * Attaches `employer: { kind: 'sdp' | 'business_entity', name }` (who employs
+ * the worker: SDP's entity for the country, or the business's own entity).
+ * Two queries per page.
+ */
+export async function addEmployerToContracts<T extends Record<string, any> & { id: string }>(
+  items: T[],
+): Promise<(T & { employer: { kind: "sdp" | "business_entity"; name: string | null } })[]> {
+  if (items.length === 0) return items as any;
+  const labels = await businessEntitiesService.employerLabelsFor(items as any);
+  return items.map((c) => ({ ...c, employer: labels.get(c.id) ?? { kind: "sdp" as const, name: null } }));
 }

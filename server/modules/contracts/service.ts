@@ -19,6 +19,7 @@ import {
   addRateLinesToContracts,
   addRemunerationLinesToContracts,
   addRenewalLinksToContracts,
+  addEmployerToContracts,
 } from "./enrichment";
 import type { AuthUser, ContractListQuery, ListContractsResult } from "./types";
 
@@ -45,6 +46,7 @@ export async function listContracts(user: AuthUser, query: ContractListQuery): P
   // Enrich the page slice.
   items = await addDerivedStatusToContracts(items);
   items = await addRenewalLinksToContracts(items);
+  items = await addEmployerToContracts(items);
   items = await addRemunerationLinesToContracts(items, user.userType);
   items = await addRateLinesToContracts(items);
   if (user.userType === "sdp_internal") {

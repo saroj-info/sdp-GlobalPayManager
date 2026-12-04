@@ -28,6 +28,7 @@ import QuoteEditor from "@/pages/quote-editor";
 import UserManagement from "@/pages/user-management";
 import BusinessUsers from "@/pages/business-users";
 import SdpBusinesses from "@/pages/sdp-businesses";
+import EmployingEntities from "@/pages/employing-entities";
 import CountryManagement from "@/pages/country-management";
 import AiSettings from "@/pages/ai-settings";
 import Resources from "@/pages/resources";
@@ -214,6 +215,10 @@ function Router() {
       <Route path="/business-users" component={() => {
         if (!authReady) return <AuthLoadingSkeleton />;
         return <AuthenticatedLayout><BusinessUsers /></AuthenticatedLayout>;
+      }} />
+      <Route path="/employing-entities" component={() => {
+        if (!authReady) return <AuthLoadingSkeleton />;
+        return <AuthenticatedLayout><EmployingEntities /></AuthenticatedLayout>;
       }} />
       <Route path="/sdp-businesses" component={() => {
         if (!authReady) return <AuthLoadingSkeleton />;

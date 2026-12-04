@@ -273,7 +273,15 @@ export default function SignContract() {
                         </div>
                       </div>
                     )}
-                    {c.sdpEntity?.name && (
+                    {c.employer?.name ? (
+                      <div>
+                        <Label className="text-sm font-medium text-gray-500">Employer</Label>
+                        <div className="flex items-center mt-1" data-testid="text-signing-employer">
+                          <Globe className="h-4 w-4 mr-2 text-gray-400" />
+                          <span className="font-medium">{c.employer.name}</span>
+                        </div>
+                      </div>
+                    ) : c.sdpEntity?.name && (
                       <div>
                         <Label className="text-sm font-medium text-gray-500">SDP Entity</Label>
                         <div className="flex items-center mt-1">

@@ -127,7 +127,13 @@ async function runAutoInvoiceForApproval(args: {
     return;
   }
 
-  const billingMode = contract.billingMode || (contract.invoiceCustomer ? "invoice_through_platform" : null);
+  let billingMode = contract.billingMode || (contract.invoiceCustomer ? "invoice_through_platform" : null);
+  // SDP cannot be billing agent for another company's employee (refused at
+  // contract save; this only catches older or hand-edited rows).
+  if (billingMode === "invoice_through_platform" && contract.employerType === "business_entity") {
+    console.warn(`[invoice] contract ${contract.id}: own entity with invoice_through_platform, invoicing separately instead`);
+    billingMode = "invoice_separately";
+  }
   if (!billingMode) {
     console.log(`[invoice] skipping auto-invoice — contract ${contract.id} has no billingMode`);
     return;
@@ -252,6 +258,7 @@ async function buildBillingSnapshot(args: {
     workerCostLineItems,
     businessBillingLines: businessBillingLines as any,
     percentageBase,
+    ownEntity: contract.employerType === "business_entity",
   });
 
   const invoiceDate = new Date();
@@ -272,6 +279,7 @@ async function buildBillingSnapshot(args: {
     billingMode,
     rateType,
     clientBillingType,
+    ownEntity: contract.employerType === "business_entity",
   };
 
   console.log(

@@ -24,7 +24,7 @@ const TEMPLATE_VARIABLES: VariableGroup[] = [
     icon: Landmark,
     description: 'Information about the SDP entity in the country of work',
     variables: [
-      { name: 'sdpEntityName', description: 'Legal name of SDP entity', example: 'SDP SOLUTIONS LTD' },
+      { name: 'sdpEntityName', description: "Legal name of the employer: SDP's entity, or the business's own entity when it employs the worker", example: 'SDP SOLUTIONS LTD' },
       { name: 'sdpEntityAddress', description: 'Full business address of SDP entity', example: '123 Business Street, Auckland, New Zealand' },
       { name: 'sdpEntityTaxId', description: 'Tax identification number', example: '123-456-789' },
       { name: 'sdpEntityVatNumber', description: 'VAT/GST registration number', example: 'GB123456789' },
@@ -33,6 +33,10 @@ const TEMPLATE_VARIABLES: VariableGroup[] = [
       { name: 'sdpEntityBankName', description: 'Bank name for payments', example: 'ANZ Bank' },
       { name: 'sdpEntityBankAccount', description: 'Bank account number', example: '12-3456-7890123-00' },
       { name: 'sdpEntitySwiftCode', description: 'SWIFT/BIC code for international transfers', example: 'ANZBAU3M' },
+      { name: 'employerName', description: 'Employer legal name (same as sdpEntityName)', example: 'Acme Pty Ltd' },
+      { name: 'employerAddress', description: 'Employer address (same as sdpEntityAddress)', example: '1 George St, Sydney NSW 2000' },
+      { name: 'employerTaxId', description: 'Employer tax ID (same as sdpEntityTaxId)', example: '12 345 678 901' },
+      { name: 'employerRegistrationNumber', description: 'Employer registration number', example: 'ACN 123 456 789' },
     ],
   },
   {

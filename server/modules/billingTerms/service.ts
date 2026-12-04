@@ -16,6 +16,7 @@ import {
 } from "@shared/billingTerms";
 import type { BillingTermsVersion, Business, Country, ContractBillingTermsAcceptance } from "@shared/schema";
 import { storage } from "../../storage";
+import { isUploadOwnedBy } from "../../uploadClaims";
 import { repository, type BillingTermsRepository } from "./repository";
 import type { AcceptanceContext, AcceptanceRow, RenderedTerms, Result, ValidatedAcceptance } from "./types";
 
@@ -23,6 +24,8 @@ export interface BillingTermsDeps {
   repo: BillingTermsRepository;
   getBusinessById(id: string): Promise<Business | undefined>;
   getCountryById(id: string): Promise<Country | undefined>;
+  /** The uploaded object at `path` was claimed by `userId` (server/uploadClaims.ts). */
+  isUploadOwnedBy(path: string, userId: string): Promise<boolean>;
   now?: () => Date;
 }
 
@@ -82,7 +85,7 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
    * caller's role. A missing payload is a *skip*: allowed, returns `data: null`
    * (the contract saves and shows a pending reminder until accepted later).
    */
-  async function validateAcceptance(acceptanceRaw: unknown, callerUserType: string): Promise<Result<ValidatedAcceptance | null>> {
+  async function validateAcceptance(acceptanceRaw: unknown, callerUserType: string, callerUserId: string | null | undefined): Promise<Result<ValidatedAcceptance | null>> {
     if (acceptanceRaw === undefined || acceptanceRaw === null) return { ok: true, data: null };
 
     const published = await deps.repo.getPublishedVersion();
@@ -104,6 +107,10 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
     if (input.termsVersionId !== published.id) {
       return fail(409, "SDP's billing terms were updated. Please review and accept the current version.", 'BILLING_TERMS_OUTDATED', extra);
     }
+    // The signed copy must be a file the caller uploaded (server/uploadClaims.ts).
+    if (input.signedDocumentPath && !(callerUserId && await deps.isUploadOwnedBy(input.signedDocumentPath, callerUserId))) {
+      return fail(400, "The signed copy could not be attached. Upload it again.", 'BILLING_TERMS_INVALID');
+    }
     return { ok: true, data: { input, version: published } };
   }
 
@@ -112,9 +119,10 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
     isForClient: boolean | null | undefined;
     acceptanceRaw: unknown;
     callerUserType: string;
+    callerUserId: string | null | undefined;
   }): Promise<Result<ValidatedAcceptance | null>> {
     if (!requiresBillingTerms(args.billingMode, args.isForClient)) return { ok: true, data: null };
-    return validateAcceptance(args.acceptanceRaw, args.callerUserType);
+    return validateAcceptance(args.acceptanceRaw, args.callerUserType, args.callerUserId);
   }
 
   /**
@@ -128,6 +136,7 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
     after: { billingMode?: string | null; isForClient?: boolean | null };
     acceptanceRaw: unknown;
     callerUserType: string;
+    callerUserId: string | null | undefined;
   }): Promise<Result<ValidatedAcceptance | null>> {
     if (args.acceptanceRaw === undefined || args.acceptanceRaw === null) return { ok: true, data: null };
     const afterMode = args.after.billingMode === undefined ? args.before.billingMode : args.after.billingMode;
@@ -135,7 +144,7 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
     if (!requiresBillingTerms(afterMode, afterIsForClient)) {
       return fail(400, "This contract's billing option does not use SDP's billing terms.", 'BILLING_TERMS_INVALID');
     }
-    return validateAcceptance(args.acceptanceRaw, args.callerUserType);
+    return validateAcceptance(args.acceptanceRaw, args.callerUserType, args.callerUserId);
   }
 
   /**
@@ -160,7 +169,7 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
     if (args.acceptanceRaw === undefined || args.acceptanceRaw === null) {
       return fail(400, "An acceptance is required.", 'BILLING_TERMS_INVALID');
     }
-    const validated = await validateAcceptance(args.acceptanceRaw, args.callerUserType);
+    const validated = await validateAcceptance(args.acceptanceRaw, args.callerUserType, args.callerUserId);
     if (!validated.ok) return validated;
     await recordBillingTermsAcceptance(validated.data!, {
       contractId: contract.id,
@@ -332,6 +341,7 @@ export const billingTermsService = createBillingTermsService({
   repo: repository,
   getBusinessById: (id) => storage.getBusinessById(id),
   getCountryById: (id) => storage.getCountryById(id),
+  isUploadOwnedBy,
 });
 
 export const {

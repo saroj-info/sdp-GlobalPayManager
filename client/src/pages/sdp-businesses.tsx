@@ -12,6 +12,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ViewWorkerModal } from "@/components/modals/view-worker-modal";
 import { BusinessDetailsDialog } from "@/components/modals/business-details-dialog";
 import { BusinessLogoUploader } from "@/components/business/business-logo-uploader";
+import { EmployingEntityRequest } from "@/components/business/employing-entity-request";
 import {
   describeMissingBusinessDetails,
   getBusinessNumberLabels,
@@ -424,6 +425,12 @@ export default function SdpBusinessesPage() {
                 <p className="mt-2 text-xs text-secondary-500">
                   Shown to the business and its workers in place of the SDP Global Pay logo.
                 </p>
+              </div>
+            )}
+            {selectedIsEditable && (
+              <div className="border-t pt-4" data-testid="section-sdp-business-entities">
+                {/* key: a fresh form per business (bank inputs are local state). */}
+                <EmployingEntityRequest key={selectedBusiness.id} businessId={selectedBusiness.id} />
               </div>
             )}
           </CardContent>

@@ -32,6 +32,7 @@ import { ContractRenewalDialog } from "@/components/modals/contract-renewal-dial
 import { ContractExtendDialog } from "@/components/modals/contract-extend-dialog";
 import { DeleteContractDialog } from "@/components/modals/delete-contract-dialog";
 import { canUseContractActions, HOST_CLIENT_CONFIRMATION_LABELS, type HostClientConfirmationStatus } from "@shared/contractLifecycle";
+import { EMPLOYER_TYPE_BADGE, EMPLOYER_TYPE_LABEL, normaliseEmployerType } from "@shared/employerEntity";
 
 interface ContractInstance {
   id: string;
@@ -113,9 +114,20 @@ function ContractLifecyclePills({ contract, userType }: { contract: any; userTyp
   const renewedFrom = contract?.renewedFrom;
   const showConfirmation = !!status && !!contract?.isForClient && userType !== 'worker';
   const isAcknowledgment = contract?.signingMode === 'acknowledgment';
-  if (!showConfirmation && !renewedFrom && renewals.length === 0 && !isAcknowledgment) return null;
+  // Business-owned entity (SaaS): the business employs the worker, not SDP.
+  const isOwnEntity = contract?.employerType === 'business_entity';
+  if (!showConfirmation && !renewedFrom && renewals.length === 0 && !isAcknowledgment && !isOwnEntity) return null;
   return (
     <>
+      {isOwnEntity && (
+        <span
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5"
+          title={`Employed by the business's own entity${contract?.employer?.name ? `: ${contract.employer.name}` : ''} (SDP provides the platform)`}
+          data-testid={`pill-own-entity-${contract.id}`}
+        >
+          <Building2 className="h-3 w-3" />{EMPLOYER_TYPE_BADGE.business_entity}
+        </span>
+      )}
       {isAcknowledgment && (
         <span
           className="inline-flex items-center gap-1 text-[11px] font-medium text-secondary-700 bg-secondary-100 border border-secondary-200 rounded-full px-2 py-0.5"
@@ -2183,6 +2195,15 @@ export default function ContractsPage() {
                 <div className="text-center">
                   <p className="text-sm text-muted-foreground">Country</p>
                   <p className="font-semibold">{selectedContract.country?.name}</p>
+                </div>
+                <div className="text-center" data-testid="detail-contract-employer">
+                  <p className="text-sm text-muted-foreground">Employer</p>
+                  <p className="font-semibold">
+                    {(selectedContract as any).employer?.name || (selectedContract as any).country?.companyName || '—'}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {EMPLOYER_TYPE_LABEL[normaliseEmployerType((selectedContract as any).employerType)]}
+                  </p>
                 </div>
                 {/* Rate is the worker's pay rate — hide it from the worker themselves and the host client */}
                 {(user as any)?.userType !== 'worker' && (selectedContract as any)?.viewerRole !== 'host_client' && (

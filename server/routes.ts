@@ -38,6 +38,7 @@ import { registerBillingTermsRoutes, checkBillingTermsForCreate, checkBillingTer
 import { registerContractLifecycleRoutes } from "./modules/contractLifecycle";
 import { followRateOnRemunerationLines } from "@shared/contractLifecycle";
 import { registerQuotesRoutes, quotesService, provisionQuoteWorkerLogin } from "./modules/quotes";
+import { registerBusinessEntitiesRoutes, businessEntitiesService } from "./modules/businessEntities";
 import { registerFxRoutes } from "./modules/fx";
 import { registerCountryCostsRoutes } from "./modules/countryCosts";
 
@@ -2796,7 +2797,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Validate the update data (excluding id from validation since it's in params)
       const updateData = insertCountrySchema.omit({ id: true }).parse(req.body);
-      
+
       const updatedCountry = await storage.updateCountry(id, updateData);
       res.json(updatedCountry);
     } catch (error: any) {
@@ -5837,11 +5838,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isForClient: finalContractData.isForClient,
         acceptanceRaw: billingTermsAcceptanceRaw,
         callerUserType: userType,
+        callerUserId: req.user?.id,
       });
       if (!termsCheck.ok) {
         return res.status(termsCheck.status).json({ message: termsCheck.message, code: termsCheck.code, ...(termsCheck.extra ?? {}) });
       }
       const validatedBillingTerms = termsCheck.data;
+
+      // Who employs the worker: SDP (default) or the business's own legal entity
+      // in the contract's country (SaaS mode). Normalises employerType /
+      // businessEntityId in place. The AI chat never sends employerType, so it
+      // stays SDP-only.
+      const employerBlock = await businessEntitiesService.checkEmployerForContract({
+        data: finalContractData as any,
+        businessId: targetBusinessId,
+        countryId: finalContractData.countryId,
+        billingMode,
+      });
+      if (employerBlock) {
+        return res.status(employerBlock.status).json(employerBlock.body);
+      }
 
       // Last point with no writes (the role-title upsert below inserts a row):
       // a quote that cannot be converted refuses the whole request here.
@@ -6162,9 +6178,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
         after: { billingMode: (data as any).billingMode, isForClient: data.isForClient },
         acceptanceRaw: billingTermsAcceptanceRaw,
         callerUserType: userType,
+        callerUserId: req.user?.id,
       });
       if (!termsUpdate.ok) {
         return res.status(termsUpdate.status).json({ message: termsUpdate.message, code: termsUpdate.code, ...(termsUpdate.extra ?? {}) });
+      }
+
+      // Employer (SDP or the business's own entity). A body without
+      // `employerType` keeps the stored employer: the schema maps a missing
+      // businessEntityId to null, which must not silently move the contract to SDP.
+      if (!('employerType' in bodyWithoutDoc)) {
+        (data as any).employerType = (existingContract as any).employerType ?? 'sdp';
+        (data as any).businessEntityId = (existingContract as any).businessEntityId ?? null;
+      }
+      const employerBlock = await businessEntitiesService.checkEmployerForContract({
+        data: data as any,
+        businessId: existingContract.businessId,
+        countryId: (data as any).countryId ?? existingContract.countryId,
+        billingMode: (data as any).billingMode,
+        existingEntityId: (existingContract as any).businessEntityId ?? null,
+      });
+      if (employerBlock) {
+        return res.status(employerBlock.status).json(employerBlock.body);
       }
 
       // Remuneration lines are SDP-managed (the line routes are sdpOnly). A sent
@@ -6370,8 +6405,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } = contract;
       void _hccNote; void _hccRef; void _hccDoc;
 
+      // Who employs the worker (SDP's entity or the business's own), name only.
+      const employer = await businessEntitiesService.resolveContractEmployer(contract as any).catch(() => null);
+
       res.json({
         ...contractForSigning,
+        employer: employer ? { kind: employer.kind, name: employer.name } : null,
         worker: worker ? {
           id: worker.id,
           firstName: worker.firstName,
@@ -7704,6 +7743,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']),
     requireSdpRole(['sdp_super_admin', 'sdp_admin']),
   );
+  registerBusinessEntitiesRoutes(app, authMiddleware);
 
   // Convenient endpoint for workers to submit timesheets
   app.patch('/api/timesheets/:id/submit', authMiddleware, async (req: any, res) => {
@@ -8382,13 +8422,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
    // `/objects/<id>` form. Frontends that hit /objects/* stream via the
    // GCS SDK and never see ExpiredToken / SignatureDoesNotMatch errors.
   const normalizePayslipRow = (row: any) => {
-    if (!row?.payslipFileUrl) return row;
+    // The uploader is joined as a whole `users` row: send only what the table shows
+    // (never the password hash or 2FA fields).
+    const u = row?.uploadedByUser;
+    const safeRow = u
+      ? { ...row, uploadedByUser: { id: u.id, firstName: u.firstName ?? null, lastName: u.lastName ?? null, email: u.email ?? null } }
+      : row;
+    if (!safeRow?.payslipFileUrl) return safeRow;
     try {
       const svc = new ObjectStorageService();
-      return { ...row, payslipFileUrl: svc.normalizeObjectEntityPath(String(row.payslipFileUrl)) };
+      return { ...safeRow, payslipFileUrl: svc.normalizeObjectEntityPath(String(safeRow.payslipFileUrl)) };
     } catch {
-      return row;
+      return safeRow;
     }
+  };
+
+  // Normalises rows and adds `employerName`: the business's own entity when it
+  // issued the payslip (SaaS mode), else null (SDP as employer).
+  const presentPayslips = async (rows: any[]) => {
+    const names = await businessEntitiesService.entityNames(rows.map((r) => r.businessEntityId).filter(Boolean));
+    return rows.map((r) => ({
+      ...normalizePayslipRow(r),
+      employerName: r.businessEntityId ? names.get(r.businessEntityId) ?? null : null,
+    }));
+  };
+
+  // A business user may manage a payslip only when its own legal entity issued it.
+  const businessOwnsPayslip = async (userId: string, payslip: { businessEntityId?: string | null; businessId: string }) => {
+    if (!payslip.businessEntityId) return false;
+    const business = await storage.getPrimaryBusinessForUser(userId);
+    if (!business || business.id !== payslip.businessId) return false;
+    const entity = await businessEntitiesService.getEntityById(payslip.businessEntityId);
+    return !!entity && entity.businessId === business.id;
   };
 
   app.get('/api/payslips', authMiddleware, async (req: any, res) => {
@@ -8406,7 +8471,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const worker = await storage.getWorkerByUserId(user.id);
         if (!worker) return res.status(404).json({ message: "Worker profile not found" });
         const payslips = await storage.getPayslipsByWorker(worker.id);
-        return res.json(payslips.map(normalizePayslipRow));
+        return res.json(await presentPayslips(payslips));
+      }
+
+      // Business users: their business's payslips (those SDP uploaded and those
+      // their own entity issued).
+      if (req.user?.userType === 'business_user') {
+        const business = await storage.getPrimaryBusinessForUser(user.id);
+        if (!business) return res.status(404).json({ message: "Business not found" });
+        const payslips = await storage.getPayslipsByBusiness(business.id);
+        return res.json(await presentPayslips(payslips));
       }
 
       // SDP internal: super-admin / admin see everything; agents are
@@ -8427,7 +8501,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const payslips = await storage.getPayslipsByCountries(countryIds);
-      res.json(payslips.map(normalizePayslipRow));
+      res.json(await presentPayslips(payslips));
     } catch (error: any) {
       console.error("Error fetching payslips:", error?.message ?? error);
       res.status(500).json({ message: "Failed to fetch payslips" });
@@ -8445,7 +8519,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const payslips = await storage.getPayslipsByBusiness(businessId);
-      res.json(payslips.map(normalizePayslipRow));
+      res.json(await presentPayslips(payslips));
     } catch (error: any) {
       console.error("Error fetching business payslips:", error);
       res.status(500).json({ message: "Failed to fetch business payslips" });
@@ -8455,8 +8529,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/payslips/worker/:workerId', authMiddleware, async (req: any, res) => {
     try {
       const { workerId } = req.params;
-      const payslips = await storage.getPayslipsByWorker(workerId);
-      res.json(payslips.map(normalizePayslipRow));
+      const userType = req.user?.userType;
+      // Same policy as download-url: SDP, the worker themself, or the business
+      // the payslips were issued for (rows of other businesses are filtered out).
+      let payslips = await storage.getPayslipsByWorker(workerId);
+      if (userType === 'sdp_internal') {
+        // all
+      } else if (userType === 'worker') {
+        const me = await storage.getWorkerByUserId(req.user.id);
+        if (!me || me.id !== workerId) return res.status(403).json({ message: "Access denied" });
+      } else if (userType === 'business_user') {
+        const business = await storage.getPrimaryBusinessForUser(req.user.id);
+        if (!business) return res.status(403).json({ message: "Access denied" });
+        payslips = payslips.filter((p: any) => p.businessId === business.id);
+      } else {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      res.json(await presentPayslips(payslips));
     } catch (error: any) {
       console.error("Error fetching worker payslips:", error);
       res.status(500).json({ message: "Failed to fetch worker payslips" });
@@ -8505,9 +8594,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user?.id;
       const user = await storage.getUser(userId);
-      
-      if (!user || user.userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Access denied. SDP internal users only." });
+      const isBusinessUploader = req.user?.userType === 'business_user';
+
+      if (!user || (user.userType !== 'sdp_internal' && !isBusinessUploader)) {
+        return res.status(403).json({ message: "Access denied." });
+      }
+
+      // Who issues the payslip. A business user only for a worker that its own
+      // legal entity employs (SaaS mode); businessId / businessEntityId are
+      // always set here, never taken from the body. SDP may upload for anyone;
+      // the entity is filled in when the worker has an own-entity contract.
+      let issuer: { businessId?: string; businessEntityId: string | null } = { businessEntityId: null };
+      if (isBusinessUploader) {
+        const business = await storage.getPrimaryBusinessForUser(userId);
+        const workerId = req.body?.workerId ? String(req.body.workerId) : '';
+        const entityId = business && workerId ? await businessEntitiesService.ownEntityIdForWorker(workerId, business.id) : null;
+        if (!business || !entityId) {
+          return res.status(403).json({
+            message: "You can upload payslips only for workers employed by your own legal entity.",
+            code: "PAYSLIP_NOT_OWN_ENTITY",
+          });
+        }
+        issuer = { businessId: business.id, businessEntityId: entityId };
+      } else if (req.body?.workerId && req.body?.businessId) {
+        issuer = {
+          businessEntityId: await businessEntitiesService.ownEntityIdForWorker(String(req.body.workerId), String(req.body.businessId)),
+        };
       }
       
       // The client sends `documentURL` (UI naming); the DB column is
@@ -8537,6 +8649,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const data = insertPayslipSchema.parse({
         ...rest,
         ...(normalizedFileUrl ? { payslipFileUrl: normalizedFileUrl } : {}),
+        ...(issuer.businessId ? { businessId: issuer.businessId } : {}),
+        businessEntityId: issuer.businessEntityId,
         uploadedBy: userId,
       });
 
@@ -8573,16 +8687,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user?.id;
       const user = await storage.getUser(userId);
-      if (!user || user.userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Access denied. SDP internal users only." });
-      }
+      if (!user) return res.status(403).json({ message: "Access denied." });
 
       const { id } = req.params;
       const existing = await storage.getPayslipById(id);
       if (!existing) return res.status(404).json({ message: "Payslip not found" });
 
-      const { documentURL, ...rest } = req.body || {};
-      const updates: any = { ...rest };
+      const isSdp = user.userType === 'sdp_internal';
+      if (!isSdp && !(req.user?.userType === 'business_user' && await businessOwnsPayslip(userId, existing as any))) {
+        return res.status(403).json({ message: "Access denied." });
+      }
+
+      const { documentURL, businessId: _b, workerId: _w, businessEntityId: _e, uploadedBy: _u, id: _i, ...rest } = req.body || {};
+      const updates: any = isSdp ? { ...req.body } : { ...rest };
+      delete updates.documentURL;
+      delete updates.businessEntityId;
+      delete updates.uploadedBy;
+      delete updates.id;
 
       // Coerce date strings → Date so drizzle doesn't crash on the timestamp column.
       for (const k of ['payDate', 'payPeriodStart', 'payPeriodEnd']) {
@@ -8624,13 +8745,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userId = req.user?.id;
       const user = await storage.getUser(userId);
-      if (!user || user.userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Access denied. SDP internal users only." });
-      }
+      if (!user) return res.status(403).json({ message: "Access denied." });
 
       const { id } = req.params;
       const existing = await storage.getPayslipById(id);
       if (!existing) return res.status(404).json({ message: "Payslip not found" });
+
+      if (user.userType !== 'sdp_internal' && !(req.user?.userType === 'business_user' && await businessOwnsPayslip(userId, existing as any))) {
+        return res.status(403).json({ message: "Access denied." });
+      }
 
       await storage.deletePayslip(id);
       res.json({ ok: true });

@@ -10,7 +10,7 @@
  * the Businesses page (components/modals/business-details-dialog.tsx).
  */
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Building2 } from "lucide-react";
@@ -20,6 +20,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { PageLoader } from "@/components/ui/loader";
 import { BusinessDetailsForm } from "@/components/business/business-details-form";
 import { BusinessLogoUploader } from "@/components/business/business-logo-uploader";
+import { EmployingEntityRequest, invalidateEntityQueries } from "@/components/business/employing-entity-request";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -97,9 +99,31 @@ function applyUpdatedBusiness(updated: Business) {
   });
 }
 
+type ProfileTab = "details" | "employing";
+
+/** `?tab=employing` opens the request tab (dashboard card, decision email). Kept in the URL
+ *  because the page remounts when the cached user changes (client/CLAUDE.md pitfall 2). */
+function readTab(): ProfileTab {
+  try {
+    return new URLSearchParams(window.location.search).get("tab") === "employing" ? "employing" : "details";
+  } catch {
+    return "details";
+  }
+}
+
 function BusinessProfileForm({ business }: { business: Business }) {
   const { toast } = useToast();
   const [, setLocation] = useLocation();
+  const [tab, setTabState] = useState<ProfileTab>(readTab);
+  const setTab = (next: ProfileTab) => {
+    setTabState(next);
+    try {
+      const url = new URL(window.location.href);
+      if (next === "details") url.searchParams.delete("tab");
+      else url.searchParams.set("tab", next);
+      window.history.replaceState(window.history.state, "", url.toString());
+    } catch { /* ignore */ }
+  };
 
   // Same list (and cache entry) the app shell loads.
   const { data: countries = [] } = useQuery<Array<{ id: string; name: string }>>({
@@ -126,6 +150,8 @@ function BusinessProfileForm({ business }: { business: Business }) {
         description: wasIncomplete ? "Your business profile is complete." : "Your business profile has been updated.",
       });
       applyUpdatedBusiness(updated);
+      // The request tab shows a snapshot of these details.
+      void invalidateEntityQueries();
       if (wasIncomplete) setLocation("/dashboard");
     },
     onError: (err) => {
@@ -150,6 +176,13 @@ function BusinessProfileForm({ business }: { business: Business }) {
           </Alert>
         )}
 
+        <Tabs value={tab} onValueChange={(v) => setTab(v as ProfileTab)}>
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="details" data-testid="tab-business-details">Business details</TabsTrigger>
+            <TabsTrigger value="employing" data-testid="tab-business-employing">Engage workers through your business</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="details" className="space-y-6">
         <Card>
           <CardHeader>
             <CardTitle>Business details</CardTitle>
@@ -185,6 +218,17 @@ function BusinessProfileForm({ business }: { business: Business }) {
             <BusinessLogoUploader business={business} onUpdated={applyUpdatedBusiness} />
           </CardContent>
         </Card>
+
+          </TabsContent>
+
+          <TabsContent value="employing">
+            <Card data-testid="card-employing-entity">
+              <CardContent className="pt-6">
+                <EmployingEntityRequest onEditProfile={() => setTab("details")} />
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
       </div>
     </div>
   );

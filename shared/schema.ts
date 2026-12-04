@@ -186,11 +186,60 @@ export const countries = pgTable("countries", {
   
   // Entity & Compliance Details
   entityNotes: text("entity_notes"), // Detailed notes about the entity
-  
+
   // Audit fields
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+// A customer business acting as the employer of record itself (SaaS mode) in a
+// country where SDP approved it: the business (or its subsidiary / branch in
+// that country) employs and pays the worker there; SDP provides the software
+// and invoices its fee lines only. In every other country SDP's entity stays the
+// employer. One row per business per country, created by the business's
+// "Request to engage workers through your business" and moved through `status`
+// by SDP's review; only `approved` can be chosen on contracts. The identity
+// fields are a SNAPSHOT taken at submission (from the business profile for its
+// registration country, typed in for any other country), so SDP reviews exactly
+// what was sent and later profile edits do not change an approved entity.
+// Rules: shared/employerEntity.ts; endpoints: server/modules/businessEntities.
+export const businessEntityStatusEnum = pgEnum('business_entity_status', ['pending', 'more_info_requested', 'approved', 'rejected', 'revoked']);
+export const businessEntities = pgTable("business_entities", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  businessId: varchar("business_id").references(() => businesses.id).notNull(),
+  countryId: varchar("country_id").references(() => countries.id).notNull(),
+  legalName: varchar("legal_name").notNull(),
+  registrationNumber: varchar("registration_number", { length: 50 }),
+  taxIdentificationNumber: varchar("tax_identification_number", { length: 50 }),
+  address: text("address"),
+  bankName: varchar("bank_name"),
+  bankAccountNumber: varchar("bank_account_number", { length: 50 }),
+  swiftBicCode: varchar("swift_bic_code", { length: 20 }),
+  iban: varchar("iban", { length: 50 }),
+  // Supporting documents sent with the request (`EntityDocument` in shared/employerEntity.ts).
+  documents: jsonb("documents").$type<Array<{
+    path: string;
+    name: string;
+    kind: string;
+    contentType: string | null;
+    size: number | null;
+    uploadedAt: string;
+    uploadedByUserId: string | null;
+  }>>().default([]).notNull(),
+  status: businessEntityStatusEnum("status").notNull().default('pending'),
+  submittedAt: timestamp("submitted_at"),
+  submittedByUserId: varchar("submitted_by_user_id").references(() => users.id),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewedByUserId: varchar("reviewed_by_user_id").references(() => users.id),
+  reviewNote: text("review_note"), // SDP's latest message to the business
+  history: jsonb("history").$type<Array<{ at: string; byUserId: string | null; action: string; note?: string | null }>>().default([]).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => [
+  index("idx_business_entities_status").on(table.status),
+  // One entity per business per country.
+  uniqueIndex("uniq_business_entities_business_country").on(table.businessId, table.countryId),
+]);
 
 // Country parties (shareholders, directors, tax advisors)
 export const countryParties = pgTable("country_parties", {
@@ -546,6 +595,12 @@ export const contracts = pgTable("contracts", {
 
   // SDP Entity Override (which SDP country entity handles this contract, defaults to countryId)
   sdpEntityId: varchar("sdp_entity_id").references(() => countries.id),
+
+  // Who employs the worker: 'sdp' (SDP's entity for the country, PaaS / EOR)
+  // or 'business_entity' (the business's own entity, SaaS; `businessEntityId`
+  // set). Checked by checkEmployerForContract (server/modules/businessEntities).
+  employerType: varchar("employer_type", { length: 20 }).default('sdp').notNull(),
+  businessEntityId: varchar("business_entity_id").references(() => businessEntities.id),
 
   // Customer Invoicing Fields (for third-party billing)
   billingMode: billingModeEnum("billing_mode"), // Explicit billing path: direct | invoice_through_platform | invoice_separately | auto_invoice
@@ -1306,6 +1361,8 @@ export const payslips = pgTable("payslips", {
   currency: varchar("currency", { length: 3 }).notNull(),
   payslipFileUrl: text("payslip_file_url"), // Object storage path
   notes: text("notes"),
+  // Set when the payslip was issued by the business's own entity (SaaS mode).
+  businessEntityId: varchar("business_entity_id").references(() => businessEntities.id),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -1372,6 +1429,7 @@ export const sdpInvoices = pgTable("sdp_invoices", {
   fromCountryId: varchar("from_country_id").references(() => countries.id).notNull(), // SDP entity
   toBusinessId: varchar("to_business_id").references(() => businesses.id).notNull(), // Client business
   fromBusinessId: varchar("from_business_id").references(() => businesses.id), // Set for business_to_client invoices (the raising business)
+  fromBusinessEntityId: varchar("from_business_entity_id").references(() => businessEntities.id), // business_to_client invoice of a contract employed by the business's own entity
   
   // Financial details
   subtotal: decimal("subtotal", { precision: 12, scale: 2 }).notNull(),
@@ -1839,6 +1897,8 @@ export type InsertTwoFactorAuditLog = typeof twoFactorAuditLog.$inferInsert;
 export type InsertBusiness = typeof businesses.$inferInsert;
 export type Business = typeof businesses.$inferSelect;
 export type BusinessLogo = typeof businessLogos.$inferSelect;
+export type BusinessEntity = typeof businessEntities.$inferSelect;
+export type InsertBusinessEntity = typeof businessEntities.$inferInsert;
 export type InsertBusinessLogo = typeof businessLogos.$inferInsert;
 
 export type InsertCountry = typeof countries.$inferInsert;
@@ -2113,6 +2173,10 @@ export const insertContractSchema = createInsertSchema(contracts).omit({
     val === '' || val === null || val === undefined ? null : val
   ),
   sdpEntityId: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>
+    val === '' || val === null || val === undefined ? null : val
+  ),
+  employerType: z.enum(['sdp', 'business_entity']).optional(),
+  businessEntityId: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>
     val === '' || val === null || val === undefined ? null : val
   ),
   customerBusinessId: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>

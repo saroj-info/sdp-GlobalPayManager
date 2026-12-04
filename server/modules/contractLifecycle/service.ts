@@ -37,7 +37,9 @@ import {
   resolveRenewalStatus,
 } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
+import { isUploadOwnedBy } from "../../uploadClaims";
 import { checkBusinessProfileForContract, type ContractProfileBlock } from "../businesses";
+import { businessEntitiesService, type EmployerCheckBlock } from "../businessEntities";
 import { deactivateAssociation, isWorkerLinkedToBusiness, upsertContractAssociation } from "../workforce/associations";
 import { logContractChanges } from "../contracts/changeLog";
 import { notifySalaryContract, notifySdpOfContractRequest } from "./notifications";
@@ -61,7 +63,11 @@ export interface ContractLifecycleDeps {
   getWorkerById(id: string): Promise<Worker | undefined>;
   isWorkerLinkedToBusiness(workerId: string, businessId: string): Promise<boolean>;
   checkBusinessProfileForContract(business: Business, callerUserType: string): ContractProfileBlock | null;
+  /** Normalises and validates employerType / businessEntityId on `data` in place. */
+  checkEmployerForContract(input: { data: Record<string, any>; businessId: string | null | undefined; countryId: string | null | undefined; billingMode: string | null | undefined }): Promise<EmployerCheckBlock | null>;
   getContractTemplateById(id: string): Promise<ContractTemplate | undefined>;
+  /** The uploaded object at `path` was claimed by `userId` (server/uploadClaims.ts). */
+  isUploadOwnedBy(path: string, userId: string): Promise<boolean>;
   createContract(row: InsertContract): Promise<Contract>;
   updateContract(id: string, updates: Partial<InsertContract>): Promise<Contract>;
   getRemunerationLines(contractId: string): Promise<RemunerationLine[]>;
@@ -103,7 +109,7 @@ const COPIED_COLUMNS = [
   "thirdPartyBusinessId", "sdpEntityId",
   "billingMode", "invoiceCustomer", "customerBusinessId", "customerBillingRateType", "customerCurrency",
   "invoicingFrequency", "paymentTerms", "clientBillingType", "fixedBillingFrequency",
-  "signingMode",
+  "signingMode", "employerType", "businessEntityId",
 ] as const satisfies readonly (keyof Contract)[];
 
 /** Drop the row identity and timestamps before re-inserting a line under a new contract. */
@@ -341,6 +347,15 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
       hostClientConfirmationUpdatedByUserId: null,
     };
 
+    // Own-entity contracts are re-validated (entity still active, country still allowed).
+    const employerBlock = await deps.checkEmployerForContract({
+      data: row as any,
+      businessId: row.businessId,
+      countryId: row.countryId,
+      billingMode: row.billingMode,
+    });
+    if (employerBlock) return fail(employerBlock.status, employerBlock.body.message, employerBlock.body.code);
+
     const created = await deps.createContract(row);
 
     // Copy the lines (each best effort, like POST /api/contracts).
@@ -459,6 +474,12 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
     const parsed = hostClientConfirmationSchema.safeParse(body);
     if (!parsed.success) return fail(400, firstIssue(parsed.error, "Invalid confirmation details"), 'CONFIRMATION_INVALID');
     const input = parsed.data;
+    // A new file must have been uploaded (and claimed) by the caller; re-sending
+    // the stored path is fine.
+    if (input.documentPath && input.documentPath !== contract.hostClientConfirmationDocumentPath
+      && !(await deps.isUploadOwnedBy(input.documentPath, user.id))) {
+      return fail(400, "The confirmation file could not be attached. Upload it again.", 'CONFIRMATION_DOCUMENT_INVALID');
+    }
 
     const updates: Partial<InsertContract> = {
       hostClientConfirmationStatus: input.status,
@@ -554,7 +575,9 @@ export const contractLifecycleService = createContractLifecycleService({
   getWorkerById: (id) => storage.getWorkerById(id),
   isWorkerLinkedToBusiness,
   checkBusinessProfileForContract,
+  checkEmployerForContract: (input) => businessEntitiesService.checkEmployerForContract(input),
   getContractTemplateById: (id) => storage.getContractTemplateById(id),
+  isUploadOwnedBy,
   createContract: (row) => storage.createContract(row),
   updateContract: (id, updates) => storage.updateContract(id, updates),
   getRemunerationLines: (id) => storage.getRemunerationLinesByContractId(id),

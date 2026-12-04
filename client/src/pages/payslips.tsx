@@ -33,6 +33,8 @@ type PayslipWithDetails = Payslip & {
   worker: Worker & { country: Country };
   business: Business;
   uploadedByUser: User;
+  /** The business's own legal entity that issued it (SaaS), else null (SDP). */
+  employerName?: string | null;
 };
 
 const payslipFormSchema = z.object({
@@ -64,10 +66,25 @@ export default function PayslipsPage() {
   
   const isInternal = (user as any)?.userType === 'sdp_internal';
   const isWorker = (user as any)?.userType === 'worker';
-  // Workers see a read-only view of their own payslips. SDP can upload/edit/delete.
+  const isBusiness = (user as any)?.userType === 'business_user';
+  const ownBusinessId: string | undefined = (user as any)?.business?.id;
+  // Business users with their own legal entity (SaaS) issue payslips for the
+  // workers that entity employs; the server checks each worker.
+  const { data: ownEntities = [] } = useQuery<any[]>({
+    queryKey: ['/api/business-entities/usable', 'me'],
+    queryFn: async () => (await apiRequest('GET', '/api/business-entities/usable')).json(),
+    enabled: isBusiness,
+    retry: false,
+  });
+  const canUpload = isInternal || (isBusiness && ownEntities.length > 0);
+  const canManageRow = (p: PayslipWithDetails) => isInternal || (isBusiness && !!(p as any).businessEntityId);
+  // Workers see a read-only view of their own payslips. SDP can upload/edit/delete;
+  // a business only the payslips its own entity issued.
   usePageHeader(
     "Payslips",
-    isInternal ? "Upload and manage worker payslips" : "View your payslips"
+    isInternal ? "Upload and manage worker payslips"
+      : canUpload ? "Your workers' payslips, including those your own entity issues"
+      : isBusiness ? "Your workers' payslips" : "View your payslips"
   );
 
   const form = useForm<PayslipFormData>({
@@ -274,6 +291,10 @@ export default function PayslipsPage() {
           open={isDialogOpen}
           onOpenChange={(open) => {
             setIsDialogOpen(open);
+            // A business always uploads for itself.
+            if (open && isBusiness && ownBusinessId && !form.getValues('businessId')) {
+              form.setValue('businessId', ownBusinessId);
+            }
             if (!open) {
               setEditingPayslipId(null);
               setEditingWorkerSeed(null);
@@ -282,8 +303,8 @@ export default function PayslipsPage() {
             }
           }}
         >
-          {/* Workers don't upload payslips — only SDP/admin do. */}
-          {!isWorker && (
+          {/* SDP, or a business for workers its own legal entity employs. */}
+          {canUpload && (
             <DialogTrigger asChild>
               <Button className="flex items-center gap-2">
                 <Upload className="w-4 h-4" />
@@ -313,6 +334,9 @@ export default function PayslipsPage() {
                       <FormItem>
                         <FormLabel>Business</FormLabel>
                         <FormControl>
+                          {isBusiness ? (
+                            <Input value={(user as any)?.business?.name || ''} disabled data-testid="input-payslip-own-business" />
+                          ) : (
                           <BusinessCombobox
                             value={field.value || null}
                             onChange={(id) => {
@@ -325,6 +349,7 @@ export default function PayslipsPage() {
                             placeholder="Select business…"
                             testId="select-payslip-business"
                           />
+                          )}
                         </FormControl>
                         <FormMessage />
                       </FormItem>
@@ -652,15 +677,15 @@ export default function PayslipsPage() {
                 <TableHead>Tax</TableHead>
                 <TableHead>Net Pay</TableHead>
                 <TableHead>Uploaded By</TableHead>
-                {!isWorker && <TableHead className="text-right">Actions</TableHead>}
+                {canUpload && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {payslips.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={isWorker ? 9 : 10} className="text-center text-muted-foreground py-8">
-                    {isWorker
-                      ? "You don't have any payslips yet."
+                  <TableCell colSpan={canUpload ? 10 : 9} className="text-center text-muted-foreground py-8">
+                    {isWorker || (isBusiness && !canUpload)
+                      ? "No payslips yet."
                       : "No payslips uploaded yet. Upload your first payslip to get started."}
                   </TableCell>
                 </TableRow>
@@ -675,7 +700,14 @@ export default function PayslipsPage() {
                     <TableCell className="font-medium">
                       {payslip.worker.firstName} {payslip.worker.lastName}
                     </TableCell>
-                    <TableCell>{payslip.business.name}</TableCell>
+                    <TableCell>
+                      {payslip.business?.name}
+                      {payslip.employerName && (
+                        <div className="text-xs text-muted-foreground" data-testid={`text-payslip-employer-${payslip.id}`}>
+                          Issued by {payslip.employerName}
+                        </div>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <Badge variant="outline">
                         {payslip.worker.country.code}
@@ -697,9 +729,10 @@ export default function PayslipsPage() {
                     <TableCell className="text-sm text-muted-foreground">
                       {payslip.uploadedByUser.firstName || payslip.uploadedByUser.email}
                     </TableCell>
-                    {/* Actions hidden for workers — read-only view. */}
-                    {!isWorker && (
+                    {/* Actions: SDP on every row, a business on rows its own entity issued. */}
+                    {canUpload && (
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                        {canManageRow(payslip) && (
                         <div className="flex justify-end gap-1">
                           <Button
                             variant="ghost"
@@ -723,6 +756,7 @@ export default function PayslipsPage() {
                             <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
+                        )}
                       </TableCell>
                     )}
                   </TableRow>

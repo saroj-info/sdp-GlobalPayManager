@@ -8,6 +8,7 @@
  */
 
 import { storage } from "../../storage";
+import { businessEntitiesService } from "../businessEntities";
 import type { BillingSnapshot } from "./types";
 
 /** Format a Date / ISO string as `YYYY-MM-DD` for invoice descriptions. */
@@ -24,6 +25,7 @@ function fmtDate(d: any): string {
  * stays in sync with the actual line items.
  */
 function describeSdpInvoiceContent(snapshot: BillingSnapshot): string {
+  if (snapshot.ownEntity) return "SDP platform fees (the business's own entity employs the worker).";
   const hasWorkerCost = snapshot.billingMode === "auto_invoice" && snapshot.rateType !== "annual";
   if (hasWorkerCost) return "Worker cost + SDP fees.";
   return "SDP fees.";
@@ -115,7 +117,11 @@ export async function createBusinessToClientInvoice(ctx: InvoiceContext): Promis
   const invNum = await storage.generateSdpInvoiceNumber(contract.countryId);
   const fromBiz = await storage.getBusinessById(contract.businessId);
   const toHostClient = await storage.getBusinessById(contract.customerBusinessId);
-  const fromName = fromBiz?.name || "Business";
+  // Own entity (SaaS): the invoice is raised by the business's legal entity.
+  const ownEntity = snapshot.ownEntity && contract.businessEntityId
+    ? await businessEntitiesService.getEntityById(contract.businessEntityId)
+    : undefined;
+  const fromName = ownEntity?.legalName || fromBiz?.name || "Business";
   const toName = toHostClient?.name || "Host Client";
 
   const inv = await storage.createSdpInvoice({
@@ -125,6 +131,7 @@ export async function createBusinessToClientInvoice(ctx: InvoiceContext): Promis
     invoiceCategory: "business_to_client",
     fromCountryId: contract.countryId,
     fromBusinessId: contract.businessId,
+    fromBusinessEntityId: ownEntity?.id ?? null,
     toBusinessId: contract.customerBusinessId,
     serviceType: `Business Billing - ${contract.employmentType}`,
     description:

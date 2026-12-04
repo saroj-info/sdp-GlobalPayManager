@@ -6,7 +6,7 @@ import { useBrandLogo } from "@/hooks/useBrandLogo";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Building2, Briefcase, Check, ChevronsUpDown } from "lucide-react";
 import sampleUserPhoto from "@assets/generated_images/Professional_business_headshot_8ca64f96.png";
-import { handleLogout } from "@/lib/queryClient";
+import { apiRequest, handleLogout } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 
@@ -115,6 +115,11 @@ export function Sidebar() {
       navigation.push({ name: 'User Management', href: '/user-management', icon: 'fas fa-users-cog' });
     }
 
+    // Employing Entities (business requests + SDP / business-owned entities) for every SDP role
+    if (userSdpRole && ['sdp_super_admin', 'sdp_admin', 'sdp_agent'].includes(userSdpRole)) {
+      navigation.push({ name: 'Employing Entities', href: '/employing-entities', icon: 'fas fa-landmark' });
+    }
+
     // Country Management for super admin and admin
     if (userSdpRole && ['sdp_super_admin', 'sdp_admin'].includes(userSdpRole)) {
       navigation.push({ name: 'Country Management', href: '/country-management', icon: 'fas fa-globe' });
@@ -134,6 +139,15 @@ export function Sidebar() {
   };
 
   // Build navigation based on user role
+  // Business users with their own legal entity (SaaS) get "Payslips": they issue
+  // payslips for the workers that entity employs.
+  const { data: ownEntities = [] } = useQuery<any[]>({
+    queryKey: ['/api/business-entities/usable', 'me'],
+    queryFn: async () => (await apiRequest('GET', '/api/business-entities/usable')).json(),
+    enabled: (user as any)?.userType === 'business_user',
+    retry: false,
+  });
+
   const getNavigation = () => {
     const userType = (user as any)?.userType;
     
@@ -156,6 +170,10 @@ export function Sidebar() {
     // Businesses (browse-by-business drill-down) sits right after Contracts
     // for SDP admin roles.
     const nav = [...baseNav];
+    if (userType === 'business_user' && ownEntities.length > 0) {
+      const invoicesIdx = nav.findIndex((item) => item.href === '/invoices');
+      nav.splice(invoicesIdx + 1, 0, { name: 'Payslips', href: '/payslips', icon: 'fas fa-receipt' });
+    }
     const userSdpRole = (user as any)?.sdpRole;
     if (userType === 'sdp_internal'
         && userSdpRole && ['sdp_super_admin', 'sdp_admin', 'sdp_agent'].includes(userSdpRole)) {

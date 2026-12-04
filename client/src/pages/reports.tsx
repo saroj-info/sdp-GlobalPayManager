@@ -31,6 +31,7 @@ import {
   DollarSign
 } from "lucide-react";
 import { User, Country, Business } from "@shared/schema";
+import { EMPLOYER_TYPE_BADGE, normaliseEmployerType } from "@shared/employerEntity";
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -56,6 +57,7 @@ interface SdpInvoiceReport {
   invoiceNumber: string;
   sdpEntity: string;
   businessName: string;
+  employerMode?: string;
   serviceType: string;
   invoiceDate: string;
   dueDate: string;
@@ -82,6 +84,7 @@ interface PayslipReport {
   workerName: string;
   businessName: string;
   sdpEntity: string;
+  employerMode?: string;
   payDate: string;
   payPeriodStart: string;
   payPeriodEnd: string;
@@ -437,6 +440,7 @@ export default function Reports() {
                           <TableHead>Invoice #</TableHead>
                           <TableHead>SDP Entity</TableHead>
                           <TableHead>Business</TableHead>
+                          <TableHead>Mode</TableHead>
                           <TableHead>Service</TableHead>
                           <TableHead>Invoice Date</TableHead>
                           <TableHead>Due Date</TableHead>
@@ -452,6 +456,9 @@ export default function Reports() {
                             <TableCell className="font-medium">{invoice.invoiceNumber}</TableCell>
                             <TableCell>{invoice.sdpEntity}</TableCell>
                             <TableCell>{invoice.businessName}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="whitespace-nowrap">{EMPLOYER_TYPE_BADGE[normaliseEmployerType(invoice.employerMode)]}</Badge>
+                            </TableCell>
                             <TableCell>{invoice.serviceType}</TableCell>
                             <TableCell>{new Date(invoice.invoiceDate).toLocaleDateString()}</TableCell>
                             <TableCell>{new Date(invoice.dueDate).toLocaleDateString()}</TableCell>
@@ -608,7 +615,8 @@ export default function Reports() {
                         <TableRow>
                           <TableHead>Worker</TableHead>
                           <TableHead>Business</TableHead>
-                          <TableHead>SDP Entity</TableHead>
+                          <TableHead>Employer</TableHead>
+                          <TableHead>Mode</TableHead>
                           <TableHead>Pay Date</TableHead>
                           <TableHead>Period Start</TableHead>
                           <TableHead>Period End</TableHead>
@@ -623,6 +631,9 @@ export default function Reports() {
                             <TableCell className="font-medium">{payslip.workerName}</TableCell>
                             <TableCell>{payslip.businessName}</TableCell>
                             <TableCell>{payslip.sdpEntity}</TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="whitespace-nowrap">{EMPLOYER_TYPE_BADGE[normaliseEmployerType(payslip.employerMode)]}</Badge>
+                            </TableCell>
                             <TableCell>{new Date(payslip.payDate).toLocaleDateString()}</TableCell>
                             <TableCell>{new Date(payslip.payPeriodStart).toLocaleDateString()}</TableCell>
                             <TableCell>{new Date(payslip.payPeriodEnd).toLocaleDateString()}</TableCell>

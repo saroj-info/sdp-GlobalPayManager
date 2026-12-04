@@ -11,6 +11,7 @@
 import type { Express, RequestHandler } from "express";
 import { storage } from "../../storage";
 import { ObjectStorageService } from "../../objectStorage";
+import { claimUploadedObject, UPLOAD_CODE } from "../../uploadClaims";
 import { billingTermsService as svc } from "./service";
 import type { Result } from "./types";
 
@@ -59,10 +60,13 @@ export function registerBillingTermsRoutes(app: Express, authMiddleware: Request
       const user = req.user;
       if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
       if (user.userType !== 'sdp_internal' && user.userType !== 'business_user') return res.status(403).json({ message: "Your account cannot upload a signed agreement." });
-      const documentURL = req.body?.documentURL;
-      if (typeof documentURL !== 'string' || !documentURL) return res.status(400).json({ message: "documentURL is required" });
-      const objectPath = await new ObjectStorageService().trySetObjectEntityAclPolicy(documentURL, { owner: user.id, visibility: "private" });
-      return res.json({ objectPath });
+      // Claims only a fresh upload and never overwrites another owner (server/uploadClaims.ts).
+      const claimed = await claimUploadedObject(user.id, req.body?.documentURL, {
+        maxBytes: 10 * 1024 * 1024,
+        sizeMessage: "Files must be 10 MB or smaller.",
+      });
+      if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+      return res.json({ objectPath: claimed.data.objectPath });
     } catch (error: any) {
       console.error("[billing-terms] signed-document ACL failed:", error?.message ?? String(error));
       return res.status(500).json({ message: "Failed to store the signed document" });

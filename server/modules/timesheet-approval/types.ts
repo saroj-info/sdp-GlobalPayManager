@@ -107,4 +107,6 @@ export interface BillingSnapshot {
   rateType: string;
   /** 'rate_based' | 'fixed_price'. */
   clientBillingType: string;
+  /** The business's own legal entity employs the worker (SaaS): no worker cost on SDP invoices. */
+  ownEntity: boolean;
 }

@@ -291,8 +291,10 @@ export function partitionBillingLines(activeBillingLines: BillingLine[]): {
 
 /**
  * Roll up the SDP→Business invoice content. Worker cost is bundled here ONLY when
- * billingMode === 'auto_invoice' AND the contract is non-salary. In every other
- * mode the SDP→Business invoice contains only the business-payable billing lines.
+ * billingMode === 'auto_invoice' AND the contract is non-salary AND SDP is the
+ * employer. In every other case (including the business's own entity employing
+ * the worker, SaaS mode, where the business runs payroll itself) the
+ * SDP→Business invoice contains only the business-payable billing lines.
  */
 export function computeSdpServicesContent(args: {
   billingMode: string;
@@ -303,9 +305,11 @@ export function computeSdpServicesContent(args: {
   /** Base used for percentage billing lines. For non-salary contracts this is workerCost;
    *  for salary+isForClient contracts it's the customer billing amount (orchestrator decides). */
   percentageBase: number;
+  /** True when the business's own legal entity employs the worker (never bill worker cost). */
+  ownEntity?: boolean;
 }): { total: number; lineItems: InvoiceLineItem[] } {
   const { billingMode, rateType, workerCost, workerCostLineItems, businessBillingLines, percentageBase } = args;
-  const includeWorkerCost = billingMode === "auto_invoice" && rateType !== "annual";
+  const includeWorkerCost = !args.ownEntity && billingMode === "auto_invoice" && rateType !== "annual";
   const lineItems: InvoiceLineItem[] = [];
   let total = 0;
 

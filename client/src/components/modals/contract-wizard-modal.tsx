@@ -231,6 +231,9 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
           : '',
         // SDP Entity
         sdpEntityId: existingContract.sdpEntityId || '',
+        // Employer: SDP (default) or the business's own legal entity (SaaS)
+        employerType: ((existingContract as any).employerType === 'business_entity' ? 'business_entity' : 'sdp') as string,
+        businessEntityId: (existingContract as any).businessEntityId || '',
       };
     }
     const base = {
@@ -289,6 +292,9 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       selectedBusinessId: '',
       // SDP Entity
       sdpEntityId: '',
+      // Employer: SDP (default) or the business's own legal entity (SaaS)
+      employerType: 'sdp' as string,
+      businessEntityId: '',
     };
     // Convert quote to contract: the quote's values over the defaults.
     return prefill && !editMode ? { ...base, ...(prefill.formData as Partial<typeof base>) } : base;
@@ -377,6 +383,37 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
   const termsBusinessName: string | undefined = isSDPInternal
     ? (businesses || []).find((b: any) => b.id === termsBusinessId)?.name
     : (user as any)?.business?.name;
+
+  // Business as employer (SaaS): when the contract's business has an approved
+  // entity in the chosen Work Location's country, step 4's "SDP Entity" card
+  // becomes "Employing entity": SDP or the business. Business users get their own
+  // business's entities; SDP those of the business the contract is for.
+  const entitiesBusinessId: string | undefined = isSDPInternal ? termsBusinessId : undefined;
+  const { data: usableEntities = [] } = useQuery<Array<{ id: string; legalName: string; countryId: string }>>({
+    queryKey: ['/api/business-entities/usable', entitiesBusinessId ?? 'me'],
+    queryFn: async () => {
+      const qs = entitiesBusinessId ? `?businessId=${encodeURIComponent(entitiesBusinessId)}` : '';
+      const res = await apiRequest('GET', `/api/business-entities/usable${qs}`);
+      return res.json();
+    },
+    enabled: open && (isSDPInternal ? !!entitiesBusinessId : (user as any)?.userType === 'business_user'),
+    retry: false,
+  });
+  const keepsExistingEntity = editMode && !!formData.businessEntityId
+    && formData.businessEntityId === (existingContract as any)?.businessEntityId;
+  const countryEntity = usableEntities.find((e) => e.countryId === formData.countryId)
+    ?? (keepsExistingEntity && formData.countryId === existingContract?.countryId
+      ? { id: formData.businessEntityId, legalName: (existingContract as any)?.employer?.name || 'Your entity', countryId: formData.countryId }
+      : undefined);
+  const isOwnEntity = formData.employerType === 'business_entity';
+  // A stale own-entity choice (country or business changed) falls back to SDP.
+  useEffect(() => {
+    if (formData.employerType !== 'business_entity') return;
+    if (countryEntity && countryEntity.id === formData.businessEntityId) return;
+    if (keepsExistingEntity && formData.countryId === existingContract?.countryId) return;
+    setFormData((f: any) => ({ ...f, employerType: 'sdp', businessEntityId: '' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formData.countryId, formData.employerType, formData.businessEntityId, countryEntity?.id]);
   const { data: existingTermsData } = useQuery<{ acceptance: BillingTermsAcceptanceView | null }>({
     queryKey: [`/api/contracts/${existingContract?.id}/billing-terms-acceptance`],
     enabled: open && editMode && !!existingContract?.id,
@@ -1300,7 +1337,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
     const partyAtStart = isSDPInternal ? (termsBusinessName || 'The business') : 'Your business';
     const partyPossessive = isSDPInternal ? `${termsBusinessName || 'the business'}'s` : 'your';
     const isSalary = formData.rateType === 'annual';
-    const billingAgentFlows = [
+    const allBillingAgentFlows = [
       {
         value: 'invoice_through_platform',
         id: 'billing-platform',
@@ -1322,7 +1359,9 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
         description: `SDP Global Pay invoices ${party}, and ${partyPossessive} invoice to the host client is generated automatically.`,
         steps: [
           // The SDP invoice carries the worker cost only on non-salary contracts.
-          isSalary
+          isOwnEntity
+            ? `SDP Global Pay invoices ${party} for SDP fees only (${partyPossessive} own entity pays the worker).`
+            : isSalary
             ? `SDP Global Pay invoices ${party} for SDP fees (the salary is paid through payroll).`
             : `SDP Global Pay invoices ${party} for the worker cost plus SDP fees, to fund the worker's payment.`,
           `An invoice from ${party} to the host client is generated automatically.`,
@@ -1330,6 +1369,10 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
         ],
       },
     ];
+    // Own entity: SDP cannot be billing agent for another company's employee.
+    const billingAgentFlows = isOwnEntity
+      ? allBillingAgentFlows.filter((flow) => flow.value !== 'invoice_through_platform')
+      : allBillingAgentFlows;
     const selectedFlow = termsRequired
       ? billingAgentFlows.find((flow) => flow.value === formData.billingMode)
       : undefined;
@@ -1833,7 +1876,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                       <Label htmlFor={`country-${country.id}`} className="text-center cursor-pointer">
                         <i className="fas fa-flag text-primary-500 mb-2 block"></i>
                         <span className="text-sm font-medium text-secondary-900 block">{country.name}</span>
-                        <span className="text-xs text-secondary-600">{country.sdpEntity}</span>
+                        <span className="text-xs text-secondary-600">{country.companyName}</span>
                       </Label>
                     </div>
                   ))}
@@ -3213,21 +3256,70 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                 </Card>
               )}
 
-              {/* SDP Entity Selection */}
-              <Card className="bg-secondary-50 border border-secondary-200">
+              {/* SDP Entity / Employing entity. When the business has an approved
+                  entity in the Work Location's country, this is where the employer
+                  is chosen (SDP or the business); otherwise SDP's entity, read-only. */}
+              <Card className="bg-secondary-50 border border-secondary-200" data-testid="card-employing-entity">
                 <CardContent className="p-4">
                   <h4 className="font-medium text-secondary-900 mb-3 flex items-center gap-2">
                     <Building2 className="h-4 w-4 text-secondary-600" />
-                    SDP Entity
+                    {countryEntity ? 'Employing entity' : 'SDP Entity'}
                   </h4>
-                  {formData.countryId ? (
+                  {formData.countryId && countryEntity ? (
+                    <div className="space-y-3" data-testid="section-employing-entity">
+                      <p className="text-sm text-secondary-600">
+                        {isSDPInternal ? 'The business is' : 'Your business is'} approved to employ workers in {selectedCountry?.name || 'this country'}.
+                        Choose who employs the worker on this contract:
+                      </p>
+                      <RadioGroup
+                        value={isOwnEntity ? 'business_entity' : 'sdp'}
+                        onValueChange={(value) => {
+                          const own = value === 'business_entity';
+                          setFormData({
+                            ...formData,
+                            employerType: own ? 'business_entity' : 'sdp',
+                            businessEntityId: own ? countryEntity.id : '',
+                            // SDP cannot be billing agent for another company's employee.
+                            ...(own && formData.billingMode === 'invoice_through_platform'
+                              ? { billingMode: 'invoice_separately', invoiceCustomer: false }
+                              : {}),
+                          });
+                        }}
+                        className="grid gap-2 sm:grid-cols-2"
+                        data-testid="radiogroup-employing-entity"
+                      >
+                        <label className="flex items-start gap-2 rounded border bg-white p-3 cursor-pointer">
+                          <RadioGroupItem value="sdp" id="employer-sdp" data-testid="radio-employer-sdp" className="mt-0.5" />
+                          <span className="text-sm">
+                            <span className="font-medium block">SDP as employer (EOR)</span>
+                            <span className="text-secondary-600">{selectedCountry?.companyName || `SDP ${selectedCountry?.name || 'Entity'}`}</span>
+                          </span>
+                        </label>
+                        <label className="flex items-start gap-2 rounded border bg-white p-3 cursor-pointer">
+                          <RadioGroupItem value="business_entity" id="employer-own" data-testid="radio-employer-own-entity" className="mt-0.5" />
+                          <span className="text-sm">
+                            <span className="font-medium block">{isSDPInternal ? 'The business itself' : 'Your business'}</span>
+                            <span className="text-secondary-600">{countryEntity.legalName}</span>
+                          </span>
+                        </label>
+                      </RadioGroup>
+                      {isOwnEntity ? (
+                        <p className="text-xs text-secondary-600" data-testid="text-own-entity-note">
+                          {isSDPInternal ? 'The business' : 'Your business'} employs the worker and runs payroll outside the platform.
+                          SDP Global Pay invoices its fees only, never the worker's pay.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-secondary-500">The SDP entity will handle billing and compliance and be the billing entity on all invoices for this contract.</p>
+                      )}
+                    </div>
+                  ) : formData.countryId ? (
                     (() => {
                       const selectedCountryObj = countries.find((c: any) => c.id === formData.countryId);
                       return (
                         <div>
                           <p className="text-sm text-secondary-600 mb-2">The SDP entity that will handle billing and compliance for this contract:</p>
                           <div className="p-3 bg-white rounded border border-secondary-200 text-sm font-medium text-secondary-900">
-                            {selectedCountryObj?.sdpEntity || `SDP ${selectedCountryObj?.name || 'Entity'}`}
+                            {selectedCountryObj?.companyName || `SDP ${selectedCountryObj?.name || 'Entity'}`}
                           </div>
                           <p className="text-xs text-secondary-500 mt-1">The selected entity will be used as the billing entity on all invoices for this contract.</p>
                           <input type="hidden" value={formData.countryId} onChange={() => {}} />
@@ -3669,12 +3761,17 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                         rateAmount: formData.rate,
                         rateCurrency: formData.currency,
                         rateType: formData.rateType,
+                        // Employer for the {{sdpEntity*}} variables (SDP or the business's own entity)
+                        countryId: formData.countryId,
+                        employerType: formData.employerType,
+                        businessEntityId: formData.businessEntityId,
                       };
 
                       try {
-                        // For super admin users, get the business from the selected worker
+                        // The contract's business (SDP: the one it is for; business user: their own),
+                        // else the selected worker's business.
                         const selectedWorker = workers.find((w: any) => w.id === formData.workerId);
-                        const businessId = selectedWorker?.businessId || (user as any)?.business?.id;
+                        const businessId = (isSDPInternal ? termsBusinessId : (user as any)?.business?.id) || selectedWorker?.businessId;
                         
                         if (!businessId) {
                           toast({

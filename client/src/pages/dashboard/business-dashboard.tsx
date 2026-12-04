@@ -20,6 +20,7 @@ import { WorkforceByCountryChart } from "@/components/dashboard/workforce-by-cou
 import { MonthlyMoneyChart } from "@/components/dashboard/monthly-money-chart";
 import { DashboardQuickActions } from "@/components/dashboard/quick-actions";
 import { useDashboardSummary } from "@/components/dashboard/use-dashboard-summary";
+import { EntityRequestCard } from "@/components/dashboard/entity-request-card";
 
 function leaveTypeTitle(t: string): string {
   return t.replace(/_/g, " ").replace(/\b\w/g, l => l.toUpperCase());
@@ -64,6 +65,8 @@ export function BusinessDashboard() {
           chip={summary.businessName}
           actions={<DashboardQuickActions />}
         />
+
+        <EntityRequestCard />
 
         <div className="grid grid-cols-2 gap-5 lg:grid-cols-4">
           <StatCard label="Workers" value={summary.kpis.totalWorkers} icon={Users}
