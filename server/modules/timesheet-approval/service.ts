@@ -28,7 +28,11 @@ import {
   type InvoiceContext,
 } from "./invoices";
 import { consumeApprovalToken, releaseApprovalToken } from "./tokens";
-import type { ApprovalActor, AuthUser, BillingSnapshot, StatusUpdateResult } from "./types";
+import type { ApprovalActor, AuthUser, BillingSnapshot, InvoiceLineItem, StatusUpdateResult } from "./types";
+import {
+  doesContractRequireInterpretation,
+  payInterpretationService,
+} from "../pay-interpretation";
 
 export async function processStatusUpdate(args: {
   timesheetId: string;
@@ -92,14 +96,22 @@ export async function processStatusUpdate(args: {
   }
   console.log(`[invoice] timesheet ${timesheetId} → status='${status}' via=${decision.approvedVia} contractId=${timesheet.contractId}`);
 
-  // 4. Side effects (only on approval). Best-effort — invoicing failures must not roll back the
-  //    status change. We log and move on.
+  // 4. Side effects (only on approval). Best-effort — invoicing/interpretation failures must not
+  //    roll back the status change. We log and move on.
   if (status === "approved") {
     try {
-      if (!invoiceUserId) throw new Error("no user id available for invoice createdBy");
-      await runAutoInvoiceForApproval({ contract, timesheet, userId: invoiceUserId });
+      if (doesContractRequireInterpretation(contract)) {
+        // Hold auto-invoicing until an authorised reviewer confirms the pay interpretation.
+        console.log(
+          `[invoice] holding auto-invoice for timesheet ${timesheetId} — pay interpretation required (contract ${contract.id})`,
+        );
+        await payInterpretationService.runInterpretationOnApproval({ contract, timesheet });
+      } else {
+        if (!invoiceUserId) throw new Error("no user id available for invoice createdBy");
+        await runAutoInvoiceForApproval({ contract, timesheet, userId: invoiceUserId });
+      }
     } catch (err: any) {
-      console.error("[invoice] FAILED to auto-generate invoice on timesheet approval:", err?.message);
+      console.error("[invoice] FAILED post-approval hook on timesheet approval:", err?.message);
       console.error("[invoice] stack:", err?.stack);
     }
   }
@@ -107,14 +119,15 @@ export async function processStatusUpdate(args: {
   return { ok: true };
 }
 
-// ─── Internal: auto-invoice orchestration ───────────────────────────────────
+// ─── Auto-invoice orchestration (also called after interpretation confirmation) ──
 
-async function runAutoInvoiceForApproval(args: {
+export async function runAutoInvoiceForApproval(args: {
   contract: any;
   timesheet: any;
   userId: string;
+  workerCostOverride?: { workerCost: number; workerCostLineItems: InvoiceLineItem[] };
 }): Promise<void> {
-  const { contract, timesheet, userId } = args;
+  const { contract, timesheet, userId, workerCostOverride } = args;
   const rateType = contract.rateType || "hourly";
 
   // Salary + no host-client billing → payroll handles it. Nothing to do.
@@ -139,7 +152,13 @@ async function runAutoInvoiceForApproval(args: {
     return;
   }
 
-  const snapshot = await buildBillingSnapshot({ contract, timesheet, billingMode, rateType });
+  const snapshot = await buildBillingSnapshot({
+    contract,
+    timesheet,
+    billingMode,
+    rateType,
+    workerCostOverride,
+  });
 
   // Pre-fetch invoices once; each factory checks against this list for idempotency.
   const existingInvoices = await storage.getAllSdpInvoices();
@@ -174,8 +193,9 @@ async function buildBillingSnapshot(args: {
   timesheet: any;
   billingMode: string;
   rateType: string;
+  workerCostOverride?: { workerCost: number; workerCostLineItems: InvoiceLineItem[] };
 }): Promise<BillingSnapshot> {
-  const { contract, timesheet, billingMode, rateType } = args;
+  const { contract, timesheet, billingMode, rateType, workerCostOverride } = args;
   const rateStructure = contract.rateStructure || "single";
   const clientBillingType = contract.clientBillingType || "rate_based";
 
@@ -190,9 +210,14 @@ async function buildBillingSnapshot(args: {
     partitionBillingLines(activeBillingLines as any);
   const tierDiscountRows = await storage.getContractTierDiscounts(contract.id);
 
-  // Worker cost (pure)
-  const { workerCost, lineItems: workerCostLineItems } =
-    computeWorkerCost(contract, timesheet.entries || [], rateLines as any);
+  // Worker cost (uses confirmed pay interpretation when provided, otherwise pure calculation)
+  const workerCostResult = workerCostOverride
+    ? {
+        workerCost: workerCostOverride.workerCost,
+        lineItems: workerCostOverride.workerCostLineItems,
+      }
+    : computeWorkerCost(contract, timesheet.entries || [], rateLines as any);
+  const { workerCost, lineItems: workerCostLineItems } = workerCostResult;
 
   // Salary contracts may legitimately have workerCost=0 (paid via payroll); only treat
   // zero/negative as an error when the worker is paid per-period.

@@ -4,6 +4,10 @@ import { storage } from "../../storage";
 import { resolveTimesheetListScope } from "./authorize";
 import { fetchTimesheetList } from "./repository";
 import type { AuthUser, ListTimesheetsResult, TimesheetListQuery } from "./types";
+import {
+  doesContractRequireInterpretation,
+  payInterpretationRepository,
+} from "../pay-interpretation";
 
 /**
  * For business users we mark each row as `isProvided` (worker provided to this business
@@ -55,6 +59,16 @@ export async function listTimesheets(user: AuthUser, query: TimesheetListQuery):
 
   let items = tagProvidedFlag(scope, raw.items);
   items = await Promise.all(items.map(attachContractMeta));
+
+  // Batch-attach pay interpretation status badges (single query, country-agnostic)
+  const interpMap = await payInterpretationRepository.getSummariesByTimesheetIds(
+    items.map((t: any) => t.id),
+  );
+  items = items.map((t: any) => ({
+    ...t,
+    requiresInterpretation: doesContractRequireInterpretation(t.contract),
+    interpretation: interpMap.get(t.id) ?? null,
+  }));
 
   return {
     ok: true,

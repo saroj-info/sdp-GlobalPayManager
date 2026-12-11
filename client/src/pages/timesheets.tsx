@@ -33,8 +33,13 @@ import {
   Clock, CheckCircle, XCircle, Calendar, User, Plus, Edit, Save, X,
   CalendarDays, DollarSign, Info, Upload, FileText, Trash2, Building2,
   LayoutGrid, List as ListIcon, ChevronDown, ChevronUp, Receipt, Search,
-  Filter, Globe, X as XIcon
+  Filter, Globe, X as XIcon, Scale
 } from 'lucide-react';
+import { PayInterpretationQueueTab } from "@/components/timesheets/PayInterpretationQueueTab";
+import {
+  InterpretationStatusBadge,
+  PayInterpretationReviewDrawer,
+} from "@/components/timesheets/PayInterpretationReviewDrawer";
 import { useAuth } from "@/hooks/useAuth";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
@@ -222,6 +227,8 @@ export default function Timesheets() {
   const [attachments, setAttachments] = useState<File[]>([]);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'submitted' | 'approved' | 'rejected'>('all');
+  const [activeSection, setActiveSection] = useState<'timesheets' | 'interpretation'>('timesheets');
+  const [reviewTimesheetId, setReviewTimesheetId] = useState<string | null>(null);
   const [timesheetTab, setTimesheetTab] = useState<'own' | 'provided'>('own');
   // Track expanded timesheets as a Set so multiple cards can be expanded independently.
   const [expandedTimesheetIds, setExpandedTimesheetIds] = useState<Set<string>>(new Set());
@@ -252,6 +259,16 @@ export default function Timesheets() {
   const queryClient = useQueryClient();
 
   const isWorker = (user as any)?.userType === 'worker';
+
+  const { data: interpBadgeData } = useQuery<any>({
+    queryKey: ['/api/pay-interpretations', 'badge-summary'],
+    queryFn: async () => {
+      const res = await apiRequest('GET', '/api/pay-interpretations?page=1&pageSize=1');
+      return res.json();
+    },
+    enabled: !isWorker,
+  });
+  const awaitingInterpretationCount: number = interpBadgeData?.kpis?.awaitingReview ?? 0;
   const isSDP = (user as any)?.userType === 'sdp_internal';
   const isBusiness = (user as any)?.userType === 'business_user';
 
@@ -599,6 +616,7 @@ export default function Timesheets() {
         if (typeof first !== 'string') return false;
         return (
           first.startsWith('/api/timesheets') ||
+          first.startsWith('/api/pay-interpretations') ||
           first.startsWith('/api/sdp-invoices') ||
           first.startsWith('/api/invoices')
         );
@@ -1429,6 +1447,26 @@ export default function Timesheets() {
                   Awaiting approval by {approverRole === 'sdp' ? 'SDP' : approverRole === 'business' ? 'Employing Business' : 'Host Client'}
                 </span>
               )}
+              {!isWorker && (timesheet.requiresInterpretation || timesheet.interpretation) && (
+                <div className="flex items-center gap-2">
+                  {timesheet.interpretation && (
+                    <InterpretationStatusBadge
+                      status={timesheet.interpretation.status}
+                      hasShortfall={timesheet.interpretation.hasShortfall}
+                      shortfallAmount={timesheet.interpretation.shortfallAmount}
+                    />
+                  )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="border-blue-300 text-blue-700 hover:bg-blue-50"
+                    onClick={() => setReviewTimesheetId(timesheet.id)}
+                  >
+                    <Scale className="h-4 w-4 mr-1" />
+                    {timesheet.interpretation ? 'Review Interpretation' : 'Interpret Pay'}
+                  </Button>
+                </div>
+              )}
               {canDeleteTimesheet(timesheet, provided) && (
                 <Button size="sm" variant="destructive" onClick={() => setPendingDelete(timesheet)} disabled={deleteTimesheetMutation.isPending} data-testid={`button-delete-timesheet-${timesheet.id}`}>
                   <Trash2 className="h-4 w-4 mr-1" />Delete
@@ -1460,7 +1498,22 @@ export default function Timesheets() {
           <StatusIcon status={s} />
           <span className="capitalize">{s}</span>
         </Badge>
-        <div className="flex gap-1">
+        <div className="flex gap-1 items-center">
+          {!isWorker && (timesheet.requiresInterpretation || timesheet.interpretation) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs text-blue-700 hover:bg-blue-50"
+              onClick={() => setReviewTimesheetId(timesheet.id)}
+            >
+              <Scale className="h-3 w-3 mr-1" />
+              {timesheet.interpretation?.hasShortfall
+                ? 'Shortfall'
+                : timesheet.interpretation?.status === 'approved'
+                  ? 'Payroll Ready'
+                  : 'Interpret'}
+            </Button>
+          )}
           {canEditTimesheet(timesheet) && (
             <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => openEditTimesheet(timesheet)} data-testid={`button-edit-timesheet-${timesheet.id}`}>
               <Edit className="h-3 w-3 mr-1" />Edit
@@ -1557,7 +1610,37 @@ export default function Timesheets() {
                 <Plus className="h-4 w-4" />New Timesheet
               </Button>
             )}
+            {!isWorker && (
+              <div className="inline-flex rounded-lg border bg-white p-1 shadow-sm">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeSection === 'timesheets' ? 'default' : 'ghost'}
+                  className="h-8 text-xs gap-1.5"
+                  onClick={() => setActiveSection('timesheets')}
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  Timesheets
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeSection === 'interpretation' ? 'default' : 'ghost'}
+                  className="h-8 text-xs gap-1.5"
+                  onClick={() => setActiveSection('interpretation')}
+                >
+                  <Scale className="h-3.5 w-3.5" />
+                  Pay Interpretation
+                  {awaitingInterpretationCount > 0 && (
+                    <Badge className="ml-0.5 h-5 px-1.5 text-[10px] bg-amber-500 text-white hover:bg-amber-500">
+                      {awaitingInterpretationCount}
+                    </Badge>
+                  )}
+                </Button>
+              </div>
+            )}
           </div>
+          {activeSection === 'timesheets' && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {([
               { key: 'all', label: 'Total', icon: ListIcon, accent: 'text-secondary-700', bg: 'bg-white' },
@@ -1582,7 +1665,13 @@ export default function Timesheets() {
               );
             })}
           </div>
+          )}
         </div>
+
+        {!isWorker && activeSection === 'interpretation' ? (
+          <PayInterpretationQueueTab />
+        ) : (
+        <>
 
         {/* No eligible contracts */}
         {isWorker && workerTimesheetContracts.length === 0 && (
@@ -2105,6 +2194,16 @@ export default function Timesheets() {
           // No provided timesheets (or not a business) — just render the own list directly.
           return ownListWithPagination;
         })()}
+        </>
+        )}
+
+        <PayInterpretationReviewDrawer
+          open={Boolean(reviewTimesheetId)}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setReviewTimesheetId(null);
+          }}
+          timesheetId={reviewTimesheetId}
+        />
       </div>
     </div>
   );

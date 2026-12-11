@@ -42,6 +42,7 @@ import { registerBusinessEntitiesRoutes, businessEntitiesService } from "./modul
 import { registerFxRoutes } from "./modules/fx";
 import { registerCountryCostsRoutes } from "./modules/countryCosts";
 import { registerAuAwardsRoutes } from "./modules/auAwards";
+import { registerPayInterpretationRoutes } from "./modules/pay-interpretation";
 
 // Simple in-memory rate limiting for login attempts
 const loginAttempts = new Map<string, { count: number; lastAttempt: Date; lockedUntil?: Date }>();
@@ -7743,6 +7744,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']),
     requireSdpRole(['sdp_super_admin', 'sdp_admin']),
   );
+  registerPayInterpretationRoutes(app, authMiddleware);
   registerFxRoutes(app, authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']));
   registerQuotesRoutes(
     app,

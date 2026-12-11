@@ -20,14 +20,13 @@ import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClie
 import { useToast } from "@/hooks/use-toast";
 import type { AuRosterPresetRow, RosterPresetShiftTemplate } from "@shared/auAwards";
 import {
-  DEFAULT_NRC_MULTIPLIERS,
-  evaluateNegotiatedRateScenario,
   normalizeEnteredRate,
   round2,
   type NegotiatedRateCalculationResult,
   type RateStatutoryBasis,
   type RosterShiftInput,
 } from "@shared/auRateCalculation";
+import { interpretAuTimesheet } from "@shared/payInterpretationEngine";
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -35,6 +34,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Info,
   Plus,
   Scale,
   Sparkles,
@@ -160,6 +160,7 @@ export function NegotiatedRateWizardDialog({
     String(initialCheck?.ordinaryDailyLimit ?? 7.6),
   );
   const [showAdvancedRules, setShowAdvancedRules] = useState(false);
+  const [showCalcBreakdown, setShowCalcBreakdown] = useState(true);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [rows, setRows] = useState<DayRow[]>(() =>
     buildFullWeekRows(defaultPayCycle === "Fortnightly" ? 2 : 1),
@@ -202,7 +203,7 @@ export function NegotiatedRateWizardDialog({
   });
 
   const { data: holidaysPayload } = useQuery<{
-    holidays: Array<{ holidayDate: string; name: string }>;
+    holidays: Array<{ holidayDate: string; name: string; isVerified?: boolean }>;
   }>({
     queryKey: ["/api/au-holidays", workState],
     queryFn: async () =>
@@ -213,6 +214,18 @@ export function NegotiatedRateWizardDialog({
         )
       ).json(),
     enabled: open && Boolean(workState),
+    staleTime: 60_000,
+  });
+
+  const { data: awardDetailPayload } = useQuery<{
+    award?: { code: string; name: string; ratesVerified?: boolean; rulesStatus?: string };
+    classifications?: Array<{ id: string; classification: string; basePayRateId?: string | null; calculatedRate?: string | null; baseRate?: string | null }>;
+    penalties?: Array<any>;
+  }>({
+    queryKey: ["/api/au-awards", awardCode, "interpretation-rules"],
+    queryFn: async () =>
+      (await apiRequest("GET", `/api/au-awards/${encodeURIComponent(awardCode)}`)).json(),
+    enabled: open && Boolean(awardCode),
     staleTime: 60_000,
   });
 
@@ -301,33 +314,86 @@ export function NegotiatedRateWizardDialog({
     [rows],
   );
 
-  const calc = useMemo(
-    () =>
-      evaluateNegotiatedRateScenario({
-        shifts: activeWorkingShifts,
-        negotiatedWageExSuper: norm.wageExStatutory,
-        awardBaseHourlyRate: awardBaseHourlyRate || 0,
-        casualLoadingPct,
-        allowancePerHour: 0,
-        ordinaryDailyLimit: Number(ordinaryDailyLimit) || 7.6,
-        otFirstHours: 2,
-        multipliers: DEFAULT_NRC_MULTIPLIERS,
-        shiftStartAfternoon: 12,
-        shiftStartNight: 18,
-        includeShiftPremium: false,
-        holidayDates: new Set(holidayMap.keys()),
-        verifiedRates: false,
-        verifiedRules: false,
-        approvedContract: false,
-      }),
-    [
-      activeWorkingShifts,
-      norm.wageExStatutory,
-      awardBaseHourlyRate,
+  const interpretation = useMemo(() => {
+    const matchedCls = (awardDetailPayload?.classifications || []).find(
+      (c) =>
+        classificationName &&
+        c.classification.toLowerCase() === classificationName.trim().toLowerCase(),
+    );
+    return interpretAuTimesheet({
+      awardCode: awardCode || "UNSPECIFIED",
+      awardName: awardDetailPayload?.award?.name || awardCode || "Selected Award / EBA",
+      classificationName: classificationName || null,
+      workState: workState || null,
+      employmentType: employmentType || "casual",
+      rateMode: "negotiated_flat_rate",
+      contractHourlyRate: enteredFlatRate || 0,
+      rateStatutoryBasis,
+      statutoryRatePct,
+      casualLoadingIncluded: isCasual,
       casualLoadingPct,
-      ordinaryDailyLimit,
-      holidayMap,
-    ],
+      awardBaseHourlyRate: awardBaseHourlyRate || 0,
+      allowancePerHour: 0,
+      ordinaryDailyLimit: Number(ordinaryDailyLimit) || 7.6,
+      otFirstHours: 2,
+      includeShiftPremium: false,
+      penalties: awardDetailPayload?.penalties || [],
+      basePayRateId: matchedCls?.basePayRateId ?? null,
+      holidayDates: new Set(holidayMap.keys()),
+      awardRatesVerified: Boolean(awardDetailPayload?.award?.ratesVerified),
+      awardRulesVerified: awardDetailPayload?.award?.rulesStatus === "approved",
+      hasUnverifiedHolidays: (holidaysPayload?.holidays ?? []).some((h) => !h.isVerified),
+      shifts: activeWorkingShifts.map((s) => ({
+        id: s.id,
+        date: s.date,
+        start: s.start,
+        end: s.end,
+        breakMinutes: s.breakMinutes,
+      })),
+    });
+  }, [
+    awardDetailPayload,
+    awardCode,
+    classificationName,
+    workState,
+    employmentType,
+    enteredFlatRate,
+    rateStatutoryBasis,
+    statutoryRatePct,
+    isCasual,
+    casualLoadingPct,
+    awardBaseHourlyRate,
+    ordinaryDailyLimit,
+    holidayMap,
+    holidaysPayload?.holidays,
+    activeWorkingShifts,
+  ]);
+
+  const calc: NegotiatedRateCalculationResult = useMemo(
+    () => ({
+      segments: interpretation.lines.map((l, idx) => ({
+        date: l.workDate || "",
+        shiftId: l.timesheetEntryId || `seg-${idx}`,
+        code: l.payCategory,
+        phase: l.payCode,
+        hours: l.units,
+        rate: l.effectiveRate,
+        value: l.amount,
+      })),
+      buckets: interpretation.buckets.map((b) => ({
+        code: b.payCategory,
+        hours: b.hours,
+        value: b.amount,
+      })),
+      totalHours: interpretation.totalHours,
+      awardTotal: interpretation.interpretedPayTotal,
+      negotiatedTotal: interpretation.contractPayTotal,
+      difference: interpretation.varianceAmount,
+      shortfall: interpretation.shortfallAmount,
+      days: new Set(interpretation.lines.map((l) => l.workDate).filter(Boolean)).size,
+      warnings: interpretation.warnings,
+    }),
+    [interpretation],
   );
 
   const applyPreset = (preset: AuRosterPresetRow) => {
@@ -669,7 +735,7 @@ export function NegotiatedRateWizardDialog({
               className="w-full flex items-center justify-between px-3 py-2 text-xs text-muted-foreground hover:text-foreground"
             >
               <span>
-                Award rule assumptions: {ordinaryDailyLimit}h ordinary/day · OT 1.5x (first 2h) / 2.0x · Sat 1.5x · Sun 2.0x · PH 2.5x
+                {awardCode || "Award"} rules: {ordinaryDailyLimit}h ordinary/day · Ord {interpretation.resolvedRules.rules.ordinary.pct}% · OT {interpretation.resolvedRules.rules.ot1.pct}% (first 2h) / {interpretation.resolvedRules.rules.ot2.pct}% · Sat {interpretation.resolvedRules.rules.sat.pct}% · Sun {interpretation.resolvedRules.rules.sun.pct}% · PH {interpretation.resolvedRules.rules.ph.pct}%
               </span>
               {showAdvancedRules ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
@@ -739,6 +805,81 @@ export function NegotiatedRateWizardDialog({
               </AlertDescription>
             </Alert>
           )}
+
+          {/* Transparent Calculation Breakdown (powered by the Phase 3 Award/EBA model) */}
+          <div className="rounded-md border bg-slate-50/70">
+            <button
+              type="button"
+              onClick={() => setShowCalcBreakdown((v) => !v)}
+              className="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-100/70"
+            >
+              <span className="flex items-center gap-1.5">
+                <Info className="h-3.5 w-3.5 text-blue-600" />
+                How Modelled Award Minimum &amp; Negotiated Wage were calculated
+              </span>
+              {showCalcBreakdown ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {showCalcBreakdown && (
+              <div className="px-3 pb-3 pt-2 border-t space-y-2.5 text-xs">
+                <div className="space-y-1 text-slate-600">
+                  {interpretation.assumptions.explanationSummary.map((line, i) => (
+                    <div key={i} className="flex items-start gap-1.5">
+                      <span className="text-blue-600">•</span>
+                      <span>{line}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {interpretation.buckets.length > 0 && (
+                  <div className="rounded border bg-white overflow-hidden">
+                    <Table>
+                      <TableHeader>
+                        <TableRow className="text-[11px] bg-slate-50">
+                          <TableHead className="py-1.5">Award Pay Bucket</TableHead>
+                          <TableHead className="py-1.5 text-right">Hours</TableHead>
+                          <TableHead className="py-1.5 text-right">Multiplier</TableHead>
+                          <TableHead className="py-1.5 text-right">Rate</TableHead>
+                          <TableHead className="py-1.5 text-right">Subtotal</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {interpretation.buckets.map((b, i) => (
+                          <TableRow key={i} className="text-[11px]">
+                            <TableCell className="py-1.5">
+                              <div className="font-medium">{b.payCategory}</div>
+                              <div className="text-[10px] text-muted-foreground">
+                                {b.source === "instrument_penalties"
+                                  ? `${awardCode} synced penalty`
+                                  : b.source === "derived_from_instrument"
+                                    ? "Derived from permanent OT + casual loading"
+                                    : "Fallback estimate — verify against instrument"}
+                              </div>
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right tabular-nums">
+                              {b.hours.toFixed(2)}h
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right tabular-nums">
+                              {Math.round(b.multiplier * 100)}%
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right tabular-nums">
+                              {fmtAud(b.effectiveRate)}/hr
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right font-semibold tabular-nums">
+                              {fmtAud(b.amount)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <DialogFooter className="gap-2">

@@ -2644,5 +2644,6 @@ export type InsertMarginPaymentType = z.infer<typeof insertMarginPaymentSchema>;
 export type SelectMarginPaymentType = typeof marginPayments.$inferSelect;
 
 export * from "./auAwards";
+export * from "./payInterpretation";
 
 
