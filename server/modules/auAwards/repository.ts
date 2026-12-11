@@ -7,6 +7,7 @@ import {
   fwcSyncLogs,
   publicHolidays,
   contractNegotiatedRateAssessments,
+  auRosterPresets,
   contracts,
   workers,
   businesses,
@@ -17,6 +18,8 @@ import {
   type FwcSyncLogRow,
   type PublicHolidayRow,
   type ContractNegotiatedRateAssessmentRow,
+  type AuRosterPresetRow,
+  type RosterPresetShiftTemplate,
 } from "../../../shared/schema";
 import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 
@@ -730,5 +733,127 @@ export const auAwardsRepository = {
       .where(eq(contractNegotiatedRateAssessments.id, existing.id))
       .returning();
     return updated ?? null;
+  },
+
+  async ensureSystemRosterPresets(): Promise<void> {
+    const existing = await db
+      .select({ id: auRosterPresets.id })
+      .from(auRosterPresets)
+      .where(eq(auRosterPresets.isSystem, true))
+      .limit(1);
+    if (existing.length > 0) return;
+
+    const makeCycle = (
+      daysOn: number,
+      daysOff: number,
+      start: string,
+      end: string,
+      breakMinutes: number,
+    ): RosterPresetShiftTemplate[] => {
+      const total = daysOn + daysOff;
+      return Array.from({ length: total }, (_, i) => ({
+        dayOffset: i,
+        isWorking: i < daysOn,
+        start,
+        end,
+        breakMinutes,
+      }));
+    };
+
+    const seeds: Array<typeof auRosterPresets.$inferInsert> = [
+      {
+        name: "Mon–Fri Standard (38h)",
+        description: "Monday to Friday 9:00–17:06 (30m break), Saturday & Sunday off",
+        awardCode: null,
+        payCycle: "Weekly",
+        daysOn: 5,
+        daysOff: 2,
+        ordinaryDailyLimit: "7.60",
+        patternShifts: makeCycle(5, 2, "09:00", "17:06", 30),
+        usageCount: 10,
+        isSystem: true,
+      },
+      {
+        name: "Mon–Fri + Saturday",
+        description: "6 days Monday–Saturday (7.6h/day), Sunday off",
+        awardCode: null,
+        payCycle: "Weekly",
+        daysOn: 6,
+        daysOff: 1,
+        ordinaryDailyLimit: "7.60",
+        patternShifts: makeCycle(6, 1, "09:00", "17:06", 30),
+        usageCount: 5,
+        isSystem: true,
+      },
+      {
+        name: "FIFO 8:6 (8 on × 11h, 6 off)",
+        description: "Mining / Resources Fly-In Fly-Out: 8 continuous 11h days, 6 unpaid days off",
+        awardCode: null,
+        payCycle: "Fortnightly",
+        daysOn: 8,
+        daysOff: 6,
+        ordinaryDailyLimit: "8.00",
+        patternShifts: makeCycle(8, 6, "06:00", "17:30", 30),
+        usageCount: 8,
+        isSystem: true,
+      },
+      {
+        name: "FIFO 14:7 (14 on × 11h, 7 off)",
+        description: "Mining / Resources Fly-In Fly-Out: 14 continuous 11h days, 7 unpaid days off",
+        awardCode: null,
+        payCycle: "Roster Cycle",
+        daysOn: 14,
+        daysOff: 7,
+        ordinaryDailyLimit: "8.00",
+        patternShifts: makeCycle(14, 7, "06:00", "17:30", 30),
+        usageCount: 9,
+        isSystem: true,
+      },
+    ];
+
+    await db.insert(auRosterPresets).values(seeds);
+  },
+
+  async listRosterPresets(awardCode?: string | null): Promise<AuRosterPresetRow[]> {
+    await this.ensureSystemRosterPresets();
+    const all = await db
+      .select()
+      .from(auRosterPresets)
+      .orderBy(desc(auRosterPresets.usageCount), asc(auRosterPresets.name));
+
+    const code = (awardCode || "").trim().toUpperCase();
+    if (!code) return all;
+
+    // Award-matched presets first, then global presets, then other award presets
+    return [...all].sort((a, b) => {
+      const rank = (r: AuRosterPresetRow) => {
+        if (r.awardCode && r.awardCode.toUpperCase() === code) return 0;
+        if (!r.awardCode) return 1;
+        return 2;
+      };
+      const diff = rank(a) - rank(b);
+      if (diff !== 0) return diff;
+      return (b.usageCount ?? 0) - (a.usageCount ?? 0);
+    });
+  },
+
+  async createRosterPreset(
+    data: Omit<typeof auRosterPresets.$inferInsert, "id" | "createdAt" | "updatedAt">,
+  ): Promise<AuRosterPresetRow> {
+    const [inserted] = await db
+      .insert(auRosterPresets)
+      .values(data)
+      .returning();
+    return inserted;
+  },
+
+  async incrementRosterPresetUsage(id: string): Promise<void> {
+    await db
+      .update(auRosterPresets)
+      .set({
+        usageCount: sql`${auRosterPresets.usageCount} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(eq(auRosterPresets.id, id));
   },
 };

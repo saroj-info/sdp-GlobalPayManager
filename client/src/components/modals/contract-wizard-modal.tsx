@@ -3025,15 +3025,22 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   </div>
 
                   {/* Rate Structure (Hourly/Daily only) — shown ABOVE rates */}
-                  {(formData.rateType === 'hourly' || formData.rateType === 'daily') && (
+                  {(formData.rateType === 'hourly' || formData.rateType === 'daily') && (() => {
+                    const auLocksToMultiple =
+                      isAuEmployee && Boolean(formData.auAwardCode) && formData.auRateMode !== 'negotiated_flat_rate';
+                    const auLocksToSingle =
+                      isAuEmployee && Boolean(formData.auAwardCode) && formData.auRateMode === 'negotiated_flat_rate';
+                    return (
                     <div>
                       <Label className="text-sm font-medium text-secondary-700 mb-2 block">Rate Structure</Label>
                       <RadioGroup
                         value={formData.rateStructure}
                         onValueChange={(value) => {
+                          if (value === 'single' && auLocksToMultiple) return;
+                          if (value === 'multiple' && auLocksToSingle) return;
                           const updates: any = { rateStructure: value };
                           if (value === 'multiple' && projectRateLines.length === 0) {
-                            setProjectRateLines([{ projectName: 'Standard Rate', projectCode: '', rateType: formData.rateType, rate: formData.rate || '', clientRate: '', currency: formData.currency || 'AUD', isDefault: true }]);
+                            setProjectRateLines([{ projectName: 'Standard Rate', projectCode: '', rateType: formData.rateType, rate: auMultiBaseInput || formData.rate || '', clientRate: '', currency: formData.currency || 'AUD', isDefault: true }]);
                           }
                           if (value === 'single') {
                             setProjectRateLines([]);
@@ -3042,23 +3049,28 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                         }}
                         className="grid grid-cols-2 gap-3"
                       >
-                        <div className={`flex items-start space-x-3 p-3 border rounded-lg cursor-pointer ${formData.rateStructure !== 'multiple' ? 'border-primary-500 bg-primary-50' : 'border-secondary-300 bg-white'}`}>
-                          <RadioGroupItem value="single" id="rate-single" className="mt-0.5" />
-                          <Label htmlFor="rate-single" className="cursor-pointer">
+                        <div className={`flex items-start space-x-3 p-3 border rounded-lg ${auLocksToMultiple ? 'opacity-45 cursor-not-allowed bg-gray-100 border-gray-200' : formData.rateStructure !== 'multiple' ? 'cursor-pointer border-primary-500 bg-primary-50' : 'cursor-pointer border-secondary-300 bg-white'}`}>
+                          <RadioGroupItem value="single" id="rate-single" disabled={auLocksToMultiple} className="mt-0.5" />
+                          <Label htmlFor="rate-single" className={auLocksToMultiple ? 'cursor-not-allowed' : 'cursor-pointer'}>
                             <div className="font-medium text-secondary-900">Single Rate</div>
-                            <div className="text-xs text-secondary-500">One rate applies to all work</div>
+                            <div className="text-xs text-secondary-500">
+                              {auLocksToMultiple ? 'Disabled for Standard Award / EBA Rates' : 'One rate applies to all work'}
+                            </div>
                           </Label>
                         </div>
-                        <div className={`flex items-start space-x-3 p-3 border rounded-lg cursor-pointer ${formData.rateStructure === 'multiple' ? 'border-primary-500 bg-primary-50' : 'border-secondary-300 bg-white'}`}>
-                          <RadioGroupItem value="multiple" id="rate-multiple" className="mt-0.5" />
-                          <Label htmlFor="rate-multiple" className="cursor-pointer">
+                        <div className={`flex items-start space-x-3 p-3 border rounded-lg ${auLocksToSingle ? 'opacity-45 cursor-not-allowed bg-gray-100 border-gray-200' : formData.rateStructure === 'multiple' ? 'cursor-pointer border-primary-500 bg-primary-50' : 'cursor-pointer border-secondary-300 bg-white'}`}>
+                          <RadioGroupItem value="multiple" id="rate-multiple" disabled={auLocksToSingle} className="mt-0.5" />
+                          <Label htmlFor="rate-multiple" className={auLocksToSingle ? 'cursor-not-allowed' : 'cursor-pointer'}>
                             <div className="font-medium text-secondary-900">Multiple Rates / Penalty Rates</div>
-                            <div className="text-xs text-secondary-500">Different rates per project or rate type</div>
+                            <div className="text-xs text-secondary-500">
+                              {auLocksToSingle ? 'Disabled for Negotiated Flat Rate' : 'Different rates per project or rate type'}
+                            </div>
                           </Label>
                         </div>
                       </RadioGroup>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Fixed Salary: CTC + currency + optional client rate */}
                   {formData.rateType === 'annual' && (
@@ -3430,7 +3442,31 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                   className="h-8 text-xs bg-white max-w-xs"
                                   placeholder={formData.auAwardMinHourlyRate || "e.g. 50.00"}
                                   value={auMultiBaseInput}
-                                  onChange={(e) => setAuMultiBaseInput(e.target.value)}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    setAuMultiBaseInput(nextVal);
+                                    // Keep the default starter "Standard Rate" line in sync automatically
+                                    setProjectRateLines((prev) => {
+                                      if (prev.length === 0) {
+                                        return [
+                                          {
+                                            projectName: "Standard Rate",
+                                            projectCode: "",
+                                            rateType: "hourly",
+                                            rate: nextVal,
+                                            clientRate: "",
+                                            currency: formData.currency || "AUD",
+                                            isDefault: true,
+                                          },
+                                        ];
+                                      }
+                                      const first = prev[0];
+                                      if (first.projectName === "Standard Rate" && !first.projectCode) {
+                                        return [{ ...first, rate: nextVal }, ...prev.slice(1)];
+                                      }
+                                      return prev;
+                                    });
+                                  }}
                                 />
                               </div>
                               <Button

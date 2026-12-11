@@ -369,6 +369,45 @@ export const contractNegotiatedRateAssessments = pgTable(
 export type ContractNegotiatedRateAssessmentRow =
   typeof contractNegotiatedRateAssessments.$inferSelect;
 
+export interface RosterPresetShiftTemplate {
+  dayOffset: number; // 0 = Monday of cycle start
+  isWorking: boolean;
+  start: string;
+  end: string;
+  breakMinutes: number;
+}
+
+export const auRosterPresets = pgTable(
+  "au_roster_presets",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    name: varchar("name", { length: 160 }).notNull(),
+    description: varchar("description", { length: 300 }),
+    awardCode: varchar("award_code", { length: 32 }),
+    payCycle: varchar("pay_cycle", { length: 32 }).default("Weekly").notNull(),
+    daysOn: integer("days_on"),
+    daysOff: integer("days_off"),
+    ordinaryDailyLimit: decimal("ordinary_daily_limit", { precision: 5, scale: 2 })
+      .default("7.60")
+      .notNull(),
+    patternShifts: jsonb("pattern_shifts")
+      .$type<RosterPresetShiftTemplate[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    usageCount: integer("usage_count").default(0).notNull(),
+    isSystem: boolean("is_system").default(false).notNull(),
+    createdByUserId: varchar("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_au_roster_presets_award").on(table.awardCode),
+    index("idx_au_roster_presets_usage").on(table.usageCount),
+  ],
+);
+
+export type AuRosterPresetRow = typeof auRosterPresets.$inferSelect;
+
 export type FwcAwardRow = typeof fwcAwards.$inferSelect;
 export type FwcClassificationRow = typeof fwcClassifications.$inferSelect;
 export type FwcPenaltyRow = typeof fwcPenalties.$inferSelect;

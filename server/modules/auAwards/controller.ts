@@ -25,6 +25,7 @@
 import type { Express, RequestHandler } from "express";
 import { ZodError } from "zod";
 import { auAwardsService } from "./service";
+import { auAwardsRepository } from "./repository";
 
 function authUser(req: any) {
   return {
@@ -409,4 +410,56 @@ export function registerAuAwardsRoutes(
       }
     },
   );
+
+  // Reusable AU Work-Pattern / FIFO Roster Presets (award-aware intelligence)
+  app.get("/api/au-awards/roster-presets", authMiddleware, async (req: any, res) => {
+    try {
+      const awardCode = typeof req.query.awardCode === "string" ? req.query.awardCode : null;
+      const presets = await auAwardsRepository.listRosterPresets(awardCode);
+      return res.json({ presets });
+    } catch (err) {
+      return handleRouteError(res, "list-roster-presets", err);
+    }
+  });
+
+  app.post("/api/au-awards/roster-presets", authMiddleware, async (req: any, res) => {
+    try {
+      const user = authUser(req);
+      const name = String(req.body?.name || "").trim();
+      if (!name) return res.status(400).json({ message: "Preset name is required" });
+      const patternShifts = Array.isArray(req.body?.patternShifts) ? req.body.patternShifts : [];
+      if (patternShifts.length === 0) {
+        return res.status(400).json({ message: "At least one day is required in the pattern" });
+      }
+      const workingCount = patternShifts.filter((s: any) => s.isWorking !== false).length;
+      const offCount = patternShifts.length - workingCount;
+      const preset = await auAwardsRepository.createRosterPreset({
+        name: name.slice(0, 160),
+        description: req.body?.description ? String(req.body.description).trim().slice(0, 300) : null,
+        awardCode: req.body?.linkToAward && req.body?.awardCode
+          ? String(req.body.awardCode).trim().toUpperCase()
+          : null,
+        payCycle: String(req.body?.payCycle || "Weekly").slice(0, 32),
+        daysOn: workingCount,
+        daysOff: offCount,
+        ordinaryDailyLimit: String(Number(req.body?.ordinaryDailyLimit) || 7.6),
+        patternShifts,
+        usageCount: 1,
+        isSystem: false,
+        createdByUserId: user.id,
+      });
+      return res.status(201).json({ preset });
+    } catch (err) {
+      return handleRouteError(res, "create-roster-preset", err);
+    }
+  });
+
+  app.post("/api/au-awards/roster-presets/:id/use", authMiddleware, async (req: any, res) => {
+    try {
+      await auAwardsRepository.incrementRosterPresetUsage(req.params.id);
+      return res.json({ ok: true });
+    } catch (err) {
+      return handleRouteError(res, "use-roster-preset", err);
+    }
+  });
 }
