@@ -43,6 +43,7 @@ const AU_STATES = ["ALL", "NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"] a
 
 interface AwardSummary {
   totalAwards: number;
+  totalEbas: number;
   syncedAwards: number;
   verifiedAwards: number;
   storedClassifications: number;
@@ -57,7 +58,11 @@ interface AwardSummary {
 
 interface FwcAward {
   code: string;
+  instrumentType: "modern_award" | "eba";
   name: string;
+  ebaAgreementId: string | null;
+  ebaEmployerName: string | null;
+  ebaNotes: string | null;
   publishedYear: number | null;
   versionNumber: number | null;
   fwcUrl: string | null;
@@ -172,8 +177,8 @@ const dayOfWeek = (isoDate: string) => {
 export default function AuAwardsPage() {
   const { toast } = useToast();
   usePageHeader(
-    "AU Modern Awards & Holidays",
-    "Sync Fair Work Commission 2026–27+ award rates on demand and manage Australian state public holidays",
+    "AU Awards, EBAs & Public Holidays",
+    "Sync Fair Work Commission 2026–27+ Modern Awards, manage custom Enterprise Agreements (EBAs), and maintain Australian state public holidays",
   );
 
   const { data: currentUser, isLoading: userLoading } = useQuery({
@@ -183,16 +188,54 @@ export default function AuAwardsPage() {
   const isSdp = (currentUser as any)?.userType === "sdp_internal";
   const canMutate = sdpRole === "sdp_super_admin" || sdpRole === "sdp_admin";
 
-  // Awards tab state
+  // Awards & EBAs tab state
   const [selectedFy, setSelectedFy] = useState<string>("2026-27");
   const [awardSearch, setAwardSearch] = useState("");
-  const [awardFilter, setAwardFilter] = useState<"all" | "synced" | "verified">("all");
+  const [awardFilter, setAwardFilter] = useState<
+    "all" | "modern_award" | "eba" | "synced" | "verified"
+  >("all");
   const [syncingCode, setSyncingCode] = useState<string | null>(null);
   const [inspectCode, setInspectCode] = useState<string | null>(null);
   const [inspectFy, setInspectFy] = useState<string | undefined>(undefined);
   const [penaltyBasisFilter, setPenaltyBasisFilter] = useState<"all" | "casual" | "full_part_time">("all");
   const [penaltyClauseFilter, setPenaltyClauseFilter] = useState<string>("ALL");
   const [penaltyClassFilter, setPenaltyClassFilter] = useState<string>("ALL");
+
+  // Create EBA modal + inline EBA line-item forms
+  const [ebaModalOpen, setEbaModalOpen] = useState(false);
+  const [ebaForm, setEbaForm] = useState({
+    code: "",
+    name: "",
+    ebaAgreementId: "",
+    ebaEmployerName: "",
+    awardOperativeFrom: "2026-07-01",
+    awardOperativeTo: "",
+    ebaNotes: "",
+    financialYear: "2026-27",
+  });
+  const [ebaClsForm, setEbaClsForm] = useState({
+    classification: "",
+    parentClassificationName: "",
+    baseRate: "",
+    baseRateType: "Hourly" as "Hourly" | "Weekly" | "Annual",
+    calculatedRate: "",
+  });
+  const [ebaPenForm, setEbaPenForm] = useState({
+    employmentBasis: "casual" as "casual" | "full_part_time" | "all",
+    basePayRateId: "ALL",
+    clauseDescription: "",
+    penaltyDescription: "",
+    rate: "",
+    penaltyCalculatedValue: "",
+  });
+  const [ebaAlwForm, setEbaAlwForm] = useState({
+    allowanceType: "wage" as "wage" | "expense",
+    clauses: "",
+    allowance: "",
+    isAllPurpose: false,
+    allowanceAmount: "",
+    paymentFrequency: "per hour",
+  });
 
   // Public holidays tab state
   const [holidayState, setHolidayState] = useState<string>("ALL");
@@ -353,6 +396,199 @@ export default function AuAwardsPage() {
         description: extractApiErrorMessage(err),
         variant: "destructive",
       });
+    },
+  });
+
+  const createEbaMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/au-awards/eba", ebaForm);
+      return res.json();
+    },
+    onSuccess: (data) => {
+      invalidateAwards();
+      setEbaModalOpen(false);
+      setEbaForm({
+        code: "",
+        name: "",
+        ebaAgreementId: "",
+        ebaEmployerName: "",
+        awardOperativeFrom: "2026-07-01",
+        awardOperativeTo: "",
+        ebaNotes: "",
+        financialYear: selectedFy,
+      });
+      toast({
+        title: `Enterprise Agreement ${data.award.code} created`,
+        description: "Open Manage Rates to add classifications, penalties, and allowances.",
+      });
+      setInspectCode(data.award.code);
+      setInspectFy(data.award.latestSyncedFy ?? selectedFy);
+    },
+    onError: (err) => {
+      toast({
+        title: "Could not create EBA",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteEbaMutation = useMutation({
+    mutationFn: async (code: string) => {
+      const res = await apiRequest("DELETE", `/api/admin/au-awards/eba/${code}`);
+      return res.json();
+    },
+    onSuccess: (_data, code) => {
+      invalidateAwards();
+      if (inspectCode === code) setInspectCode(null);
+      toast({ title: `Enterprise Agreement ${code} deleted` });
+    },
+    onError: (err) => {
+      toast({
+        title: "Delete failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const addEbaClsMutation = useMutation({
+    mutationFn: async () => {
+      if (!inspectCode) throw new Error("No EBA selected");
+      const base = Number(ebaClsForm.baseRate);
+      const hourly = ebaClsForm.calculatedRate ? Number(ebaClsForm.calculatedRate) : base;
+      const res = await apiRequest("POST", `/api/admin/au-awards/eba/${inspectCode}/classifications`, {
+        financialYear: inspectFy || selectedFy,
+        classification: ebaClsForm.classification,
+        parentClassificationName: ebaClsForm.parentClassificationName || null,
+        baseRate: base,
+        baseRateType: ebaClsForm.baseRateType,
+        calculatedRate: hourly,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAwards();
+      setEbaClsForm({
+        classification: "",
+        parentClassificationName: "",
+        baseRate: "",
+        baseRateType: "Hourly",
+        calculatedRate: "",
+      });
+      toast({ title: "Classification added to EBA" });
+    },
+    onError: (err) => {
+      toast({
+        title: "Failed to add classification",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteEbaClsMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/admin/au-awards/eba/${inspectCode}/classifications/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAwards();
+      toast({ title: "Classification removed" });
+    },
+  });
+
+  const addEbaPenMutation = useMutation({
+    mutationFn: async () => {
+      if (!inspectCode) throw new Error("No EBA selected");
+      const res = await apiRequest("POST", `/api/admin/au-awards/eba/${inspectCode}/penalties`, {
+        financialYear: inspectFy || selectedFy,
+        employmentBasis: ebaPenForm.employmentBasis,
+        basePayRateId: ebaPenForm.basePayRateId === "ALL" ? null : ebaPenForm.basePayRateId,
+        clauseDescription: ebaPenForm.clauseDescription,
+        penaltyDescription: ebaPenForm.penaltyDescription,
+        rate: ebaPenForm.rate ? Number(ebaPenForm.rate) : null,
+        penaltyCalculatedValue: ebaPenForm.penaltyCalculatedValue
+          ? Number(ebaPenForm.penaltyCalculatedValue)
+          : null,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAwards();
+      setEbaPenForm({
+        employmentBasis: "casual",
+        basePayRateId: "ALL",
+        clauseDescription: "",
+        penaltyDescription: "",
+        rate: "",
+        penaltyCalculatedValue: "",
+      });
+      toast({ title: "Penalty / overtime rate added to EBA" });
+    },
+    onError: (err) => {
+      toast({
+        title: "Failed to add penalty",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteEbaPenMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/admin/au-awards/eba/${inspectCode}/penalties/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAwards();
+      toast({ title: "Penalty removed" });
+    },
+  });
+
+  const addEbaAlwMutation = useMutation({
+    mutationFn: async () => {
+      if (!inspectCode) throw new Error("No EBA selected");
+      const res = await apiRequest("POST", `/api/admin/au-awards/eba/${inspectCode}/allowances`, {
+        financialYear: inspectFy || selectedFy,
+        allowanceType: ebaAlwForm.allowanceType,
+        clauses: ebaAlwForm.clauses || null,
+        allowance: ebaAlwForm.allowance,
+        isAllPurpose: ebaAlwForm.isAllPurpose,
+        allowanceAmount: Number(ebaAlwForm.allowanceAmount),
+        paymentFrequency: ebaAlwForm.paymentFrequency || "per hour",
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAwards();
+      setEbaAlwForm({
+        allowanceType: "wage",
+        clauses: "",
+        allowance: "",
+        isAllPurpose: false,
+        allowanceAmount: "",
+        paymentFrequency: "per hour",
+      });
+      toast({ title: "Allowance added to EBA" });
+    },
+    onError: (err) => {
+      toast({
+        title: "Failed to add allowance",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteEbaAlwMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/admin/au-awards/eba/${inspectCode}/allowances/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateAwards();
+      toast({ title: "Allowance removed" });
     },
   });
 
@@ -576,12 +812,15 @@ export default function AuAwardsPage() {
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5">
               <Scale className="h-4 w-4 text-blue-600" />
-              Modern Award Catalog
+              Awards &amp; EBAs
             </CardDescription>
-            <CardTitle className="text-2xl">{summary?.totalAwards ?? 0}</CardTitle>
+            <CardTitle className="text-2xl">
+              {(summary?.totalAwards ?? 0) + (summary?.totalEbas ?? 0)}
+            </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            {summary?.syncedAwards ?? 0} synced on demand · {summary?.verifiedAwards ?? 0} rate-verified
+            {summary?.totalAwards ?? 0} Modern Awards ({summary?.syncedAwards ?? 0} synced) ·{" "}
+            {summary?.totalEbas ?? 0} EBAs
           </CardContent>
         </Card>
 
@@ -632,7 +871,7 @@ export default function AuAwardsPage() {
         <TabsList>
           <TabsTrigger value="awards" className="gap-1.5">
             <Scale className="h-4 w-4" />
-            Modern Awards (FWC)
+            Awards &amp; EBAs
           </TabsTrigger>
           <TabsTrigger value="holidays" className="gap-1.5">
             <Calendar className="h-4 w-4" />
@@ -644,19 +883,31 @@ export default function AuAwardsPage() {
           </TabsTrigger>
         </TabsList>
 
-        {/* ── TAB 1: MODERN AWARDS ── */}
+        {/* ── TAB 1: AWARDS & EBAs ── */}
         <TabsContent value="awards" className="space-y-4">
           <Card>
             <CardHeader>
               <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div>
-                  <CardTitle>Fair Work Commission Modern Awards</CardTitle>
+                  <CardTitle>Modern Awards (FWC) &amp; Enterprise Agreements (EBAs)</CardTitle>
                   <CardDescription>
-                    Store all 156 award headers upfront, then sync 2026–27+ adult pay rates, penalties, and allowances on demand for the awards you actively use.
+                    Sync 2026–27+ Fair Work Modern Award rates on demand, or add custom client Enterprise Agreements (EBAs) with their own pay rates, penalties, and allowances.
                   </CardDescription>
                 </div>
                 {canMutate && (
                   <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="default"
+                      onClick={() => {
+                        setEbaForm((f) => ({ ...f, financialYear: selectedFy }));
+                        setEbaModalOpen(true);
+                      }}
+                      data-testid="button-add-eba"
+                    >
+                      <Plus className="h-4 w-4 mr-2" />
+                      Add EBA
+                    </Button>
+
                     <Select value={selectedFy} onValueChange={setSelectedFy}>
                       <SelectTrigger className="w-32" data-testid="select-fy">
                         <SelectValue />
@@ -683,6 +934,7 @@ export default function AuAwardsPage() {
                     </Button>
 
                     <Button
+                      variant="outline"
                       onClick={() => refreshSyncedMutation.mutate()}
                       disabled={refreshSyncedMutation.isPending || (summary?.syncedAwards ?? 0) === 0}
                       data-testid="button-refresh-synced"
@@ -702,22 +954,30 @@ export default function AuAwardsPage() {
                 <div className="relative flex-1 max-w-md">
                   <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <Input
-                    placeholder="Search by code (e.g. MA000002) or award name..."
+                    placeholder="Search by code, award/EBA name, or employer..."
                     value={awardSearch}
                     onChange={(e) => setAwardSearch(e.target.value)}
                     className="pl-9"
                     data-testid="input-award-search"
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  {(["all", "synced", "verified"] as const).map((f) => (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["modern_award", "Modern Awards"],
+                      ["eba", "EBAs"],
+                      ["synced", "Synced / Active"],
+                      ["verified", "Verified"],
+                    ] as const
+                  ).map(([val, label]) => (
                     <Button
-                      key={f}
+                      key={val}
                       size="sm"
-                      variant={awardFilter === f ? "default" : "outline"}
-                      onClick={() => setAwardFilter(f)}
+                      variant={awardFilter === val ? "default" : "outline"}
+                      onClick={() => setAwardFilter(val)}
                     >
-                      {f === "all" ? "All" : f === "synced" ? "Synced Only" : "Verified Only"}
+                      {label}
                     </Button>
                   ))}
                 </div>
@@ -727,9 +987,10 @@ export default function AuAwardsPage() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead className="w-28">Code</TableHead>
-                      <TableHead>Award Name</TableHead>
-                      <TableHead>Synced FYs</TableHead>
+                      <TableHead className="w-32">Code</TableHead>
+                      <TableHead className="w-32">Type</TableHead>
+                      <TableHead>Instrument Name</TableHead>
+                      <TableHead>Active FYs</TableHead>
                       <TableHead className="text-right">Stored Rows</TableHead>
                       <TableHead>Verification</TableHead>
                       <TableHead className="text-right">Actions</TableHead>
@@ -738,30 +999,51 @@ export default function AuAwardsPage() {
                   <TableBody>
                     {awardsLoading ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                          Loading awards...
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                          Loading awards &amp; EBAs...
                         </TableCell>
                       </TableRow>
                     ) : (awardsData?.awards?.length ?? 0) === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
-                          No awards found. Click "Sync Catalog (156)" above to load the Fair Work Commission catalog.
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                          No instruments match this filter. Sync the Fair Work catalog or click "Add EBA".
                         </TableCell>
                       </TableRow>
                     ) : (
                       awardsData!.awards.map((award) => {
-                        const isSynced = Boolean(award.lastSyncedAt);
+                        const isEba = award.instrumentType === "eba";
+                        const isSynced = isEba || Boolean(award.lastSyncedAt);
                         const isRowSyncing = syncingCode === award.code && syncAwardMutation.isPending;
                         return (
                           <TableRow key={award.code}>
                             <TableCell className="font-mono font-medium">{award.code}</TableCell>
                             <TableCell>
+                              {isEba ? (
+                                <Badge className="bg-indigo-600 hover:bg-indigo-700 text-white whitespace-nowrap">
+                                  EBA
+                                </Badge>
+                              ) : (
+                                <Badge variant="secondary" className="whitespace-nowrap">
+                                  Modern Award
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell>
                               <div className="font-medium">{award.name}</div>
-                              {award.lastSyncedAt && (
+                              {isEba ? (
+                                <div className="text-xs text-muted-foreground">
+                                  {[
+                                    award.ebaEmployerName && `Employer: ${award.ebaEmployerName}`,
+                                    award.ebaAgreementId && `FWC ID: ${award.ebaAgreementId}`,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ") || "Custom Enterprise Agreement"}
+                                </div>
+                              ) : award.lastSyncedAt ? (
                                 <div className="text-xs text-muted-foreground">
                                   Last synced {formatDateTime(award.lastSyncedAt)}
                                 </div>
-                              )}
+                              ) : null}
                             </TableCell>
                             <TableCell>
                               {award.syncedFinancialYears?.length ? (
@@ -805,7 +1087,7 @@ export default function AuAwardsPage() {
                                 {isSynced && (
                                   <Button
                                     size="sm"
-                                    variant="outline"
+                                    variant={isEba ? "default" : "outline"}
                                     onClick={() => {
                                       setInspectCode(award.code);
                                       setInspectFy(award.latestSyncedFy ?? undefined);
@@ -815,10 +1097,10 @@ export default function AuAwardsPage() {
                                     }}
                                   >
                                     <Eye className="h-3.5 w-3.5 mr-1" />
-                                    Inspect
+                                    {isEba ? "Manage Rates" : "Inspect"}
                                   </Button>
                                 )}
-                                {canMutate && (
+                                {canMutate && !isEba && (
                                   <Button
                                     size="sm"
                                     variant={isSynced ? "outline" : "default"}
@@ -830,6 +1112,20 @@ export default function AuAwardsPage() {
                                       className={`h-3.5 w-3.5 mr-1 ${isRowSyncing ? "animate-spin" : ""}`}
                                     />
                                     {isSynced ? `Re-sync ${selectedFy}` : `Sync ${selectedFy}`}
+                                  </Button>
+                                )}
+                                {canMutate && isEba && (
+                                  <Button
+                                    size="icon"
+                                    variant="ghost"
+                                    title="Delete Enterprise Agreement"
+                                    onClick={() => {
+                                      if (window.confirm(`Delete Enterprise Agreement ${award.code} and all its stored rates?`)) {
+                                        deleteEbaMutation.mutate(award.code);
+                                      }
+                                    }}
+                                  >
+                                    <Trash2 className="h-4 w-4 text-red-600" />
                                   </Button>
                                 )}
                               </div>
@@ -1165,7 +1461,49 @@ export default function AuAwardsPage() {
                 </TabsTrigger>
               </TabsList>
 
-              <TabsContent value="rates" className="mt-3">
+              <TabsContent value="rates" className="mt-3 space-y-3">
+                {canMutate && inspectData.award.instrumentType === "eba" && (
+                  <div className="p-3 rounded-md border bg-muted/30 space-y-2">
+                    <div className="text-xs font-semibold">Add EBA Classification / Pay Rate</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+                      <Input
+                        placeholder="Classification (e.g. Level 2)"
+                        value={ebaClsForm.classification}
+                        onChange={(e) => setEbaClsForm((f) => ({ ...f, classification: e.target.value }))}
+                        className="h-8 text-xs sm:col-span-2"
+                      />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="Base rate ($)"
+                        value={ebaClsForm.baseRate}
+                        onChange={(e) => setEbaClsForm((f) => ({ ...f, baseRate: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="Hourly rate ($)"
+                        value={ebaClsForm.calculatedRate}
+                        onChange={(e) => setEbaClsForm((f) => ({ ...f, calculatedRate: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        className="h-8"
+                        disabled={
+                          addEbaClsMutation.isPending ||
+                          !ebaClsForm.classification.trim() ||
+                          !ebaClsForm.baseRate
+                        }
+                        onClick={() => addEbaClsMutation.mutate()}
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Add Rate
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <div className="rounded-md border max-h-[50vh] overflow-auto">
                   <Table>
                     <TableHeader>
@@ -1174,38 +1512,129 @@ export default function AuAwardsPage() {
                         <TableHead>Base Rate</TableHead>
                         <TableHead>Hourly Rate</TableHead>
                         <TableHead>Operative From</TableHead>
+                        {canMutate && inspectData.award.instrumentType === "eba" && (
+                          <TableHead className="w-12" />
+                        )}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {inspectData.classifications.map((c) => (
-                        <TableRow key={c.id}>
-                          <TableCell>
-                            <div className="font-medium text-sm">{c.classification}</div>
-                            {c.parentClassificationName && (
-                              <div className="text-xs text-muted-foreground">
-                                {c.parentClassificationName}
-                              </div>
-                            )}
+                      {inspectData.classifications.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={5} className="text-center py-6 text-xs text-muted-foreground">
+                            No classifications recorded yet.
                           </TableCell>
-                          <TableCell className="text-sm">
-                            {formatMoney(c.baseRate)}{" "}
-                            <span className="text-xs text-muted-foreground">{c.baseRateType}</span>
-                          </TableCell>
-                          <TableCell className="text-sm font-medium">
-                            {formatMoney(c.calculatedRate)}{" "}
-                            <span className="text-xs text-muted-foreground">
-                              {c.calculatedRateType}
-                            </span>
-                          </TableCell>
-                          <TableCell className="font-mono text-xs">{c.operativeFrom ?? "—"}</TableCell>
                         </TableRow>
-                      ))}
+                      ) : (
+                        inspectData.classifications.map((c) => (
+                          <TableRow key={c.id}>
+                            <TableCell>
+                              <div className="font-medium text-sm">{c.classification}</div>
+                              {c.parentClassificationName && (
+                                <div className="text-xs text-muted-foreground">
+                                  {c.parentClassificationName}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-sm">
+                              {formatMoney(c.baseRate)}{" "}
+                              <span className="text-xs text-muted-foreground">{c.baseRateType}</span>
+                            </TableCell>
+                            <TableCell className="text-sm font-medium">
+                              {formatMoney(c.calculatedRate)}{" "}
+                              <span className="text-xs text-muted-foreground">
+                                {c.calculatedRateType}
+                              </span>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs">{c.operativeFrom ?? "—"}</TableCell>
+                            {canMutate && inspectData.award.instrumentType === "eba" && (
+                              <TableCell className="text-right">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7"
+                                  onClick={() => deleteEbaClsMutation.mutate(c.id)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                                </Button>
+                              </TableCell>
+                            )}
+                          </TableRow>
+                        ))
+                      )}
                     </TableBody>
                   </Table>
                 </div>
               </TabsContent>
 
               <TabsContent value="penalties" className="mt-3 space-y-3">
+                {canMutate && inspectData.award.instrumentType === "eba" && (
+                  <div className="p-3 rounded-md border bg-muted/30 space-y-2">
+                    <div className="text-xs font-semibold">Add EBA Penalty / Overtime Rate</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
+                      <Select
+                        value={ebaPenForm.employmentBasis}
+                        onValueChange={(v) =>
+                          setEbaPenForm((f) => ({
+                            ...f,
+                            employmentBasis: v as "casual" | "full_part_time" | "all",
+                          }))
+                        }
+                      >
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="casual">Casual</SelectItem>
+                          <SelectItem value="full_part_time">Full-time / Part-time</SelectItem>
+                          <SelectItem value="all">All</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        placeholder="Clause / category"
+                        value={ebaPenForm.clauseDescription}
+                        onChange={(e) => setEbaPenForm((f) => ({ ...f, clauseDescription: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Input
+                        placeholder="Penalty (e.g. Saturday)"
+                        value={ebaPenForm.penaltyDescription}
+                        onChange={(e) => setEbaPenForm((f) => ({ ...f, penaltyDescription: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Input
+                        type="number"
+                        step="0.5"
+                        placeholder="Rate % (e.g. 150)"
+                        value={ebaPenForm.rate}
+                        onChange={(e) => setEbaPenForm((f) => ({ ...f, rate: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="$/hr (optional)"
+                        value={ebaPenForm.penaltyCalculatedValue}
+                        onChange={(e) =>
+                          setEbaPenForm((f) => ({ ...f, penaltyCalculatedValue: e.target.value }))
+                        }
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        className="h-8"
+                        disabled={
+                          addEbaPenMutation.isPending ||
+                          !ebaPenForm.clauseDescription.trim() ||
+                          !ebaPenForm.penaltyDescription.trim()
+                        }
+                        onClick={() => addEbaPenMutation.mutate()}
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Add
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <div className="flex flex-col gap-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <Button
@@ -1286,12 +1715,15 @@ export default function AuAwardsPage() {
                         <TableHead>Penalty Description</TableHead>
                         <TableHead className="text-right">Rate (%)</TableHead>
                         <TableHead className="text-right">Calculated $/hr</TableHead>
+                        {canMutate && inspectData.award.instrumentType === "eba" && (
+                          <TableHead className="w-12" />
+                        )}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {filteredPenalties.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={6} className="text-center py-6 text-xs text-muted-foreground">
+                          <TableCell colSpan={7} className="text-center py-6 text-xs text-muted-foreground">
                             No penalty rows match the selected filters.
                           </TableCell>
                         </TableRow>
@@ -1325,6 +1757,18 @@ export default function AuAwardsPage() {
                             <TableCell className="text-right font-mono text-xs">
                               {formatMoney(p.penaltyCalculatedValue)}
                             </TableCell>
+                            {canMutate && inspectData.award.instrumentType === "eba" && (
+                              <TableCell className="text-right">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7"
+                                  onClick={() => deleteEbaPenMutation.mutate(p.id)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                                </Button>
+                              </TableCell>
+                            )}
                           </TableRow>
                         ))
                       )}
@@ -1338,7 +1782,61 @@ export default function AuAwardsPage() {
                 </div>
               </TabsContent>
 
-              <TabsContent value="allowances" className="mt-3">
+              <TabsContent value="allowances" className="mt-3 space-y-3">
+                {canMutate && inspectData.award.instrumentType === "eba" && (
+                  <div className="p-3 rounded-md border bg-muted/30 space-y-2">
+                    <div className="text-xs font-semibold">Add EBA Allowance</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
+                      <Select
+                        value={ebaAlwForm.allowanceType}
+                        onValueChange={(v) =>
+                          setEbaAlwForm((f) => ({ ...f, allowanceType: v as "wage" | "expense" }))
+                        }
+                      >
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="wage">Wage</SelectItem>
+                          <SelectItem value="expense">Expense</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Input
+                        placeholder="Allowance name"
+                        value={ebaAlwForm.allowance}
+                        onChange={(e) => setEbaAlwForm((f) => ({ ...f, allowance: e.target.value }))}
+                        className="h-8 text-xs sm:col-span-2"
+                      />
+                      <Input
+                        placeholder="Clause (e.g. 18.2)"
+                        value={ebaAlwForm.clauses}
+                        onChange={(e) => setEbaAlwForm((f) => ({ ...f, clauses: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Input
+                        type="number"
+                        step="0.01"
+                        placeholder="Amount ($)"
+                        value={ebaAlwForm.allowanceAmount}
+                        onChange={(e) => setEbaAlwForm((f) => ({ ...f, allowanceAmount: e.target.value }))}
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        className="h-8"
+                        disabled={
+                          addEbaAlwMutation.isPending ||
+                          !ebaAlwForm.allowance.trim() ||
+                          !ebaAlwForm.allowanceAmount
+                        }
+                        onClick={() => addEbaAlwMutation.mutate()}
+                      >
+                        <Plus className="h-3.5 w-3.5 mr-1" />
+                        Add
+                      </Button>
+                    </div>
+                  </div>
+                )}
                 <div className="rounded-md border max-h-[50vh] overflow-auto">
                   <Table>
                     <TableHeader>
@@ -1348,31 +1846,54 @@ export default function AuAwardsPage() {
                         <TableHead>Clause</TableHead>
                         <TableHead className="text-right">Amount</TableHead>
                         <TableHead>Frequency</TableHead>
+                        {canMutate && inspectData.award.instrumentType === "eba" && (
+                          <TableHead className="w-12" />
+                        )}
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {inspectData.allowances.map((a) => (
-                        <TableRow key={a.id}>
-                          <TableCell>
-                            <Badge variant="outline" className="capitalize">
-                              {a.allowanceType}
-                            </Badge>
-                            {a.isAllPurpose && (
-                              <Badge className="ml-1 bg-blue-600 text-white text-[10px]">
-                                All-purpose
-                              </Badge>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-sm">{a.allowance}</TableCell>
-                          <TableCell className="font-mono text-xs">{a.clauses ?? "—"}</TableCell>
-                          <TableCell className="text-right font-mono text-sm">
-                            {formatMoney(a.allowanceAmount)}
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {a.paymentFrequency ?? "—"}
+                      {inspectData.allowances.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={6} className="text-center py-6 text-xs text-muted-foreground">
+                            No allowances recorded yet.
                           </TableCell>
                         </TableRow>
-                      ))}
+                      ) : (
+                        inspectData.allowances.map((a) => (
+                          <TableRow key={a.id}>
+                            <TableCell>
+                              <Badge variant="outline" className="capitalize">
+                                {a.allowanceType}
+                              </Badge>
+                              {a.isAllPurpose && (
+                                <Badge className="ml-1 bg-blue-600 text-white text-[10px]">
+                                  All-purpose
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-sm">{a.allowance}</TableCell>
+                            <TableCell className="font-mono text-xs">{a.clauses ?? "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-sm">
+                              {formatMoney(a.allowanceAmount)}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground">
+                              {a.paymentFrequency ?? "—"}
+                            </TableCell>
+                            {canMutate && inspectData.award.instrumentType === "eba" && (
+                              <TableCell className="text-right">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7"
+                                  onClick={() => deleteEbaAlwMutation.mutate(a.id)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                                </Button>
+                              </TableCell>
+                            )}
+                          </TableRow>
+                        ))
+                      )}
                     </TableBody>
                   </Table>
                 </div>
@@ -1508,6 +2029,121 @@ export default function AuAwardsPage() {
               disabled={saveHolidayMutation.isPending || !holidayForm.name.trim()}
             >
               {editingHoliday ? "Save Changes" : "Add Holiday"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── CREATE ENTERPRISE AGREEMENT (EBA) MODAL ── */}
+      <Dialog open={ebaModalOpen} onOpenChange={setEbaModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Add Enterprise Agreement (EBA)</DialogTitle>
+            <DialogDescription>
+              Register a custom Enterprise Agreement alongside Fair Work Modern Awards. After creating it, you can enter its classifications, penalty/overtime rates, and allowances.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Internal Code</Label>
+                <Input
+                  placeholder="e.g. EBA-ACME-2026"
+                  value={ebaForm.code}
+                  onChange={(e) => setEbaForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))}
+                  data-testid="input-eba-code"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Financial Year</Label>
+                <Select
+                  value={ebaForm.financialYear}
+                  onValueChange={(v) => setEbaForm((f) => ({ ...f, financialYear: v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FINANCIAL_YEARS.map((fy) => (
+                      <SelectItem key={fy} value={fy}>
+                        FY {fy}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Agreement Name</Label>
+              <Input
+                placeholder="e.g. Acme Resources Enterprise Agreement 2026"
+                value={ebaForm.name}
+                onChange={(e) => setEbaForm((f) => ({ ...f, name: e.target.value }))}
+                data-testid="input-eba-name"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>FWC Agreement ID (optional)</Label>
+                <Input
+                  placeholder="e.g. AE521400"
+                  value={ebaForm.ebaAgreementId}
+                  onChange={(e) => setEbaForm((f) => ({ ...f, ebaAgreementId: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Employer / Client (optional)</Label>
+                <Input
+                  placeholder="e.g. Acme Resources Pty Ltd"
+                  value={ebaForm.ebaEmployerName}
+                  onChange={(e) => setEbaForm((f) => ({ ...f, ebaEmployerName: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Operative From</Label>
+                <Input
+                  type="date"
+                  value={ebaForm.awardOperativeFrom}
+                  onChange={(e) => setEbaForm((f) => ({ ...f, awardOperativeFrom: e.target.value }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Nominal Expiry (optional)</Label>
+                <Input
+                  type="date"
+                  value={ebaForm.awardOperativeTo}
+                  onChange={(e) => setEbaForm((f) => ({ ...f, awardOperativeTo: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Notes (optional)</Label>
+              <Input
+                placeholder="Scope, sites covered, or clause references"
+                value={ebaForm.ebaNotes}
+                onChange={(e) => setEbaForm((f) => ({ ...f, ebaNotes: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEbaModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => createEbaMutation.mutate()}
+              disabled={
+                createEbaMutation.isPending || !ebaForm.code.trim() || !ebaForm.name.trim()
+              }
+              data-testid="button-save-eba"
+            >
+              Create EBA
             </Button>
           </DialogFooter>
         </DialogContent>

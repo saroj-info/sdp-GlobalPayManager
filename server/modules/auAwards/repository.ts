@@ -39,8 +39,9 @@ export const auAwardsRepository = {
   async getSummary() {
     const [awardCounts] = await db
       .select({
-        totalAwards: sql<number>`count(*)::int`,
-        syncedAwards: sql<number>`count(*) filter (where ${fwcAwards.lastSyncedAt} is not null)::int`,
+        totalAwards: sql<number>`count(*) filter (where ${fwcAwards.instrumentType} = 'modern_award')::int`,
+        totalEbas: sql<number>`count(*) filter (where ${fwcAwards.instrumentType} = 'eba')::int`,
+        syncedAwards: sql<number>`count(*) filter (where ${fwcAwards.instrumentType} = 'modern_award' and ${fwcAwards.lastSyncedAt} is not null)::int`,
         verifiedAwards: sql<number>`count(*) filter (where ${fwcAwards.ratesVerified} = true)::int`,
       })
       .from(fwcAwards);
@@ -69,6 +70,7 @@ export const auAwardsRepository = {
 
     return {
       totalAwards: awardCounts?.totalAwards ?? 0,
+      totalEbas: awardCounts?.totalEbas ?? 0,
       syncedAwards: awardCounts?.syncedAwards ?? 0,
       verifiedAwards: awardCounts?.verifiedAwards ?? 0,
       storedClassifications: clsCount?.count ?? 0,
@@ -80,23 +82,44 @@ export const auAwardsRepository = {
     };
   },
 
-  async listAwards(filters?: { search?: string; filter?: "all" | "synced" | "verified" }): Promise<FwcAwardRow[]> {
+  async listAwards(filters?: {
+    search?: string;
+    filter?: "all" | "synced" | "verified" | "modern_award" | "eba";
+  }): Promise<FwcAwardRow[]> {
     const conditions: any[] = [];
     if (filters?.search?.trim()) {
       const q = `%${filters.search.trim()}%`;
-      conditions.push(or(ilike(fwcAwards.code, q), ilike(fwcAwards.name, q)));
+      conditions.push(
+        or(
+          ilike(fwcAwards.code, q),
+          ilike(fwcAwards.name, q),
+          ilike(fwcAwards.ebaEmployerName, q),
+          ilike(fwcAwards.ebaAgreementId, q),
+        ),
+      );
     }
     if (filters?.filter === "synced") {
-      conditions.push(sql`${fwcAwards.lastSyncedAt} is not null`);
+      conditions.push(
+        or(
+          sql`${fwcAwards.lastSyncedAt} is not null`,
+          eq(fwcAwards.instrumentType, "eba"),
+        ),
+      );
     } else if (filters?.filter === "verified") {
       conditions.push(eq(fwcAwards.ratesVerified, true));
+    } else if (filters?.filter === "modern_award") {
+      conditions.push(eq(fwcAwards.instrumentType, "modern_award"));
+    } else if (filters?.filter === "eba") {
+      conditions.push(eq(fwcAwards.instrumentType, "eba"));
     }
 
     const query = db.select().from(fwcAwards);
     if (conditions.length > 0) {
-      return query.where(and(...conditions)).orderBy(asc(fwcAwards.code));
+      return query
+        .where(and(...conditions))
+        .orderBy(asc(fwcAwards.instrumentType), asc(fwcAwards.code));
     }
-    return query.orderBy(asc(fwcAwards.code));
+    return query.orderBy(asc(fwcAwards.instrumentType), asc(fwcAwards.code));
   },
 
   async getAwardByCode(code: string): Promise<FwcAwardRow | null> {
@@ -108,8 +131,163 @@ export const auAwardsRepository = {
     return db
       .select()
       .from(fwcAwards)
-      .where(sql`${fwcAwards.lastSyncedAt} is not null`)
+      .where(
+        and(
+          eq(fwcAwards.instrumentType, "modern_award"),
+          sql`${fwcAwards.lastSyncedAt} is not null`,
+        ),
+      )
       .orderBy(asc(fwcAwards.code));
+  },
+
+  async createEba(data: {
+    code: string;
+    name: string;
+    ebaAgreementId?: string | null;
+    ebaEmployerName?: string | null;
+    ebaNotes?: string | null;
+    awardOperativeFrom?: string | null;
+    awardOperativeTo?: string | null;
+    fwcUrl?: string | null;
+    financialYear: string;
+  }): Promise<FwcAwardRow> {
+    const now = new Date();
+    const [row] = await db
+      .insert(fwcAwards)
+      .values({
+        code: data.code,
+        instrumentType: "eba",
+        name: data.name,
+        ebaAgreementId: data.ebaAgreementId ?? null,
+        ebaEmployerName: data.ebaEmployerName ?? null,
+        ebaNotes: data.ebaNotes ?? null,
+        awardOperativeFrom: data.awardOperativeFrom ?? null,
+        awardOperativeTo: data.awardOperativeTo ?? null,
+        fwcUrl: data.fwcUrl ?? null,
+        isEnabled: true,
+        syncedFinancialYears: [data.financialYear],
+        latestSyncedFy: data.financialYear,
+        lastSyncedAt: now,
+        ratesVerified: false,
+        updatedAt: now,
+      })
+      .returning();
+    return row;
+  },
+
+  async updateEba(
+    code: string,
+    patch: {
+      name?: string;
+      ebaAgreementId?: string | null;
+      ebaEmployerName?: string | null;
+      ebaNotes?: string | null;
+      awardOperativeFrom?: string | null;
+      awardOperativeTo?: string | null;
+      fwcUrl?: string | null;
+    },
+  ): Promise<FwcAwardRow | null> {
+    const [row] = await db
+      .update(fwcAwards)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(and(eq(fwcAwards.code, code), eq(fwcAwards.instrumentType, "eba")))
+      .returning();
+    return row ?? null;
+  },
+
+  async deleteEba(code: string): Promise<boolean> {
+    const deleted = await db
+      .delete(fwcAwards)
+      .where(and(eq(fwcAwards.code, code), eq(fwcAwards.instrumentType, "eba")))
+      .returning({ code: fwcAwards.code });
+    return deleted.length > 0;
+  },
+
+  async recomputeAwardCounts(awardCode: string, addedFy?: string): Promise<void> {
+    const now = new Date();
+    const [existing] = await db
+      .select()
+      .from(fwcAwards)
+      .where(eq(fwcAwards.code, awardCode))
+      .limit(1);
+    if (!existing) return;
+
+    const [clsTotal] = await db
+      .select({ c: sql<number>`count(*)::int` })
+      .from(fwcClassifications)
+      .where(eq(fwcClassifications.awardCode, awardCode));
+    const [penTotal] = await db
+      .select({ c: sql<number>`count(*)::int` })
+      .from(fwcPenalties)
+      .where(eq(fwcPenalties.awardCode, awardCode));
+    const [alwTotal] = await db
+      .select({ c: sql<number>`count(*)::int` })
+      .from(fwcAllowances)
+      .where(eq(fwcAllowances.awardCode, awardCode));
+
+    const currentFys = Array.isArray(existing.syncedFinancialYears)
+      ? existing.syncedFinancialYears
+      : [];
+    const nextFys = addedFy
+      ? Array.from(new Set([...currentFys, addedFy])).sort()
+      : currentFys;
+
+    await db
+      .update(fwcAwards)
+      .set({
+        syncedFinancialYears: nextFys,
+        latestSyncedFy: nextFys[nextFys.length - 1] ?? existing.latestSyncedFy,
+        classificationCount: clsTotal?.c ?? 0,
+        penaltyCount: penTotal?.c ?? 0,
+        allowanceCount: alwTotal?.c ?? 0,
+        updatedAt: now,
+      })
+      .where(eq(fwcAwards.code, awardCode));
+  },
+
+  async addEbaClassification(row: NewFwcClassification): Promise<FwcClassificationRow> {
+    const [inserted] = await db.insert(fwcClassifications).values(row).returning();
+    await this.recomputeAwardCounts(row.awardCode, row.financialYear);
+    return inserted;
+  },
+
+  async deleteEbaClassification(awardCode: string, id: string): Promise<boolean> {
+    const deleted = await db
+      .delete(fwcClassifications)
+      .where(and(eq(fwcClassifications.id, id), eq(fwcClassifications.awardCode, awardCode)))
+      .returning({ id: fwcClassifications.id });
+    if (deleted.length > 0) await this.recomputeAwardCounts(awardCode);
+    return deleted.length > 0;
+  },
+
+  async addEbaPenalty(row: NewFwcPenalty): Promise<FwcPenaltyRow> {
+    const [inserted] = await db.insert(fwcPenalties).values(row).returning();
+    await this.recomputeAwardCounts(row.awardCode, row.financialYear);
+    return inserted;
+  },
+
+  async deleteEbaPenalty(awardCode: string, id: string): Promise<boolean> {
+    const deleted = await db
+      .delete(fwcPenalties)
+      .where(and(eq(fwcPenalties.id, id), eq(fwcPenalties.awardCode, awardCode)))
+      .returning({ id: fwcPenalties.id });
+    if (deleted.length > 0) await this.recomputeAwardCounts(awardCode);
+    return deleted.length > 0;
+  },
+
+  async addEbaAllowance(row: NewFwcAllowance): Promise<FwcAllowanceRow> {
+    const [inserted] = await db.insert(fwcAllowances).values(row).returning();
+    await this.recomputeAwardCounts(row.awardCode, row.financialYear);
+    return inserted;
+  },
+
+  async deleteEbaAllowance(awardCode: string, id: string): Promise<boolean> {
+    const deleted = await db
+      .delete(fwcAllowances)
+      .where(and(eq(fwcAllowances.id, id), eq(fwcAllowances.awardCode, awardCode)))
+      .returning({ id: fwcAllowances.id });
+    if (deleted.length > 0) await this.recomputeAwardCounts(awardCode);
+    return deleted.length > 0;
   },
 
   async upsertAwardHeaders(headers: NewFwcAwardHeader[]): Promise<number> {

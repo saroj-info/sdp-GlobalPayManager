@@ -31,10 +31,16 @@ export type AuJurisdiction = (typeof AU_JURISDICTIONS)[number];
 export const fwcAwards = pgTable(
   "fwc_awards",
   {
-    code: varchar("code", { length: 32 }).primaryKey(), // e.g. 'MA000002'
+    code: varchar("code", { length: 32 }).primaryKey(), // e.g. 'MA000002' or 'EBA-ACME-2026'
+    instrumentType: varchar("instrument_type", { length: 24 })
+      .default("modern_award")
+      .notNull(), // 'modern_award' | 'eba'
     awardFixedId: integer("award_fixed_id"),
     awardId: integer("award_id"),
     name: varchar("name", { length: 300 }).notNull(),
+    ebaAgreementId: varchar("eba_agreement_id", { length: 64 }),
+    ebaEmployerName: varchar("eba_employer_name", { length: 200 }),
+    ebaNotes: text("eba_notes"),
     publishedYear: integer("published_year"),
     versionNumber: integer("version_number"),
     awardOperativeFrom: varchar("award_operative_from", { length: 20 }),
@@ -61,6 +67,7 @@ export const fwcAwards = pgTable(
   (table) => [
     index("idx_fwc_awards_name").on(table.name),
     index("idx_fwc_awards_enabled").on(table.isEnabled),
+    index("idx_fwc_awards_instrument_type").on(table.instrumentType),
   ],
 );
 
@@ -246,6 +253,56 @@ export const insertPublicHolidaySchema = createInsertSchema(publicHolidays)
     jurisdiction: z.string().trim().min(2).max(32),
     countryCode: z.string().trim().min(2).max(10).default("AU"),
   });
+
+export const createEbaSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2, "Agreement code is required")
+    .max(32, "Code must be 32 characters or fewer")
+    .regex(/^[A-Za-z0-9_-]+$/, "Code may only contain letters, numbers, hyphens, and underscores"),
+  name: z.string().trim().min(2, "Agreement name is required").max(300),
+  ebaAgreementId: z.string().trim().max(64).optional().nullable(),
+  ebaEmployerName: z.string().trim().max(200).optional().nullable(),
+  ebaNotes: z.string().trim().max(2000).optional().nullable(),
+  awardOperativeFrom: z.string().trim().max(20).optional().nullable(),
+  awardOperativeTo: z.string().trim().max(20).optional().nullable(),
+  fwcUrl: z.string().trim().max(500).optional().nullable(),
+  financialYear: z.string().trim().default("2026-27"),
+});
+
+export const createEbaClassificationSchema = z.object({
+  financialYear: z.string().trim().default("2026-27"),
+  classification: z.string().trim().min(1, "Classification name is required").max(300),
+  parentClassificationName: z.string().trim().max(300).optional().nullable(),
+  classificationLevel: z.coerce.number().int().min(0).max(99).optional().nullable(),
+  baseRate: z.coerce.number().min(0, "Base rate must be 0 or greater"),
+  baseRateType: z.enum(["Hourly", "Weekly", "Annual"]).default("Hourly"),
+  calculatedRate: z.coerce.number().min(0, "Hourly rate must be 0 or greater"),
+  operativeFrom: z.string().trim().max(20).optional().nullable(),
+});
+
+export const createEbaPenaltySchema = z.object({
+  financialYear: z.string().trim().default("2026-27"),
+  employmentBasis: z.enum(["casual", "full_part_time", "all"]).default("all"),
+  basePayRateId: z.string().trim().max(64).optional().nullable(),
+  clauseDescription: z.string().trim().min(1, "Clause / category is required").max(300),
+  penaltyDescription: z.string().trim().min(1, "Penalty description is required").max(300),
+  rate: z.coerce.number().min(0).max(1000).optional().nullable(),
+  penaltyCalculatedValue: z.coerce.number().min(0).optional().nullable(),
+  operativeFrom: z.string().trim().max(20).optional().nullable(),
+});
+
+export const createEbaAllowanceSchema = z.object({
+  financialYear: z.string().trim().default("2026-27"),
+  allowanceType: z.enum(["wage", "expense"]).default("wage"),
+  clauses: z.string().trim().max(120).optional().nullable(),
+  allowance: z.string().trim().min(1, "Allowance name is required").max(300),
+  isAllPurpose: z.boolean().default(false),
+  allowanceAmount: z.coerce.number().min(0),
+  paymentFrequency: z.string().trim().max(64).default("per hour"),
+  operativeFrom: z.string().trim().max(20).optional().nullable(),
+});
 
 export type FwcAwardRow = typeof fwcAwards.$inferSelect;
 export type FwcClassificationRow = typeof fwcClassifications.$inferSelect;

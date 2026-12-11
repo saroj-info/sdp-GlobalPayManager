@@ -125,9 +125,9 @@ export function Sidebar() {
       navigation.push({ name: 'Country Management', href: '/country-management', icon: 'fas fa-globe' });
     }
 
-    // AU Modern Awards & Public Holidays for all SDP internal roles (read-only for agents)
+    // AU Modern Awards, EBAs & Public Holidays for all SDP internal roles (read-only for agents)
     if (userSdpRole && ['sdp_super_admin', 'sdp_admin', 'sdp_agent'].includes(userSdpRole)) {
-      navigation.push({ name: 'AU Awards & Holidays', href: '/au-awards', icon: 'fas fa-balance-scale' });
+      navigation.push({ name: 'AU Awards & EBAs', href: '/au-awards', icon: 'fas fa-balance-scale' });
     }
 
     // AI Settings (daily token limit) for super admin and admin

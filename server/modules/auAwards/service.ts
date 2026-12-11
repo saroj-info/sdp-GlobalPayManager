@@ -10,7 +10,13 @@ import {
 } from "./fwcClient";
 import { buildAuPublicHolidaySeed } from "./auHolidaySeed";
 import { auAwardsRepository } from "./repository";
-import { insertPublicHolidaySchema } from "../../../shared/auAwards";
+import {
+  createEbaAllowanceSchema,
+  createEbaClassificationSchema,
+  createEbaPenaltySchema,
+  createEbaSchema,
+  insertPublicHolidaySchema,
+} from "../../../shared/auAwards";
 
 export interface AuAwardsUser {
   id: string;
@@ -36,7 +42,10 @@ export const auAwardsService = {
     };
   },
 
-  async listAwards(filters?: { search?: string; filter?: "all" | "synced" | "verified" }) {
+  async listAwards(filters?: {
+    search?: string;
+    filter?: "all" | "synced" | "verified" | "modern_award" | "eba";
+  }) {
     return auAwardsRepository.listAwards(filters);
   },
 
@@ -289,6 +298,157 @@ export const auAwardsService = {
     const updated = await auAwardsRepository.setAwardVerified(code, Boolean(verified), user.id);
     if (!updated) throw new Error(`Award ${code} not found.`);
     return updated;
+  },
+
+  // ── Custom Enterprise Agreements (EBAs) ────────────────────────────────────
+
+  async createEba(body: unknown) {
+    const parsed = createEbaSchema.parse(body);
+    const code = parsed.code.toUpperCase();
+    if (/^MA\d{6}$/i.test(code)) {
+      throw new Error(
+        `Code "${code}" is reserved for Fair Work Modern Awards. Use a prefix such as EBA-...`,
+      );
+    }
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (existing) {
+      throw new Error(`An award or EBA with code "${code}" already exists.`);
+    }
+    const fy = parseFinancialYear(parsed.financialYear || DEFAULT_FY);
+    return auAwardsRepository.createEba({
+      code,
+      name: parsed.name,
+      ebaAgreementId: parsed.ebaAgreementId || null,
+      ebaEmployerName: parsed.ebaEmployerName || null,
+      ebaNotes: parsed.ebaNotes || null,
+      awardOperativeFrom: parsed.awardOperativeFrom || fy.operativeFrom,
+      awardOperativeTo: parsed.awardOperativeTo || null,
+      fwcUrl: parsed.fwcUrl || null,
+      financialYear: fy.financialYear,
+    });
+  },
+
+  async updateEba(codeInput: string, body: unknown) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const parsed = createEbaSchema.partial().omit({ code: true, financialYear: true }).parse(body);
+    const updated = await auAwardsRepository.updateEba(code, parsed);
+    if (!updated) throw new Error(`Enterprise Agreement "${code}" not found.`);
+    return updated;
+  },
+
+  async deleteEba(codeInput: string) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing) throw new Error(`Enterprise Agreement "${code}" not found.`);
+    if (existing.instrumentType !== "eba") {
+      throw new Error("Fair Work Modern Awards cannot be deleted.");
+    }
+    await auAwardsRepository.deleteEba(code);
+    return { deleted: true };
+  },
+
+  async addEbaClassification(codeInput: string, body: unknown) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing || existing.instrumentType !== "eba") {
+      throw new Error(`Enterprise Agreement "${code}" not found.`);
+    }
+    const parsed = createEbaClassificationSchema.parse(body);
+    const fy = parseFinancialYear(parsed.financialYear || existing.latestSyncedFy || DEFAULT_FY);
+    const basePayRateId = `EBA-${code}-${Date.now().toString(36).toUpperCase()}`;
+    return auAwardsRepository.addEbaClassification({
+      awardCode: code,
+      financialYear: fy.financialYear,
+      classification: parsed.classification,
+      parentClassificationName: parsed.parentClassificationName || null,
+      classificationLevel: parsed.classificationLevel ?? null,
+      employeeRateTypeCode: "AD",
+      basePayRateId,
+      baseRate: String(parsed.baseRate),
+      baseRateType: parsed.baseRateType,
+      calculatedRate: String(parsed.calculatedRate),
+      calculatedRateType: "Hourly",
+      operativeFrom: parsed.operativeFrom || fy.operativeFrom,
+      publishedYear: fy.startYear,
+    });
+  },
+
+  async deleteEbaClassification(codeInput: string, id: string) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing || existing.instrumentType !== "eba") {
+      throw new Error(`Enterprise Agreement "${code}" not found.`);
+    }
+    const ok = await auAwardsRepository.deleteEbaClassification(code, id);
+    if (!ok) throw new Error("Classification not found.");
+    return { deleted: true };
+  },
+
+  async addEbaPenalty(codeInput: string, body: unknown) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing || existing.instrumentType !== "eba") {
+      throw new Error(`Enterprise Agreement "${code}" not found.`);
+    }
+    const parsed = createEbaPenaltySchema.parse(body);
+    const fy = parseFinancialYear(parsed.financialYear || existing.latestSyncedFy || DEFAULT_FY);
+    return auAwardsRepository.addEbaPenalty({
+      awardCode: code,
+      financialYear: fy.financialYear,
+      employmentBasis: parsed.employmentBasis,
+      basePayRateId: parsed.basePayRateId || null,
+      clauseDescription: parsed.clauseDescription,
+      penaltyDescription: parsed.penaltyDescription,
+      employeeRateTypeCode: "AD",
+      rate: toDecimalString(parsed.rate),
+      penaltyCalculatedValue: toDecimalString(parsed.penaltyCalculatedValue),
+      operativeFrom: parsed.operativeFrom || fy.operativeFrom,
+      publishedYear: fy.startYear,
+    });
+  },
+
+  async deleteEbaPenalty(codeInput: string, id: string) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing || existing.instrumentType !== "eba") {
+      throw new Error(`Enterprise Agreement "${code}" not found.`);
+    }
+    const ok = await auAwardsRepository.deleteEbaPenalty(code, id);
+    if (!ok) throw new Error("Penalty rate not found.");
+    return { deleted: true };
+  },
+
+  async addEbaAllowance(codeInput: string, body: unknown) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing || existing.instrumentType !== "eba") {
+      throw new Error(`Enterprise Agreement "${code}" not found.`);
+    }
+    const parsed = createEbaAllowanceSchema.parse(body);
+    const fy = parseFinancialYear(parsed.financialYear || existing.latestSyncedFy || DEFAULT_FY);
+    return auAwardsRepository.addEbaAllowance({
+      awardCode: code,
+      financialYear: fy.financialYear,
+      allowanceType: parsed.allowanceType,
+      clauses: parsed.clauses || null,
+      allowance: parsed.allowance,
+      isAllPurpose: parsed.isAllPurpose,
+      allowanceAmount: String(parsed.allowanceAmount),
+      paymentFrequency: parsed.paymentFrequency || "per hour",
+      operativeFrom: parsed.operativeFrom || fy.operativeFrom,
+      publishedYear: fy.startYear,
+    });
+  },
+
+  async deleteEbaAllowance(codeInput: string, id: string) {
+    const code = String(codeInput || "").trim().toUpperCase();
+    const existing = await auAwardsRepository.getAwardByCode(code);
+    if (!existing || existing.instrumentType !== "eba") {
+      throw new Error(`Enterprise Agreement "${code}" not found.`);
+    }
+    const ok = await auAwardsRepository.deleteEbaAllowance(code, id);
+    if (!ok) throw new Error("Allowance not found.");
+    return { deleted: true };
   },
 
   // ── Public Holidays ────────────────────────────────────────────────────────

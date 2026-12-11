@@ -73,7 +73,12 @@ export function registerAuAwardsRoutes(
       const search = typeof req.query.search === "string" ? req.query.search : undefined;
       const filterRaw = typeof req.query.filter === "string" ? req.query.filter : "all";
       const filter =
-        filterRaw === "synced" || filterRaw === "verified" ? filterRaw : "all";
+        filterRaw === "synced" ||
+        filterRaw === "verified" ||
+        filterRaw === "modern_award" ||
+        filterRaw === "eba"
+          ? filterRaw
+          : "all";
       const awards = await auAwardsService.listAwards({ search, filter });
       return res.json({ awards });
     } catch (err) {
@@ -144,6 +149,86 @@ export function registerAuAwardsRoutes(
       return res.json({ award: updated });
     } catch (err) {
       return handleRouteError(res, "verify-award", err);
+    }
+  });
+
+  // ── Admin Custom Enterprise Agreements (EBAs) ──────────────────────────────
+
+  app.post("/api/admin/au-awards/eba", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      const eba = await auAwardsService.createEba(req.body);
+      return res.status(201).json({ award: eba });
+    } catch (err) {
+      return handleRouteError(res, "create-eba", err);
+    }
+  });
+
+  app.put("/api/admin/au-awards/eba/:code", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      const eba = await auAwardsService.updateEba(req.params.code, req.body);
+      return res.json({ award: eba });
+    } catch (err) {
+      return handleRouteError(res, "update-eba", err);
+    }
+  });
+
+  app.delete("/api/admin/au-awards/eba/:code", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      const result = await auAwardsService.deleteEba(req.params.code);
+      return res.json(result);
+    } catch (err) {
+      return handleRouteError(res, "delete-eba", err);
+    }
+  });
+
+  app.post("/api/admin/au-awards/eba/:code/classifications", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      const row = await auAwardsService.addEbaClassification(req.params.code, req.body);
+      return res.status(201).json({ classification: row });
+    } catch (err) {
+      return handleRouteError(res, "add-eba-classification", err);
+    }
+  });
+
+  app.delete("/api/admin/au-awards/eba/:code/classifications/:id", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      return res.json(await auAwardsService.deleteEbaClassification(req.params.code, req.params.id));
+    } catch (err) {
+      return handleRouteError(res, "delete-eba-classification", err);
+    }
+  });
+
+  app.post("/api/admin/au-awards/eba/:code/penalties", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      const row = await auAwardsService.addEbaPenalty(req.params.code, req.body);
+      return res.status(201).json({ penalty: row });
+    } catch (err) {
+      return handleRouteError(res, "add-eba-penalty", err);
+    }
+  });
+
+  app.delete("/api/admin/au-awards/eba/:code/penalties/:id", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      return res.json(await auAwardsService.deleteEbaPenalty(req.params.code, req.params.id));
+    } catch (err) {
+      return handleRouteError(res, "delete-eba-penalty", err);
+    }
+  });
+
+  app.post("/api/admin/au-awards/eba/:code/allowances", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      const row = await auAwardsService.addEbaAllowance(req.params.code, req.body);
+      return res.status(201).json({ allowance: row });
+    } catch (err) {
+      return handleRouteError(res, "add-eba-allowance", err);
+    }
+  });
+
+  app.delete("/api/admin/au-awards/eba/:code/allowances/:id", authMiddleware, requireAdmin, async (req: any, res) => {
+    try {
+      return res.json(await auAwardsService.deleteEbaAllowance(req.params.code, req.params.id));
+    } catch (err) {
+      return handleRouteError(res, "delete-eba-allowance", err);
     }
   });
 

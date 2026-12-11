@@ -6,7 +6,11 @@ import {
   classifyPenaltyEmploymentBasis,
 } from "../server/modules/auAwards/fwcClient";
 import { buildAuPublicHolidaySeed } from "../server/modules/auAwards/auHolidaySeed";
-import { AU_JURISDICTIONS, insertPublicHolidaySchema } from "../shared/auAwards";
+import {
+  AU_JURISDICTIONS,
+  createEbaSchema,
+  insertPublicHolidaySchema,
+} from "../shared/auAwards";
 
 test("parseFinancialYear parses 2026-27 and 2026-2027 cleanly", () => {
   const fy1 = parseFinancialYear("2026-27");
@@ -116,5 +120,23 @@ test("classifyPenaltyEmploymentBasis separates casual vs full-time/part-time acc
   assert.equal(
     classifyPenaltyEmploymentBasis("General overtime rates"),
     "all",
+  );
+});
+
+test("createEbaSchema validates EBA code and required fields", () => {
+  const ok = createEbaSchema.parse({
+    code: "EBA-ACME-2026",
+    name: "Acme Resources Enterprise Agreement 2026",
+    ebaAgreementId: "AE521400",
+    ebaEmployerName: "Acme Resources Pty Ltd",
+    financialYear: "2026-27",
+  });
+  assert.equal(ok.code, "EBA-ACME-2026");
+
+  assert.throws(() =>
+    createEbaSchema.parse({
+      code: "bad code with spaces",
+      name: "Test EBA",
+    }),
   );
 });

@@ -3,9 +3,13 @@
 
 CREATE TABLE IF NOT EXISTS fwc_awards (
   code varchar(32) PRIMARY KEY,
+  instrument_type varchar(24) NOT NULL DEFAULT 'modern_award',
   award_fixed_id integer,
   award_id integer,
   name varchar(300) NOT NULL,
+  eba_agreement_id varchar(64),
+  eba_employer_name varchar(200),
+  eba_notes text,
   published_year integer,
   version_number integer,
   award_operative_from varchar(20),
@@ -29,6 +33,7 @@ CREATE TABLE IF NOT EXISTS fwc_awards (
 
 CREATE INDEX IF NOT EXISTS idx_fwc_awards_name ON fwc_awards (name);
 CREATE INDEX IF NOT EXISTS idx_fwc_awards_enabled ON fwc_awards (is_enabled);
+CREATE INDEX IF NOT EXISTS idx_fwc_awards_instrument_type ON fwc_awards (instrument_type);
 
 CREATE TABLE IF NOT EXISTS fwc_classifications (
   id varchar PRIMARY KEY DEFAULT gen_random_uuid(),
