@@ -1,4 +1,5 @@
 import {
+  classifyPenaltyEmploymentBasis,
   fetchAwardAllowances,
   fetchAwardPayRates,
   fetchAwardPenalties,
@@ -147,6 +148,10 @@ export const auAwardsService = {
         classificationLevel: p.classification_level ?? null,
         basePayRateId: p.base_pay_rate_id ?? null,
         employeeRateTypeCode: p.employee_rate_type_code || "AD",
+        employmentBasis: classifyPenaltyEmploymentBasis(
+          p.clause_description,
+          p.penalty_description,
+        ),
         rate: toDecimalString(p.rate),
         penaltyCalculatedValue: toDecimalString(p.penalty_calculated_value),
         calculatedIncludesAllPurpose: Boolean(p.calculated_includes_all_purpose),

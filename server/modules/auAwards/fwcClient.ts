@@ -49,6 +49,28 @@ export function getFinancialYearForDate(isoDate: string): string {
   return `${startYear}-${endShort}`;
 }
 
+export type PenaltyEmploymentBasis = "casual" | "full_part_time" | "all";
+
+/**
+ * Derive whether an FWC penalty/overtime row applies to Casual employees,
+ * Full-time/Part-time employees (used for both Permanent and Fixed-Term contracts),
+ * or All/unspecified employees based on FWC clause and penalty descriptions.
+ */
+export function classifyPenaltyEmploymentBasis(
+  clauseDescription?: string | null,
+  _penaltyDescription?: string | null,
+): PenaltyEmploymentBasis {
+  // FWC places employment basis in clause_description (e.g. "Casual adult shiftworkers..."
+  // vs "Full-time and part-time adult employees..."). Avoid checking penalty_description
+  // or bare "permanent" because "Permanent night" is a shift type, not employment status.
+  const text = (clauseDescription ?? "").toLowerCase();
+  const isCasual = /\bcasual\b/.test(text);
+  const isFullPartTime = /\bfull[-\s]?time\b|\bpart[-\s]?time\b/.test(text);
+  if (isCasual && !isFullPartTime) return "casual";
+  if (isFullPartTime && !isCasual) return "full_part_time";
+  return "all";
+}
+
 export function isFwcConfigured(): boolean {
   return Boolean(process.env.FWC_API_PRIMARY_KEY || process.env.FWC_API_SECONDARY_KEY);
 }

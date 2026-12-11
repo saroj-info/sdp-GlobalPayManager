@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseFinancialYear, getFinancialYearForDate } from "../server/modules/auAwards/fwcClient";
+import {
+  parseFinancialYear,
+  getFinancialYearForDate,
+  classifyPenaltyEmploymentBasis,
+} from "../server/modules/auAwards/fwcClient";
 import { buildAuPublicHolidaySeed } from "../server/modules/auAwards/auHolidaySeed";
 import { AU_JURISDICTIONS, insertPublicHolidaySchema } from "../shared/auAwards";
 
@@ -82,5 +86,35 @@ test("insertPublicHolidaySchema validates YYYY-MM-DD dates and required fields",
       holidayDate: "05/10/2026",
       name: "Labour Day",
     }),
+  );
+});
+
+test("classifyPenaltyEmploymentBasis separates casual vs full-time/part-time accurately", () => {
+  assert.equal(
+    classifyPenaltyEmploymentBasis("Casual adult employees other than shiftworkers—ordinary and penalty rates"),
+    "casual",
+  );
+  assert.equal(
+    classifyPenaltyEmploymentBasis("Casual rates—inclusive of 25% casual loading in accordance with clause 11.1(a)"),
+    "casual",
+  );
+  assert.equal(
+    classifyPenaltyEmploymentBasis("Full-time and part-time adult employees other than shiftworkers—overtime rates"),
+    "full_part_time",
+  );
+  assert.equal(
+    classifyPenaltyEmploymentBasis("Registered nurses—aged care employees: Full-time and part-time employees—ordinary and penalty rates"),
+    "full_part_time",
+  );
+  assert.equal(
+    classifyPenaltyEmploymentBasis(
+      "Casual adult shiftworkers—ordinary and penalty rates",
+      "Permanent night",
+    ),
+    "casual",
+  );
+  assert.equal(
+    classifyPenaltyEmploymentBasis("General overtime rates"),
+    "all",
   );
 });

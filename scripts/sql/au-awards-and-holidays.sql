@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS fwc_penalties (
   classification_level integer,
   base_pay_rate_id varchar(64),
   employee_rate_type_code varchar(16) NOT NULL DEFAULT 'AD',
+  employment_basis varchar(24) NOT NULL DEFAULT 'all',
   rate numeric(10, 4),
   penalty_calculated_value numeric(12, 4),
   calculated_includes_all_purpose boolean NOT NULL DEFAULT false,
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS fwc_penalties (
 
 CREATE INDEX IF NOT EXISTS idx_fwc_penalties_award_fy ON fwc_penalties (award_code, financial_year);
 CREATE INDEX IF NOT EXISTS idx_fwc_penalties_base_rate_id ON fwc_penalties (award_code, base_pay_rate_id);
+CREATE INDEX IF NOT EXISTS idx_fwc_penalties_emp_basis ON fwc_penalties (award_code, financial_year, employment_basis);
 
 CREATE TABLE IF NOT EXISTS fwc_allowances (
   id varchar PRIMARY KEY DEFAULT gen_random_uuid(),

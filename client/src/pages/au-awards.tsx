@@ -95,6 +95,7 @@ interface AwardDetailsPayload {
     penaltyDescription: string | null;
     classificationLevel: number | null;
     basePayRateId: string | null;
+    employmentBasis: "casual" | "full_part_time" | "all";
     rate: string | null;
     penaltyCalculatedValue: string | null;
     operativeFrom: string | null;
@@ -189,6 +190,9 @@ export default function AuAwardsPage() {
   const [syncingCode, setSyncingCode] = useState<string | null>(null);
   const [inspectCode, setInspectCode] = useState<string | null>(null);
   const [inspectFy, setInspectFy] = useState<string | undefined>(undefined);
+  const [penaltyBasisFilter, setPenaltyBasisFilter] = useState<"all" | "casual" | "full_part_time">("all");
+  const [penaltyClauseFilter, setPenaltyClauseFilter] = useState<string>("ALL");
+  const [penaltyClassFilter, setPenaltyClassFilter] = useState<string>("ALL");
 
   // Public holidays tab state
   const [holidayState, setHolidayState] = useState<string>("ALL");
@@ -491,6 +495,48 @@ export default function AuAwardsPage() {
     [visibleHolidays],
   );
 
+  const classificationNameByBaseRateId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of inspectData?.classifications ?? []) {
+      if (c.basePayRateId && !map.has(c.basePayRateId)) {
+        map.set(c.basePayRateId, c.classification);
+      }
+    }
+    return map;
+  }, [inspectData?.classifications]);
+
+  const penaltyBasisCounts = useMemo(() => {
+    const rows = inspectData?.penalties ?? [];
+    let casual = 0;
+    let fullPartTime = 0;
+    for (const p of rows) {
+      if (p.employmentBasis === "casual") casual += 1;
+      else if (p.employmentBasis === "full_part_time") fullPartTime += 1;
+    }
+    return { total: rows.length, casual, fullPartTime };
+  }, [inspectData?.penalties]);
+
+  const penaltyClauseOptions = useMemo(() => {
+    const rows = inspectData?.penalties ?? [];
+    const filteredByBasis =
+      penaltyBasisFilter === "all"
+        ? rows
+        : rows.filter((p) => p.employmentBasis === penaltyBasisFilter);
+    return Array.from(
+      new Set(filteredByBasis.map((p) => p.clauseDescription).filter((x): x is string => Boolean(x))),
+    ).sort();
+  }, [inspectData?.penalties, penaltyBasisFilter]);
+
+  const filteredPenalties = useMemo(() => {
+    const rows = inspectData?.penalties ?? [];
+    return rows.filter((p) => {
+      if (penaltyBasisFilter !== "all" && p.employmentBasis !== penaltyBasisFilter) return false;
+      if (penaltyClauseFilter !== "ALL" && p.clauseDescription !== penaltyClauseFilter) return false;
+      if (penaltyClassFilter !== "ALL" && p.basePayRateId !== penaltyClassFilter) return false;
+      return true;
+    });
+  }, [inspectData?.penalties, penaltyBasisFilter, penaltyClauseFilter, penaltyClassFilter]);
+
   if (userLoading) {
     return <div className="p-6 text-sm text-muted-foreground">Loading...</div>;
   }
@@ -763,6 +809,9 @@ export default function AuAwardsPage() {
                                     onClick={() => {
                                       setInspectCode(award.code);
                                       setInspectFy(award.latestSyncedFy ?? undefined);
+                                      setPenaltyBasisFilter("all");
+                                      setPenaltyClauseFilter("ALL");
+                                      setPenaltyClassFilter("ALL");
                                     }}
                                   >
                                     <Eye className="h-3.5 w-3.5 mr-1" />
@@ -1156,11 +1205,83 @@ export default function AuAwardsPage() {
                 </div>
               </TabsContent>
 
-              <TabsContent value="penalties" className="mt-3">
-                <div className="rounded-md border max-h-[50vh] overflow-auto">
+              <TabsContent value="penalties" className="mt-3 space-y-3">
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant={penaltyBasisFilter === "all" ? "default" : "outline"}
+                      onClick={() => {
+                        setPenaltyBasisFilter("all");
+                        setPenaltyClauseFilter("ALL");
+                      }}
+                      data-testid="filter-penalty-all"
+                    >
+                      All ({penaltyBasisCounts.total})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={penaltyBasisFilter === "casual" ? "default" : "outline"}
+                      onClick={() => {
+                        setPenaltyBasisFilter("casual");
+                        setPenaltyClauseFilter("ALL");
+                      }}
+                      data-testid="filter-penalty-casual"
+                    >
+                      Casual ({penaltyBasisCounts.casual})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={penaltyBasisFilter === "full_part_time" ? "default" : "outline"}
+                      onClick={() => {
+                        setPenaltyBasisFilter("full_part_time");
+                        setPenaltyClauseFilter("ALL");
+                      }}
+                      data-testid="filter-penalty-ftpt"
+                    >
+                      Full-time / Part-time · Perm &amp; Fixed-Term ({penaltyBasisCounts.fullPartTime})
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Select value={penaltyClauseFilter} onValueChange={setPenaltyClauseFilter}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Filter by clause category" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ALL">All clause categories</SelectItem>
+                        {penaltyClauseOptions.map((clause) => (
+                          <SelectItem key={clause} value={clause}>
+                            {clause}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Select value={penaltyClassFilter} onValueChange={setPenaltyClassFilter}>
+                      <SelectTrigger className="h-8 text-xs">
+                        <SelectValue placeholder="Filter by classification" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ALL">All classifications</SelectItem>
+                        {inspectData.classifications
+                          .filter((c) => Boolean(c.basePayRateId))
+                          .map((c) => (
+                            <SelectItem key={c.id} value={c.basePayRateId!}>
+                              {c.classification}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="rounded-md border max-h-[45vh] overflow-auto">
                   <Table>
                     <TableHeader>
                       <TableRow>
+                        <TableHead className="w-24">Basis</TableHead>
+                        <TableHead>Classification</TableHead>
                         <TableHead>Clause / Category</TableHead>
                         <TableHead>Penalty Description</TableHead>
                         <TableHead className="text-right">Rate (%)</TableHead>
@@ -1168,23 +1289,50 @@ export default function AuAwardsPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {inspectData.penalties.slice(0, 200).map((p) => (
-                        <TableRow key={p.id}>
-                          <TableCell className="text-xs">{p.clauseDescription ?? "—"}</TableCell>
-                          <TableCell className="text-xs font-medium">{p.penaltyDescription ?? "—"}</TableCell>
-                          <TableCell className="text-right font-mono text-xs">
-                            {p.rate ? `${Number(p.rate)}%` : "—"}
-                          </TableCell>
-                          <TableCell className="text-right font-mono text-xs">
-                            {formatMoney(p.penaltyCalculatedValue)}
+                      {filteredPenalties.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={6} className="text-center py-6 text-xs text-muted-foreground">
+                            No penalty rows match the selected filters.
                           </TableCell>
                         </TableRow>
-                      ))}
+                      ) : (
+                        filteredPenalties.slice(0, 250).map((p) => (
+                          <TableRow key={p.id}>
+                            <TableCell>
+                              {p.employmentBasis === "casual" ? (
+                                <Badge variant="secondary" className="text-[10px] whitespace-nowrap">
+                                  Casual
+                                </Badge>
+                              ) : p.employmentBasis === "full_part_time" ? (
+                                <Badge variant="outline" className="text-[10px] whitespace-nowrap">
+                                  FT / PT
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px] whitespace-nowrap">
+                                  All
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-xs whitespace-nowrap">
+                              {(p.basePayRateId && classificationNameByBaseRateId.get(p.basePayRateId)) ||
+                                (p.classificationLevel ? `Level ${p.classificationLevel}` : "—")}
+                            </TableCell>
+                            <TableCell className="text-xs">{p.clauseDescription ?? "—"}</TableCell>
+                            <TableCell className="text-xs font-medium">{p.penaltyDescription ?? "—"}</TableCell>
+                            <TableCell className="text-right font-mono text-xs">
+                              {p.rate ? `${Number(p.rate)}%` : "—"}
+                            </TableCell>
+                            <TableCell className="text-right font-mono text-xs">
+                              {formatMoney(p.penaltyCalculatedValue)}
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
                     </TableBody>
                   </Table>
-                  {inspectData.penalties.length > 200 && (
+                  {filteredPenalties.length > 250 && (
                     <div className="p-2 text-center text-xs text-muted-foreground border-t">
-                      Showing first 200 of {inspectData.penalties.length} stored penalty rows.
+                      Showing first 250 of {filteredPenalties.length} matching penalty rows. Filter by classification or clause to narrow further.
                     </div>
                   )}
                 </div>

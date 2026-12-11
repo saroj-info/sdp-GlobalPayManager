@@ -115,6 +115,11 @@ export const fwcPenalties = pgTable(
     employeeRateTypeCode: varchar("employee_rate_type_code", { length: 16 })
       .default("AD")
       .notNull(),
+    // Derived from FWC clause_description during sync so Permanent/Fixed-Term ('full_part_time')
+    // and Casual ('casual') contracts query segregated rates directly from PostgreSQL.
+    employmentBasis: varchar("employment_basis", { length: 24 })
+      .default("all")
+      .notNull(), // 'casual' | 'full_part_time' | 'all'
     rate: decimal("rate", { precision: 10, scale: 4 }),
     penaltyCalculatedValue: decimal("penalty_calculated_value", { precision: 12, scale: 4 }),
     calculatedIncludesAllPurpose: boolean("calculated_includes_all_purpose")
@@ -129,6 +134,11 @@ export const fwcPenalties = pgTable(
   (table) => [
     index("idx_fwc_penalties_award_fy").on(table.awardCode, table.financialYear),
     index("idx_fwc_penalties_base_rate_id").on(table.awardCode, table.basePayRateId),
+    index("idx_fwc_penalties_emp_basis").on(
+      table.awardCode,
+      table.financialYear,
+      table.employmentBasis,
+    ),
   ],
 );
 
