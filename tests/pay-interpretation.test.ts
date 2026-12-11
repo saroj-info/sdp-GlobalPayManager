@@ -183,3 +183,45 @@ test("country-agnostic registry gates only award-linked non-salary AU employees 
     false,
   );
 });
+
+test("interpretAuTimesheet honors admin-defined daily ordinary limit (e.g. 10h) and multiplier overrides", () => {
+  const res = interpretAuTimesheet({
+    awardCode: "MA000011",
+    awardName: "Mining Industry Award 2020",
+    workState: "WA",
+    employmentType: "casual",
+    rateMode: "standard_award",
+    contractHourlyRate: 40,
+    rateStatutoryBasis: "exclusive",
+    statutoryRatePct: 12,
+    casualLoadingIncluded: false,
+    awardBaseHourlyRate: 40,
+    penalties: [],
+    holidayDates: new Set(),
+    awardRatesVerified: true,
+    awardRulesVerified: true,
+    adminRule: {
+      employmentBasis: "casual",
+      ordinaryDailyLimit: "10.00",
+      otFirstHours: "2.00",
+      multOrdinaryPct: "125",
+      multOt1Pct: "175",
+      multOt2Pct: "225",
+      isVerified: true,
+      clauseNotes: "Clause 17 — 10h ordinary shifts",
+    },
+    shifts: [
+      // 11h shift -> 10h ordinary @ 125% ($50 = $500) + 1h OT1 @ 175% ($70 = $70) = $570
+      { id: "fifo1", date: "2026-06-09", start: "06:00", end: "17:30", breakMinutes: 30 },
+    ],
+  });
+
+  assert.equal(res.resolvedRules.ordinaryDailyLimit, 10);
+  assert.equal(res.resolvedRules.rules.ordinary.source, "admin_rule");
+  assert.equal(res.lines.length, 2);
+  assert.equal(res.lines[0].units, 10);
+  assert.equal(res.lines[0].amount, 500);
+  assert.equal(res.lines[1].units, 1);
+  assert.equal(res.lines[1].amount, 70);
+  assert.equal(res.interpretedPayTotal, 570);
+});

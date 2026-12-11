@@ -12,6 +12,7 @@ import {
   type PayInterpretationEngineResult,
 } from "../../../shared/payInterpretationEngine";
 import { auAwardsRepository } from "../auAwards/repository";
+import { payInterpretationRepository } from "./repository";
 import type { PayInterpreterPlugin } from "./registry";
 
 function fmtIsoDate(d: any): string {
@@ -94,24 +95,35 @@ export const auPayInterpreterPlugin: PayInterpreterPlugin = {
     const holidayDates = new Set(holidayRows.map((h) => h.holidayDate));
     const hasUnverifiedHolidays = holidayRows.some((h) => !h.isVerified);
 
+    // Load admin-defined interpretation rule for this Award/EBA + employment basis (falls back to 'all')
+    const employmentBasis: "casual" | "full_part_time" =
+      String(contract.employmentType || "").toLowerCase() === "casual"
+        ? "casual"
+        : "full_part_time";
+    const adminRule = await payInterpretationRepository.getRuleForInstrument(
+      "AU",
+      awardCode,
+      employmentBasis,
+    );
+
     // Check latest contract negotiated rate assessment for any saved roster assumptions
-    let ordinaryDailyLimit = 7.6;
-    let otFirstHours = 2;
+    let ordinaryDailyLimit = adminRule ? Number(adminRule.ordinaryDailyLimit) || 7.6 : 7.6;
+    let otFirstHours = adminRule ? Number(adminRule.otFirstHours) || 2 : 2;
     let allowancePerHour = 0;
     let casualLoadingPct = 25;
     let statutoryRatePct = 12;
-    let includeShiftPremium = false;
+    let includeShiftPremium = adminRule ? Boolean(adminRule.includeShiftPremium) : false;
 
     try {
       const latest = await auAwardsRepository.getLatestAssessment(contract.id);
       if (latest) {
-        if (latest.assumptions?.ordinaryDailyLimit) {
+        if (!adminRule && latest.assumptions?.ordinaryDailyLimit) {
           ordinaryDailyLimit = Number(latest.assumptions.ordinaryDailyLimit) || 7.6;
         }
-        if (latest.assumptions?.otFirstHours) {
+        if (!adminRule && latest.assumptions?.otFirstHours) {
           otFirstHours = Number(latest.assumptions.otFirstHours) || 2;
         }
-        if (latest.assumptions?.includeShiftPremium !== undefined) {
+        if (!adminRule && latest.assumptions?.includeShiftPremium !== undefined) {
           includeShiftPremium = Boolean(latest.assumptions.includeShiftPremium);
         }
         if (latest.allowancePerHour) {
@@ -164,8 +176,9 @@ export const auPayInterpreterPlugin: PayInterpreterPlugin = {
       basePayRateId: matchedCls?.basePayRateId ?? null,
       holidayDates,
       awardRatesVerified: Boolean(awardDetail?.award?.ratesVerified),
-      awardRulesVerified: awardDetail?.award?.rulesStatus === "approved",
+      awardRulesVerified: Boolean(adminRule?.isVerified) || awardDetail?.award?.rulesStatus === "approved",
       hasUnverifiedHolidays,
+      adminRule,
       shifts,
     });
   },

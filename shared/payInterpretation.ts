@@ -184,3 +184,87 @@ export const updateInterpretationLinesSchema = z.object({
 export type TimesheetInterpretationRow = typeof timesheetInterpretations.$inferSelect;
 export type TimesheetInterpretationLineRow = typeof timesheetInterpretationLines.$inferSelect;
 export type UpdateInterpretationLinesInput = z.infer<typeof updateInterpretationLinesSchema>;
+
+/**
+ * Country-agnostic admin-configurable pay interpretation rules per instrument & employment basis.
+ * Lets admins define ordinary daily/weekly hour thresholds (e.g. 7.6h vs 10h), overtime tier
+ * hours, shift-band starts, and optional multiplier overrides separately for Full-Time/Part-Time
+ * vs Casual employees.
+ */
+export const payInterpretationRules = pgTable(
+  "pay_interpretation_rules",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    countryCode: varchar("country_code", { length: 10 }).default("AU").notNull(),
+    instrumentCode: varchar("instrument_code", { length: 64 }).notNull(),
+    employmentBasis: varchar("employment_basis", { length: 24 }).default("all").notNull(), // 'all' | 'full_part_time' | 'casual'
+    ordinaryDailyLimit: decimal("ordinary_daily_limit", { precision: 6, scale: 2 })
+      .default("7.60")
+      .notNull(),
+    ordinaryWeeklyLimit: decimal("ordinary_weekly_limit", { precision: 6, scale: 2 }).default(
+      "38.00",
+    ),
+    otFirstHours: decimal("ot_first_hours", { precision: 6, scale: 2 }).default("2.00").notNull(),
+    // Optional multiplier overrides expressed as percentages of permanent ordinary base rate (e.g. 125 = 125%, 150 = 150%).
+    // When null, the engine uses the synced FWC/EBA penalty rows.
+    multOrdinaryPct: decimal("mult_ordinary_pct", { precision: 8, scale: 3 }),
+    multOt1Pct: decimal("mult_ot1_pct", { precision: 8, scale: 3 }),
+    multOt2Pct: decimal("mult_ot2_pct", { precision: 8, scale: 3 }),
+    multSatPct: decimal("mult_sat_pct", { precision: 8, scale: 3 }),
+    multSunPct: decimal("mult_sun_pct", { precision: 8, scale: 3 }),
+    multPhPct: decimal("mult_ph_pct", { precision: 8, scale: 3 }),
+    multAfternoonPct: decimal("mult_afternoon_pct", { precision: 8, scale: 3 }),
+    multNightPct: decimal("mult_night_pct", { precision: 8, scale: 3 }),
+    shiftStartAfternoon: integer("shift_start_afternoon").default(12).notNull(),
+    shiftStartNight: integer("shift_start_night").default(18).notNull(),
+    includeShiftPremium: boolean("include_shift_premium").default(false).notNull(),
+    clauseNotes: text("clause_notes"),
+    isVerified: boolean("is_verified").default(false).notNull(),
+    verifiedByUserId: varchar("verified_by_user_id").references(() => users.id),
+    verifiedAt: timestamp("verified_at"),
+    updatedByUserId: varchar("updated_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_pay_interp_rules_key").on(
+      table.countryCode,
+      table.instrumentCode,
+      table.employmentBasis,
+    ),
+    index("idx_pay_interp_rules_instrument").on(table.countryCode, table.instrumentCode),
+  ],
+);
+
+const nullablePct = z.preprocess(
+  (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
+  z.number().min(0).max(1000).nullable().optional(),
+);
+
+export const upsertPayInterpretationRuleSchema = z.object({
+  countryCode: z.string().trim().min(2).max(10).default("AU"),
+  instrumentCode: z.string().trim().min(1, "Instrument code is required").max(64),
+  employmentBasis: z.enum(["all", "full_part_time", "casual"]).default("all"),
+  ordinaryDailyLimit: z.coerce.number().min(0.5, "Must be at least 0.5h").max(24),
+  ordinaryWeeklyLimit: z.preprocess(
+    (v) => (v === "" || v === null || v === undefined ? null : Number(v)),
+    z.number().min(1).max(168).nullable().optional(),
+  ),
+  otFirstHours: z.coerce.number().min(0).max(12).default(2),
+  multOrdinaryPct: nullablePct,
+  multOt1Pct: nullablePct,
+  multOt2Pct: nullablePct,
+  multSatPct: nullablePct,
+  multSunPct: nullablePct,
+  multPhPct: nullablePct,
+  multAfternoonPct: nullablePct,
+  multNightPct: nullablePct,
+  shiftStartAfternoon: z.coerce.number().int().min(0).max(23).default(12),
+  shiftStartNight: z.coerce.number().int().min(0).max(23).default(18),
+  includeShiftPremium: z.boolean().default(false),
+  clauseNotes: z.string().trim().max(2000).nullable().optional(),
+  isVerified: z.boolean().default(false),
+});
+
+export type PayInterpretationRuleRow = typeof payInterpretationRules.$inferSelect;
+export type UpsertPayInterpretationRuleInput = z.infer<typeof upsertPayInterpretationRuleSchema>;

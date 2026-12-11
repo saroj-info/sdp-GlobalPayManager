@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,7 @@ import {
   Lock,
   Scale,
   Search,
+  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 
@@ -202,17 +204,25 @@ export function PayInterpretationQueueTab() {
           </Badge>
         </div>
 
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          className="h-8 text-xs bg-white"
-          disabled={kpis.confirmedPayrollReady === 0}
-          onClick={handleExportPayrollCsv}
-        >
-          <Download className="h-3.5 w-3.5 mr-1.5" />
-          Export Payroll-Ready CSV ({kpis.confirmedPayrollReady})
-        </Button>
+        <div className="flex items-center gap-2">
+          <Link href="/au-awards">
+            <Button type="button" size="sm" variant="outline" className="h-8 text-xs bg-white">
+              <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
+              Manage Award Rules
+            </Button>
+          </Link>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs bg-white"
+            disabled={kpis.confirmedPayrollReady === 0}
+            onClick={handleExportPayrollCsv}
+          >
+            <Download className="h-3.5 w-3.5 mr-1.5" />
+            Export Payroll-Ready CSV ({kpis.confirmedPayrollReady})
+          </Button>
+        </div>
       </div>
 
       {/* KPI Cards (Clickable quick filters) */}

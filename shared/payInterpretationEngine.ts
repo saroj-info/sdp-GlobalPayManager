@@ -11,9 +11,30 @@ import { normalizeEnteredRate, round2, round4 } from "./auRateCalculation";
 import type { InterpretationLineType, InterpretationStatus } from "./payInterpretation";
 
 export type MultiplierSource =
+  | "admin_rule"
   | "instrument_penalties"
   | "derived_from_instrument"
   | "fallback_estimate";
+
+export interface AdminInterpretationRuleLike {
+  employmentBasis?: string | null;
+  ordinaryDailyLimit?: string | number | null;
+  ordinaryWeeklyLimit?: string | number | null;
+  otFirstHours?: string | number | null;
+  multOrdinaryPct?: string | number | null;
+  multOt1Pct?: string | number | null;
+  multOt2Pct?: string | number | null;
+  multSatPct?: string | number | null;
+  multSunPct?: string | number | null;
+  multPhPct?: string | number | null;
+  multAfternoonPct?: string | number | null;
+  multNightPct?: string | number | null;
+  shiftStartAfternoon?: number | null;
+  shiftStartNight?: number | null;
+  includeShiftPremium?: boolean | null;
+  clauseNotes?: string | null;
+  isVerified?: boolean | null;
+}
 
 export interface ResolvedMultiplierRule {
   key: "ordinary" | "ot1" | "ot2" | "sat" | "sun" | "ph" | "afternoon" | "night";
@@ -112,6 +133,8 @@ export interface AuInterpretationInput {
   awardRulesVerified: boolean;
   /** Whether any public holidays matched are unverified */
   hasUnverifiedHolidays?: boolean;
+  /** Optional admin-defined rule record for this instrument & employment basis */
+  adminRule?: AdminInterpretationRuleLike | null;
   /** Shifts / timesheet entries for a SINGLE pay period (never cross-period) */
   shifts: InterpretationShiftInput[];
 }
@@ -205,16 +228,29 @@ export function deriveAuInstrumentRules(args: {
   casualLoadingPct?: number;
   ordinaryDailyLimit?: number;
   otFirstHours?: number;
+  adminRule?: AdminInterpretationRuleLike | null;
 }): AuResolvedRules {
   const isCasual = String(args.employmentType || "").toLowerCase() === "casual";
   const employmentBasis: "casual" | "full_part_time" = isCasual ? "casual" : "full_part_time";
   const casualPct = Number.isFinite(args.casualLoadingPct) ? Number(args.casualLoadingPct) : 25;
-  const ordinaryDailyLimit = Number.isFinite(args.ordinaryDailyLimit) && Number(args.ordinaryDailyLimit) > 0
-    ? Number(args.ordinaryDailyLimit)
-    : 7.6;
-  const otFirstHours = Number.isFinite(args.otFirstHours) && Number(args.otFirstHours) > 0
-    ? Number(args.otFirstHours)
-    : 2;
+  const ruleDaily = args.adminRule?.ordinaryDailyLimit !== undefined && args.adminRule?.ordinaryDailyLimit !== null
+    ? Number(args.adminRule.ordinaryDailyLimit)
+    : undefined;
+  const ruleOtFirst = args.adminRule?.otFirstHours !== undefined && args.adminRule?.otFirstHours !== null
+    ? Number(args.adminRule.otFirstHours)
+    : undefined;
+  const ordinaryDailyLimit =
+    Number.isFinite(ruleDaily) && Number(ruleDaily) > 0
+      ? Number(ruleDaily)
+      : Number.isFinite(args.ordinaryDailyLimit) && Number(args.ordinaryDailyLimit) > 0
+        ? Number(args.ordinaryDailyLimit)
+        : 7.6;
+  const otFirstHours =
+    Number.isFinite(ruleOtFirst) && Number(ruleOtFirst) >= 0
+      ? Number(ruleOtFirst)
+      : Number.isFinite(args.otFirstHours) && Number(args.otFirstHours) > 0
+        ? Number(args.otFirstHours)
+        : 2;
 
   // Prefer rows matching the selected classification's basePayRateId when available
   const classMatched = args.basePayRateId
@@ -256,6 +292,26 @@ export function deriveAuInstrumentRules(args: {
 
   const fallbackKeys: string[] = [];
 
+  const adminOverrideMap: Partial<Record<ResolvedMultiplierRule["key"], number>> = {};
+  if (args.adminRule) {
+    const pairs: Array<[ResolvedMultiplierRule["key"], string | number | null | undefined]> = [
+      ["ordinary", args.adminRule.multOrdinaryPct],
+      ["ot1", args.adminRule.multOt1Pct],
+      ["ot2", args.adminRule.multOt2Pct],
+      ["sat", args.adminRule.multSatPct],
+      ["sun", args.adminRule.multSunPct],
+      ["ph", args.adminRule.multPhPct],
+      ["afternoon", args.adminRule.multAfternoonPct],
+      ["night", args.adminRule.multNightPct],
+    ];
+    for (const [k, raw] of pairs) {
+      if (raw !== null && raw !== undefined && raw !== "") {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) adminOverrideMap[k] = n;
+      }
+    }
+  }
+
   const makeRule = (
     key: ResolvedMultiplierRule["key"],
     label: string,
@@ -263,6 +319,19 @@ export function deriveAuInstrumentRules(args: {
     fallbackPct: number,
     derivedFrom?: { row: FwcPenaltyLike; pct: number; note: string } | null,
   ): ResolvedMultiplierRule => {
+    const adminPct = adminOverrideMap[key];
+    if (adminPct !== undefined) {
+      const pct = round4(adminPct);
+      return {
+        key,
+        label,
+        pct,
+        multiplier: round4(pct / 100),
+        source: "admin_rule",
+        clauseReference: args.adminRule?.clauseNotes || "Admin-defined interpretation rule",
+        penaltyDescription: label,
+      };
+    }
     if (matched) {
       const pct = round4(Number(matched.rate));
       return {
@@ -473,9 +542,22 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
   const isCasual = String(input.employmentType || "").toLowerCase() === "casual";
   const casualLoadingPct = Number.isFinite(input.casualLoadingPct) ? Number(input.casualLoadingPct) : 25;
   const allowancePerHour = Number.isFinite(input.allowancePerHour) ? Number(input.allowancePerHour) : 0;
-  const shiftStartAfternoon = Number.isFinite(input.shiftStartAfternoon) ? Number(input.shiftStartAfternoon) : 12;
-  const shiftStartNight = Number.isFinite(input.shiftStartNight) ? Number(input.shiftStartNight) : 18;
-  const includeShiftPremium = Boolean(input.includeShiftPremium);
+  const shiftStartAfternoon =
+    input.adminRule?.shiftStartAfternoon !== undefined && input.adminRule?.shiftStartAfternoon !== null
+      ? Number(input.adminRule.shiftStartAfternoon)
+      : Number.isFinite(input.shiftStartAfternoon)
+        ? Number(input.shiftStartAfternoon)
+        : 12;
+  const shiftStartNight =
+    input.adminRule?.shiftStartNight !== undefined && input.adminRule?.shiftStartNight !== null
+      ? Number(input.adminRule.shiftStartNight)
+      : Number.isFinite(input.shiftStartNight)
+        ? Number(input.shiftStartNight)
+        : 18;
+  const includeShiftPremium =
+    input.adminRule?.includeShiftPremium !== undefined && input.adminRule?.includeShiftPremium !== null
+      ? Boolean(input.adminRule.includeShiftPremium)
+      : Boolean(input.includeShiftPremium);
 
   const normalizedContract = normalizeEnteredRate({
     enteredRate: input.contractHourlyRate,
@@ -495,6 +577,7 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
     casualLoadingPct,
     ordinaryDailyLimit: input.ordinaryDailyLimit,
     otFirstHours: input.otFirstHours,
+    adminRule: input.adminRule,
   });
 
   const warnings: string[] = [];
@@ -635,11 +718,13 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
         const effectiveRate = round4(referenceBase * rule.multiplier + allowancePerHour);
         const amount = round2(hours * effectiveRate);
         const sourceTag =
-          rule.source === "instrument_penalties"
-            ? `${input.awardCode} synced rate`
-            : rule.source === "derived_from_instrument"
-              ? `${input.awardCode} derived rate`
-              : "estimated default (verify against instrument)";
+          rule.source === "admin_rule"
+            ? `${input.awardCode} admin-defined rule`
+            : rule.source === "instrument_penalties"
+              ? `${input.awardCode} synced rate`
+              : rule.source === "derived_from_instrument"
+                ? `${input.awardCode} derived rate`
+                : "estimated default (verify against instrument)";
 
         const ruleExplanation =
           `${rule.label} — ${rule.pct}% of $${referenceBase.toFixed(2)} base` +

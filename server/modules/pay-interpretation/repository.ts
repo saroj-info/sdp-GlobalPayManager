@@ -2,6 +2,8 @@ import { db } from "../../db";
 import {
   timesheetInterpretations,
   timesheetInterpretationLines,
+  payInterpretationRules,
+  fwcAwards,
   timesheets,
   timesheetEntries,
   contracts,
@@ -10,6 +12,8 @@ import {
   users,
   type TimesheetInterpretationRow,
   type TimesheetInterpretationLineRow,
+  type PayInterpretationRuleRow,
+  type UpsertPayInterpretationRuleInput,
 } from "../../../shared/schema";
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import type { NormalizedPayLine, PayInterpretationEngineResult } from "../../../shared/payInterpretationEngine";
@@ -542,5 +546,151 @@ export const payInterpretationRepository = {
         asc(workers.lastName),
         asc(timesheetInterpretationLines.sortOrder),
       );
+  },
+
+  // ── Admin-Configurable Pay Interpretation Rules ────────────────────────────
+
+  async listRules(filters?: { countryCode?: string; instrumentCode?: string }) {
+    const conditions: any[] = [];
+    if (filters?.countryCode) {
+      conditions.push(eq(payInterpretationRules.countryCode, filters.countryCode.toUpperCase()));
+    }
+    if (filters?.instrumentCode) {
+      conditions.push(
+        eq(payInterpretationRules.instrumentCode, filters.instrumentCode.trim().toUpperCase()),
+      );
+    }
+
+    const rows = await db
+      .select({
+        rule: payInterpretationRules,
+        instrumentName: fwcAwards.name,
+        instrumentType: fwcAwards.instrumentType,
+      })
+      .from(payInterpretationRules)
+      .leftJoin(fwcAwards, eq(payInterpretationRules.instrumentCode, fwcAwards.code))
+      .where(conditions.length ? and(...conditions) : undefined)
+      .orderBy(
+        asc(payInterpretationRules.countryCode),
+        asc(payInterpretationRules.instrumentCode),
+        asc(payInterpretationRules.employmentBasis),
+      );
+
+    return rows.map((r) => ({
+      ...r.rule,
+      instrumentName: r.instrumentName || r.rule.instrumentCode,
+      instrumentType: r.instrumentType || "modern_award",
+    }));
+  },
+
+  async getRuleForInstrument(
+    countryCode: string,
+    instrumentCode: string,
+    employmentBasis: "casual" | "full_part_time",
+  ): Promise<PayInterpretationRuleRow | null> {
+    const cc = countryCode.toUpperCase();
+    const ic = instrumentCode.trim().toUpperCase();
+    const rows = await db
+      .select()
+      .from(payInterpretationRules)
+      .where(
+        and(
+          eq(payInterpretationRules.countryCode, cc),
+          eq(payInterpretationRules.instrumentCode, ic),
+          inArray(payInterpretationRules.employmentBasis, [employmentBasis, "all"]),
+        ),
+      );
+
+    return (
+      rows.find((r) => r.employmentBasis === employmentBasis) ||
+      rows.find((r) => r.employmentBasis === "all") ||
+      null
+    );
+  },
+
+  async upsertRule(
+    input: UpsertPayInterpretationRuleInput,
+    userId: string,
+  ): Promise<PayInterpretationRuleRow> {
+    const now = new Date();
+    const cc = input.countryCode.toUpperCase();
+    const ic = input.instrumentCode.trim().toUpperCase();
+    const decOrNull = (v: number | null | undefined) =>
+      v === null || v === undefined ? null : v.toFixed(3);
+
+    const existing = await db
+      .select()
+      .from(payInterpretationRules)
+      .where(
+        and(
+          eq(payInterpretationRules.countryCode, cc),
+          eq(payInterpretationRules.instrumentCode, ic),
+          eq(payInterpretationRules.employmentBasis, input.employmentBasis),
+        ),
+      )
+      .limit(1);
+
+    const values = {
+      countryCode: cc,
+      instrumentCode: ic,
+      employmentBasis: input.employmentBasis,
+      ordinaryDailyLimit: input.ordinaryDailyLimit.toFixed(2),
+      ordinaryWeeklyLimit:
+        input.ordinaryWeeklyLimit !== null && input.ordinaryWeeklyLimit !== undefined
+          ? input.ordinaryWeeklyLimit.toFixed(2)
+          : null,
+      otFirstHours: input.otFirstHours.toFixed(2),
+      multOrdinaryPct: decOrNull(input.multOrdinaryPct),
+      multOt1Pct: decOrNull(input.multOt1Pct),
+      multOt2Pct: decOrNull(input.multOt2Pct),
+      multSatPct: decOrNull(input.multSatPct),
+      multSunPct: decOrNull(input.multSunPct),
+      multPhPct: decOrNull(input.multPhPct),
+      multAfternoonPct: decOrNull(input.multAfternoonPct),
+      multNightPct: decOrNull(input.multNightPct),
+      shiftStartAfternoon: input.shiftStartAfternoon,
+      shiftStartNight: input.shiftStartNight,
+      includeShiftPremium: input.includeShiftPremium,
+      clauseNotes: input.clauseNotes ?? null,
+      isVerified: input.isVerified,
+      verifiedByUserId: input.isVerified ? userId : null,
+      verifiedAt: input.isVerified ? now : null,
+      updatedByUserId: userId,
+      updatedAt: now,
+    };
+
+    let saved: PayInterpretationRuleRow;
+    if (existing[0]) {
+      const [updated] = await db
+        .update(payInterpretationRules)
+        .set(values)
+        .where(eq(payInterpretationRules.id, existing[0].id))
+        .returning();
+      saved = updated;
+    } else {
+      const [created] = await db.insert(payInterpretationRules).values(values).returning();
+      saved = created;
+    }
+
+    // Keep fwc_awards.rulesStatus in sync when AU award rules are saved/verified
+    if (cc === "AU") {
+      await db
+        .update(fwcAwards)
+        .set({
+          rulesStatus: input.isVerified ? "approved" : "needs_review",
+          updatedAt: now,
+        })
+        .where(eq(fwcAwards.code, ic));
+    }
+
+    return saved;
+  },
+
+  async deleteRule(id: string): Promise<boolean> {
+    const deleted = await db
+      .delete(payInterpretationRules)
+      .where(eq(payInterpretationRules.id, id))
+      .returning({ id: payInterpretationRules.id });
+    return deleted.length > 0;
   },
 };

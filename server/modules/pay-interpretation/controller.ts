@@ -1,5 +1,7 @@
 import type { Express, RequestHandler } from "express";
+import { upsertPayInterpretationRuleSchema } from "../../../shared/payInterpretation";
 import { payInterpretationService, type InterpretationAuthUser } from "./service";
+import { payInterpretationRepository } from "./repository";
 import { getRegisteredPayInterpreters } from "./registry";
 
 function extractUser(req: any): InterpretationAuthUser | null {
@@ -222,6 +224,55 @@ export function registerPayInterpretationRoutes(
     } catch (err: any) {
       const status = err?.message === "Forbidden" ? 403 : 400;
       res.status(status).json({ message: err?.message || "Failed to confirm interpretation" });
+    }
+  });
+
+  // ── Admin-configurable Pay Interpretation Rules ────────────────────────────
+
+  app.get("/api/pay-interpretation-rules", authMiddleware, async (req: any, res) => {
+    try {
+      const user = extractUser(req);
+      if (!user) return res.status(401).json({ message: "Unauthorized" });
+      const rules = await payInterpretationRepository.listRules({
+        countryCode: req.query?.countryCode ? String(req.query.countryCode) : undefined,
+        instrumentCode: req.query?.instrumentCode ? String(req.query.instrumentCode) : undefined,
+      });
+      res.json({ rules });
+    } catch (err: any) {
+      console.error("[pay-interpretation-rules] list error:", err);
+      res.status(500).json({ message: err?.message || "Failed to load interpretation rules" });
+    }
+  });
+
+  app.put("/api/pay-interpretation-rules", authMiddleware, async (req: any, res) => {
+    try {
+      const user = extractUser(req);
+      if (!user) return res.status(401).json({ message: "Unauthorized" });
+      if (user.userType !== "sdp" && user.userType !== "admin" && !user.sdpRole) {
+        return res.status(403).json({ message: "Only SDP administrators can edit interpretation rules" });
+      }
+      const parsed = upsertPayInterpretationRuleSchema.parse(req.body ?? {});
+      const rule = await payInterpretationRepository.upsertRule(parsed, user.id);
+      res.json({ rule });
+    } catch (err: any) {
+      console.error("[pay-interpretation-rules] upsert error:", err);
+      res.status(400).json({ message: err?.message || "Failed to save interpretation rule" });
+    }
+  });
+
+  app.delete("/api/pay-interpretation-rules/:id", authMiddleware, async (req: any, res) => {
+    try {
+      const user = extractUser(req);
+      if (!user) return res.status(401).json({ message: "Unauthorized" });
+      if (user.userType !== "sdp" && user.userType !== "admin" && !user.sdpRole) {
+        return res.status(403).json({ message: "Only SDP administrators can delete interpretation rules" });
+      }
+      const deleted = await payInterpretationRepository.deleteRule(req.params.id);
+      if (!deleted) return res.status(404).json({ message: "Rule not found" });
+      res.json({ ok: true });
+    } catch (err: any) {
+      console.error("[pay-interpretation-rules] delete error:", err);
+      res.status(500).json({ message: err?.message || "Failed to delete interpretation rule" });
     }
   });
 }

@@ -35,8 +35,10 @@ import {
   Scale,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
+import { PayInterpretationRulesPanel } from "@/components/awards/PayInterpretationRulesPanel";
 
 const FINANCIAL_YEARS = ["2026-27", "2027-28", "2028-29"] as const;
 const AU_STATES = ["ALL", "NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"] as const;
@@ -873,6 +875,10 @@ export default function AuAwardsPage() {
             <Scale className="h-4 w-4" />
             Awards &amp; EBAs
           </TabsTrigger>
+          <TabsTrigger value="rules" className="gap-1.5">
+            <SlidersHorizontal className="h-4 w-4" />
+            Interpretation Rules
+          </TabsTrigger>
           <TabsTrigger value="holidays" className="gap-1.5">
             <Calendar className="h-4 w-4" />
             Public Holidays (AU)
@@ -1385,6 +1391,16 @@ export default function AuAwardsPage() {
             </CardContent>
           </Card>
         </TabsContent>
+
+        {/* ── TAB: INTERPRETATION RULES ── */}
+        <TabsContent value="rules" className="space-y-4">
+          <PayInterpretationRulesPanel
+            countryCode="AU"
+            availableAwards={(awardsData?.awards || [])
+              .filter((a) => a.lastSyncedAt || a.instrumentType === "eba")
+              .map((a) => ({ code: a.code, name: a.name }))}
+          />
+        </TabsContent>
       </Tabs>
 
       {/* ── AWARD INSPECT DIALOG ── */}
@@ -1458,6 +1474,10 @@ export default function AuAwardsPage() {
                 </TabsTrigger>
                 <TabsTrigger value="allowances">
                   Allowances ({inspectData.allowances.length})
+                </TabsTrigger>
+                <TabsTrigger value="rules" className="gap-1">
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Interpretation Rules
                 </TabsTrigger>
               </TabsList>
 
@@ -1897,6 +1917,14 @@ export default function AuAwardsPage() {
                     </TableBody>
                   </Table>
                 </div>
+              </TabsContent>
+
+              <TabsContent value="rules" className="mt-3">
+                <PayInterpretationRulesPanel
+                  countryCode="AU"
+                  instrumentCode={inspectData.award.code}
+                  instrumentName={inspectData.award.name}
+                />
               </TabsContent>
             </Tabs>
           ) : null}

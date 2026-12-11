@@ -229,6 +229,29 @@ export function NegotiatedRateWizardDialog({
     staleTime: 60_000,
   });
 
+  const { data: adminRulesPayload } = useQuery<{ rules: Array<any> }>({
+    queryKey: ["/api/pay-interpretation-rules", "AU", awardCode],
+    queryFn: async () =>
+      (
+        await apiRequest(
+          "GET",
+          `/api/pay-interpretation-rules?countryCode=AU&instrumentCode=${encodeURIComponent(awardCode)}`,
+        )
+      ).json(),
+    enabled: open && Boolean(awardCode),
+    staleTime: 60_000,
+  });
+
+  const matchedAdminRule = useMemo(() => {
+    const list = adminRulesPayload?.rules || [];
+    const targetBasis = employmentType === "casual" ? "casual" : "full_part_time";
+    return (
+      list.find((r) => r.employmentBasis === targetBasis) ||
+      list.find((r) => r.employmentBasis === "all") ||
+      null
+    );
+  }, [adminRulesPayload?.rules, employmentType]);
+
   const savePresetMutation = useMutation({
     mutationFn: async () => {
       const startDate = rows[0]?.date || nextMondayIso();
@@ -341,8 +364,9 @@ export function NegotiatedRateWizardDialog({
       basePayRateId: matchedCls?.basePayRateId ?? null,
       holidayDates: new Set(holidayMap.keys()),
       awardRatesVerified: Boolean(awardDetailPayload?.award?.ratesVerified),
-      awardRulesVerified: awardDetailPayload?.award?.rulesStatus === "approved",
+      awardRulesVerified: Boolean(matchedAdminRule?.isVerified) || awardDetailPayload?.award?.rulesStatus === "approved",
       hasUnverifiedHolidays: (holidaysPayload?.holidays ?? []).some((h) => !h.isVerified),
+      adminRule: matchedAdminRule,
       shifts: activeWorkingShifts.map((s) => ({
         id: s.id,
         date: s.date,
@@ -366,6 +390,7 @@ export function NegotiatedRateWizardDialog({
     ordinaryDailyLimit,
     holidayMap,
     holidaysPayload?.holidays,
+    matchedAdminRule,
     activeWorkingShifts,
   ]);
 

@@ -579,6 +579,13 @@ export const payInterpretationService = {
         : [];
 
     const holidayDates = new Set(holidayRows.map((h) => h.holidayDate));
+    const empBasis: "casual" | "full_part_time" =
+      String(args.employmentType || "").toLowerCase() === "casual"
+        ? "casual"
+        : "full_part_time";
+    const adminRule = code
+      ? await payInterpretationRepository.getRuleForInstrument("AU", code, empBasis)
+      : null;
 
     return interpretAuTimesheet({
       awardCode: code || "UNSPECIFIED",
@@ -603,8 +610,9 @@ export const payInterpretationService = {
       basePayRateId: matchedCls?.basePayRateId ?? null,
       holidayDates,
       awardRatesVerified: Boolean(awardDetail?.award?.ratesVerified),
-      awardRulesVerified: awardDetail?.award?.rulesStatus === "approved",
+      awardRulesVerified: Boolean(adminRule?.isVerified) || awardDetail?.award?.rulesStatus === "approved",
       hasUnverifiedHolidays: holidayRows.some((h) => !h.isVerified),
+      adminRule,
       shifts: args.shifts,
     });
   },
