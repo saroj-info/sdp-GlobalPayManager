@@ -41,6 +41,7 @@ import { registerQuotesRoutes, quotesService, provisionQuoteWorkerLogin } from "
 import { registerBusinessEntitiesRoutes, businessEntitiesService } from "./modules/businessEntities";
 import { registerFxRoutes } from "./modules/fx";
 import { registerCountryCostsRoutes } from "./modules/countryCosts";
+import { registerAuAwardsRoutes } from "./modules/auAwards";
 
 // Simple in-memory rate limiting for login attempts
 const loginAttempts = new Map<string, { count: number; lastAttempt: Date; lockedUntil?: Date }>();
@@ -7731,6 +7732,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Quotes (SDP cost quotes) and the USD exchange rates they use. SDP users
   // only; the fee schedule needs a super admin / admin.
   registerCountryCostsRoutes(
+    app,
+    authMiddleware,
+    requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']),
+    requireSdpRole(['sdp_super_admin', 'sdp_admin']),
+  );
+  registerAuAwardsRoutes(
     app,
     authMiddleware,
     requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']),

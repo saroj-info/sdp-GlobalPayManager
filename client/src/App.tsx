@@ -30,6 +30,7 @@ import BusinessUsers from "@/pages/business-users";
 import SdpBusinesses from "@/pages/sdp-businesses";
 import EmployingEntities from "@/pages/employing-entities";
 import CountryManagement from "@/pages/country-management";
+import AuAwards from "@/pages/au-awards";
 import AiSettings from "@/pages/ai-settings";
 import Resources from "@/pages/resources";
 import CountryGuides from "@/pages/country-guides";
@@ -227,6 +228,10 @@ function Router() {
       <Route path="/country-management" component={() => {
         if (!authReady) return <AuthLoadingSkeleton />;
         return <AuthenticatedLayout><CountryManagement /></AuthenticatedLayout>;
+      }} />
+      <Route path="/au-awards" component={() => {
+        if (!authReady) return <AuthLoadingSkeleton />;
+        return <AuthenticatedLayout><AuAwards /></AuthenticatedLayout>;
       }} />
       <Route path="/ai-settings" component={() => {
         if (!authReady) return <AuthLoadingSkeleton />;

@@ -1,0 +1,1369 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
+import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
+import {
+  AlertCircle,
+  Calendar,
+  CheckCircle2,
+  Database,
+  ExternalLink,
+  Eye,
+  History,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Scale,
+  Search,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
+
+const FINANCIAL_YEARS = ["2026-27", "2027-28", "2028-29"] as const;
+const AU_STATES = ["ALL", "NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"] as const;
+
+interface AwardSummary {
+  totalAwards: number;
+  syncedAwards: number;
+  verifiedAwards: number;
+  storedClassifications: number;
+  storedPenalties: number;
+  storedAllowances: number;
+  totalPublicHolidays: number;
+  verifiedPublicHolidays: number;
+  fwcApiConfigured: boolean;
+  defaultFinancialYear: string;
+  recentLogs: SyncLogRow[];
+}
+
+interface FwcAward {
+  code: string;
+  name: string;
+  publishedYear: number | null;
+  versionNumber: number | null;
+  fwcUrl: string | null;
+  isEnabled: boolean;
+  syncedFinancialYears: string[];
+  latestSyncedFy: string | null;
+  lastSyncedAt: string | null;
+  classificationCount: number;
+  penaltyCount: number;
+  allowanceCount: number;
+  ratesVerified: boolean;
+  ratesVerifiedAt: string | null;
+  rulesStatus: string;
+}
+
+interface AwardDetailsPayload {
+  award: FwcAward;
+  financialYear: string | null;
+  classifications: Array<{
+    id: string;
+    classification: string;
+    parentClassificationName: string | null;
+    classificationLevel: number | null;
+    employeeRateTypeCode: string;
+    basePayRateId: string | null;
+    baseRate: string | null;
+    baseRateType: string | null;
+    calculatedRate: string | null;
+    calculatedRateType: string | null;
+    operativeFrom: string | null;
+  }>;
+  penalties: Array<{
+    id: string;
+    clauseDescription: string | null;
+    penaltyDescription: string | null;
+    classificationLevel: number | null;
+    basePayRateId: string | null;
+    rate: string | null;
+    penaltyCalculatedValue: string | null;
+    operativeFrom: string | null;
+  }>;
+  allowances: Array<{
+    id: string;
+    allowanceType: string;
+    clauses: string | null;
+    allowance: string;
+    isAllPurpose: boolean;
+    rate: string | null;
+    rateUnit: string | null;
+    allowanceAmount: string | null;
+    paymentFrequency: string | null;
+    operativeFrom: string | null;
+  }>;
+}
+
+interface SyncLogRow {
+  id: string;
+  syncType: string;
+  awardCode: string | null;
+  financialYear: string | null;
+  status: string;
+  recordsSynced: number;
+  summary: string | null;
+  errorMessage: string | null;
+  startedAt: string;
+  completedAt: string | null;
+}
+
+interface PublicHoliday {
+  id: string;
+  countryCode: string;
+  jurisdiction: string;
+  holidayDate: string;
+  name: string;
+  isPartDay: boolean;
+  partDayStart: string | null;
+  partDayEnd: string | null;
+  isRegional: boolean;
+  regionalNote: string | null;
+  financialYear: string | null;
+  source: string | null;
+  isVerified: boolean;
+}
+
+const formatMoney = (v: string | number | null | undefined) => {
+  if (v === null || v === undefined || v === "") return "—";
+  const n = Number(v);
+  if (!Number.isFinite(n)) return "—";
+  return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(n);
+};
+
+const formatDateTime = (iso: string | null | undefined) => {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString("en-AU", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+};
+
+const dayOfWeek = (isoDate: string) => {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return "";
+  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getUTCDay()];
+};
+
+export default function AuAwardsPage() {
+  const { toast } = useToast();
+  usePageHeader(
+    "AU Modern Awards & Holidays",
+    "Sync Fair Work Commission 2026–27+ award rates on demand and manage Australian state public holidays",
+  );
+
+  const { data: currentUser, isLoading: userLoading } = useQuery({
+    queryKey: ["/api/auth/user"],
+  });
+  const sdpRole = (currentUser as any)?.sdpRole;
+  const isSdp = (currentUser as any)?.userType === "sdp_internal";
+  const canMutate = sdpRole === "sdp_super_admin" || sdpRole === "sdp_admin";
+
+  // Awards tab state
+  const [selectedFy, setSelectedFy] = useState<string>("2026-27");
+  const [awardSearch, setAwardSearch] = useState("");
+  const [awardFilter, setAwardFilter] = useState<"all" | "synced" | "verified">("all");
+  const [syncingCode, setSyncingCode] = useState<string | null>(null);
+  const [inspectCode, setInspectCode] = useState<string | null>(null);
+  const [inspectFy, setInspectFy] = useState<string | undefined>(undefined);
+
+  // Public holidays tab state
+  const [holidayState, setHolidayState] = useState<string>("ALL");
+  const [holidayFy, setHolidayFy] = useState<string>("2026-27");
+  const [holidaySearch, setHolidaySearch] = useState("");
+  const [holidayModalOpen, setHolidayModalOpen] = useState(false);
+  const [editingHoliday, setEditingHoliday] = useState<PublicHoliday | null>(null);
+  const [holidayForm, setHolidayForm] = useState({
+    jurisdiction: "NSW",
+    holidayDate: "2026-10-05",
+    name: "",
+    isPartDay: false,
+    partDayStart: "19:00",
+    partDayEnd: "24:00",
+    isRegional: false,
+    regionalNote: "",
+    source: "",
+    isVerified: false,
+  });
+
+  const { data: summary } = useQuery<AwardSummary>({
+    queryKey: ["/api/admin/au-awards/summary"],
+    enabled: isSdp,
+  });
+
+  const { data: awardsData, isLoading: awardsLoading } = useQuery<{ awards: FwcAward[] }>({
+    queryKey: ["/api/admin/au-awards", awardSearch, awardFilter],
+    queryFn: async () => {
+      const qs = new URLSearchParams();
+      if (awardSearch.trim()) qs.set("search", awardSearch.trim());
+      if (awardFilter !== "all") qs.set("filter", awardFilter);
+      const res = await apiRequest("GET", `/api/admin/au-awards?${qs.toString()}`);
+      return res.json();
+    },
+    enabled: isSdp,
+  });
+
+  const { data: inspectData, isLoading: inspectLoading } = useQuery<AwardDetailsPayload>({
+    queryKey: ["/api/admin/au-awards/details", inspectCode, inspectFy],
+    queryFn: async () => {
+      const qs = inspectFy ? `?financialYear=${encodeURIComponent(inspectFy)}` : "";
+      const res = await apiRequest("GET", `/api/admin/au-awards/${inspectCode}/details${qs}`);
+      return res.json();
+    },
+    enabled: Boolean(inspectCode) && isSdp,
+  });
+
+  const { data: holidaysData, isLoading: holidaysLoading } = useQuery<{ holidays: PublicHoliday[] }>({
+    queryKey: ["/api/admin/public-holidays", holidayState, holidayFy, holidaySearch],
+    queryFn: async () => {
+      const qs = new URLSearchParams({ countryCode: "AU" });
+      if (holidayState !== "ALL") qs.set("jurisdiction", holidayState);
+      if (holidayFy !== "ALL") qs.set("financialYear", holidayFy);
+      if (holidaySearch.trim()) qs.set("search", holidaySearch.trim());
+      const res = await apiRequest("GET", `/api/admin/public-holidays?${qs.toString()}`);
+      return res.json();
+    },
+    enabled: isSdp,
+  });
+
+  const invalidateAwards = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/au-awards/summary"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/au-awards"] });
+    if (inspectCode) {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/au-awards/details", inspectCode] });
+    }
+  };
+
+  const invalidateHolidays = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/au-awards/summary"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/admin/public-holidays"] });
+  };
+
+  const syncCatalogMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/au-awards/sync-catalog");
+      return res.json();
+    },
+    onSuccess: (data) => {
+      invalidateAwards();
+      toast({
+        title: "Award catalog synced",
+        description: `Loaded ${data.syncedAwards} Fair Work Modern Award headers.`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Catalog sync failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const syncAwardMutation = useMutation({
+    mutationFn: async (code: string) => {
+      setSyncingCode(code);
+      const res = await apiRequest("POST", `/api/admin/au-awards/${code}/sync`, {
+        financialYear: selectedFy,
+        includeNonAdult: false,
+      });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      invalidateAwards();
+      toast({
+        title: `${data.awardCode} synced (${data.financialYear})`,
+        description: `Stored ${data.classifications} pay rates, ${data.penalties} penalties, and ${data.allowances} allowances.`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Award sync failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+    onSettled: () => setSyncingCode(null),
+  });
+
+  const refreshSyncedMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/au-awards/refresh-synced", {
+        financialYear: selectedFy,
+      });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      invalidateAwards();
+      toast({
+        title: `Refreshed ${data.awardsRefreshed} awards for ${data.financialYear}`,
+        description: `${data.totalRecords} total rows stored.${data.errors?.length ? ` ${data.errors.length} errors logged.` : ""}`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Annual refresh failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const verifyAwardMutation = useMutation({
+    mutationFn: async ({ code, verified }: { code: string; verified: boolean }) => {
+      const res = await apiRequest("PATCH", `/api/admin/au-awards/${code}/verify`, { verified });
+      return res.json();
+    },
+    onSuccess: (_data, vars) => {
+      invalidateAwards();
+      toast({
+        title: vars.verified ? `${vars.code} marked verified` : `${vars.code} verification cleared`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Update failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const seedHolidaysMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/admin/public-holidays/seed-au");
+      return res.json();
+    },
+    onSuccess: (data) => {
+      invalidateHolidays();
+      toast({
+        title: "Australian public holidays seeded",
+        description: `Added ${data.inserted} new entries (${data.total} baseline entries checked across all 8 states/territories). Review and verify against state gazettes.`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Seed failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const saveHolidayMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        countryCode: "AU",
+        jurisdiction: holidayForm.jurisdiction,
+        holidayDate: holidayForm.holidayDate,
+        name: holidayForm.name,
+        isPartDay: holidayForm.isPartDay,
+        partDayStart: holidayForm.isPartDay ? holidayForm.partDayStart : null,
+        partDayEnd: holidayForm.isPartDay ? holidayForm.partDayEnd : null,
+        isRegional: holidayForm.isRegional,
+        regionalNote: holidayForm.isRegional ? holidayForm.regionalNote : null,
+        source: holidayForm.source || "Manual admin entry",
+        isVerified: holidayForm.isVerified,
+      };
+      const res = editingHoliday
+        ? await apiRequest("PUT", `/api/admin/public-holidays/${editingHoliday.id}`, payload)
+        : await apiRequest("POST", "/api/admin/public-holidays", payload);
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateHolidays();
+      setHolidayModalOpen(false);
+      setEditingHoliday(null);
+      toast({ title: editingHoliday ? "Public holiday updated" : "Public holiday added" });
+    },
+    onError: (err) => {
+      toast({
+        title: "Save failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const deleteHolidayMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const res = await apiRequest("DELETE", `/api/admin/public-holidays/${id}`);
+      return res.json();
+    },
+    onSuccess: () => {
+      invalidateHolidays();
+      toast({ title: "Public holiday deleted" });
+    },
+    onError: (err) => {
+      toast({
+        title: "Delete failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const bulkVerifyHolidaysMutation = useMutation({
+    mutationFn: async ({ ids, verified }: { ids: string[]; verified: boolean }) => {
+      const res = await apiRequest("PATCH", "/api/admin/public-holidays/verify-bulk", {
+        ids,
+        verified,
+      });
+      return res.json();
+    },
+    onSuccess: (data, vars) => {
+      invalidateHolidays();
+      toast({
+        title: vars.verified
+          ? `Verified ${data.updated} public holidays`
+          : `Cleared verification on ${data.updated} public holidays`,
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: "Bulk update failed",
+        description: extractApiErrorMessage(err),
+        variant: "destructive",
+      });
+    },
+  });
+
+  const openAddHoliday = () => {
+    setEditingHoliday(null);
+    setHolidayForm({
+      jurisdiction: holidayState !== "ALL" ? holidayState : "NSW",
+      holidayDate: "2026-10-05",
+      name: "",
+      isPartDay: false,
+      partDayStart: "19:00",
+      partDayEnd: "24:00",
+      isRegional: false,
+      regionalNote: "",
+      source: "",
+      isVerified: false,
+    });
+    setHolidayModalOpen(true);
+  };
+
+  const openEditHoliday = (h: PublicHoliday) => {
+    setEditingHoliday(h);
+    setHolidayForm({
+      jurisdiction: h.jurisdiction,
+      holidayDate: h.holidayDate,
+      name: h.name,
+      isPartDay: h.isPartDay,
+      partDayStart: h.partDayStart || "19:00",
+      partDayEnd: h.partDayEnd || "24:00",
+      isRegional: h.isRegional,
+      regionalNote: h.regionalNote || "",
+      source: h.source || "",
+      isVerified: h.isVerified,
+    });
+    setHolidayModalOpen(true);
+  };
+
+  const visibleHolidays = holidaysData?.holidays ?? [];
+  const unverifiedVisibleIds = useMemo(
+    () => visibleHolidays.filter((h) => !h.isVerified).map((h) => h.id),
+    [visibleHolidays],
+  );
+
+  if (userLoading) {
+    return <div className="p-6 text-sm text-muted-foreground">Loading...</div>;
+  }
+
+  if (!isSdp) {
+    return (
+      <div className="p-6">
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            Access restricted. Only SDP internal staff can manage Australian Modern Awards and public holidays.
+          </AlertDescription>
+        </Alert>
+      </div>
+    );
+  }
+
+  const totalStoredRows =
+    (summary?.storedClassifications ?? 0) +
+    (summary?.storedPenalties ?? 0) +
+    (summary?.storedAllowances ?? 0);
+
+  return (
+    <div className="p-6 space-y-6">
+      {summary && !summary.fwcApiConfigured && (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" />
+          <AlertDescription>
+            Fair Work Commission API key is not configured. Add FWC_API_PRIMARY_KEY in workspace secrets to sync awards.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Summary KPI cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5">
+              <Scale className="h-4 w-4 text-blue-600" />
+              Modern Award Catalog
+            </CardDescription>
+            <CardTitle className="text-2xl">{summary?.totalAwards ?? 0}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            {summary?.syncedAwards ?? 0} synced on demand · {summary?.verifiedAwards ?? 0} rate-verified
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5">
+              <Database className="h-4 w-4 text-emerald-600" />
+              Stored Award Rows (2026–27+)
+            </CardDescription>
+            <CardTitle className="text-2xl">{totalStoredRows.toLocaleString()}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            {summary?.storedClassifications ?? 0} pay rates · {summary?.storedPenalties ?? 0} penalties ·{" "}
+            {summary?.storedAllowances ?? 0} allowances
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5">
+              <Calendar className="h-4 w-4 text-orange-600" />
+              AU Public Holidays
+            </CardDescription>
+            <CardTitle className="text-2xl">{summary?.totalPublicHolidays ?? 0}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            {summary?.verifiedPublicHolidays ?? 0} verified across all 8 states & territories
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-indigo-600" />
+              FWC MAPD API Status
+            </CardDescription>
+            <CardTitle className="text-2xl">
+              {summary?.fwcApiConfigured ? "Connected" : "Missing Key"}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            Adult rates only by default · FY {selectedFy}
+          </CardContent>
+        </Card>
+      </div>
+
+      <Tabs defaultValue="awards" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="awards" className="gap-1.5">
+            <Scale className="h-4 w-4" />
+            Modern Awards (FWC)
+          </TabsTrigger>
+          <TabsTrigger value="holidays" className="gap-1.5">
+            <Calendar className="h-4 w-4" />
+            Public Holidays (AU)
+          </TabsTrigger>
+          <TabsTrigger value="logs" className="gap-1.5">
+            <History className="h-4 w-4" />
+            Sync History
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ── TAB 1: MODERN AWARDS ── */}
+        <TabsContent value="awards" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div>
+                  <CardTitle>Fair Work Commission Modern Awards</CardTitle>
+                  <CardDescription>
+                    Store all 156 award headers upfront, then sync 2026–27+ adult pay rates, penalties, and allowances on demand for the awards you actively use.
+                  </CardDescription>
+                </div>
+                {canMutate && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Select value={selectedFy} onValueChange={setSelectedFy}>
+                      <SelectTrigger className="w-32" data-testid="select-fy">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {FINANCIAL_YEARS.map((fy) => (
+                          <SelectItem key={fy} value={fy}>
+                            FY {fy}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <Button
+                      variant="outline"
+                      onClick={() => syncCatalogMutation.mutate()}
+                      disabled={syncCatalogMutation.isPending}
+                      data-testid="button-sync-catalog"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 mr-2 ${syncCatalogMutation.isPending ? "animate-spin" : ""}`}
+                      />
+                      Sync Catalog (156)
+                    </Button>
+
+                    <Button
+                      onClick={() => refreshSyncedMutation.mutate()}
+                      disabled={refreshSyncedMutation.isPending || (summary?.syncedAwards ?? 0) === 0}
+                      data-testid="button-refresh-synced"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 mr-2 ${refreshSyncedMutation.isPending ? "animate-spin" : ""}`}
+                      />
+                      Refresh Synced ({summary?.syncedAwards ?? 0}) for {selectedFy}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder="Search by code (e.g. MA000002) or award name..."
+                    value={awardSearch}
+                    onChange={(e) => setAwardSearch(e.target.value)}
+                    className="pl-9"
+                    data-testid="input-award-search"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  {(["all", "synced", "verified"] as const).map((f) => (
+                    <Button
+                      key={f}
+                      size="sm"
+                      variant={awardFilter === f ? "default" : "outline"}
+                      onClick={() => setAwardFilter(f)}
+                    >
+                      {f === "all" ? "All" : f === "synced" ? "Synced Only" : "Verified Only"}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-md border overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-28">Code</TableHead>
+                      <TableHead>Award Name</TableHead>
+                      <TableHead>Synced FYs</TableHead>
+                      <TableHead className="text-right">Stored Rows</TableHead>
+                      <TableHead>Verification</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {awardsLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                          Loading awards...
+                        </TableCell>
+                      </TableRow>
+                    ) : (awardsData?.awards?.length ?? 0) === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                          No awards found. Click "Sync Catalog (156)" above to load the Fair Work Commission catalog.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      awardsData!.awards.map((award) => {
+                        const isSynced = Boolean(award.lastSyncedAt);
+                        const isRowSyncing = syncingCode === award.code && syncAwardMutation.isPending;
+                        return (
+                          <TableRow key={award.code}>
+                            <TableCell className="font-mono font-medium">{award.code}</TableCell>
+                            <TableCell>
+                              <div className="font-medium">{award.name}</div>
+                              {award.lastSyncedAt && (
+                                <div className="text-xs text-muted-foreground">
+                                  Last synced {formatDateTime(award.lastSyncedAt)}
+                                </div>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {award.syncedFinancialYears?.length ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {award.syncedFinancialYears.map((fy) => (
+                                    <Badge key={fy} variant="secondary">
+                                      {fy}
+                                    </Badge>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">Header only</span>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right text-xs">
+                              {isSynced ? (
+                                <div>
+                                  <span className="font-medium">{award.classificationCount}</span> rates ·{" "}
+                                  <span className="font-medium">{award.penaltyCount}</span> pen ·{" "}
+                                  <span className="font-medium">{award.allowanceCount}</span> alw
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              {!isSynced ? (
+                                <Badge variant="outline">Not synced</Badge>
+                              ) : award.ratesVerified ? (
+                                <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                                  Rates Verified
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="border-amber-500 text-amber-700">
+                                  Needs Review
+                                </Badge>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {isSynced && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setInspectCode(award.code);
+                                      setInspectFy(award.latestSyncedFy ?? undefined);
+                                    }}
+                                  >
+                                    <Eye className="h-3.5 w-3.5 mr-1" />
+                                    Inspect
+                                  </Button>
+                                )}
+                                {canMutate && (
+                                  <Button
+                                    size="sm"
+                                    variant={isSynced ? "outline" : "default"}
+                                    disabled={syncAwardMutation.isPending}
+                                    onClick={() => syncAwardMutation.mutate(award.code)}
+                                    data-testid={`button-sync-${award.code}`}
+                                  >
+                                    <RefreshCw
+                                      className={`h-3.5 w-3.5 mr-1 ${isRowSyncing ? "animate-spin" : ""}`}
+                                    />
+                                    {isSynced ? `Re-sync ${selectedFy}` : `Sync ${selectedFy}`}
+                                  </Button>
+                                )}
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ── TAB 2: PUBLIC HOLIDAYS ── */}
+        <TabsContent value="holidays" className="space-y-4">
+          <Card>
+            <CardHeader>
+              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div>
+                  <CardTitle>Australian Public Holidays (by State & Territory)</CardTitle>
+                  <CardDescription>
+                    Used by award interpretation and negotiated-rate checks. Seeded dates start unverified so an authorised reviewer can confirm local gazettes, regional days, and part-day holidays.
+                  </CardDescription>
+                </div>
+                {canMutate && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      onClick={() => seedHolidaysMutation.mutate()}
+                      disabled={seedHolidaysMutation.isPending}
+                      data-testid="button-seed-holidays"
+                    >
+                      <Calendar className="h-4 w-4 mr-2" />
+                      Seed 2026–27 AU Holidays
+                    </Button>
+                    {unverifiedVisibleIds.length > 0 && (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          bulkVerifyHolidaysMutation.mutate({
+                            ids: unverifiedVisibleIds,
+                            verified: true,
+                          })
+                        }
+                        disabled={bulkVerifyHolidaysMutation.isPending}
+                      >
+                        <CheckCircle2 className="h-4 w-4 mr-2 text-emerald-600" />
+                        Verify Visible ({unverifiedVisibleIds.length})
+                      </Button>
+                    )}
+                    <Button onClick={openAddHoliday} data-testid="button-add-holiday">
+                      <Plus className="h-4 w-4 mr-2" />
+                      Add Holiday
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </CardHeader>
+
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <Select value={holidayState} onValueChange={setHolidayState}>
+                  <SelectTrigger className="w-40">
+                    <SelectValue placeholder="State" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AU_STATES.map((st) => (
+                      <SelectItem key={st} value={st}>
+                        {st === "ALL" ? "All States / Territories" : st}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+
+                <Select value={holidayFy} onValueChange={setHolidayFy}>
+                  <SelectTrigger className="w-36">
+                    <SelectValue placeholder="Financial Year" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All Years</SelectItem>
+                    <SelectItem value="2025-26">FY 2025-26</SelectItem>
+                    <SelectItem value="2026-27">FY 2026-27</SelectItem>
+                    <SelectItem value="2027-28">FY 2027-28</SelectItem>
+                  </SelectContent>
+                </Select>
+
+                <div className="relative flex-1 min-w-[200px] max-w-sm">
+                  <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder="Search holiday name or regional note..."
+                    value={holidaySearch}
+                    onChange={(e) => setHolidaySearch(e.target.value)}
+                    className="pl-9"
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-md border overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-32">Date</TableHead>
+                      <TableHead className="w-16">Day</TableHead>
+                      <TableHead className="w-24">State</TableHead>
+                      <TableHead>Holiday Name</TableHead>
+                      <TableHead>Flags</TableHead>
+                      <TableHead>Status</TableHead>
+                      {canMutate && <TableHead className="text-right w-28">Actions</TableHead>}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {holidaysLoading ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                          Loading public holidays...
+                        </TableCell>
+                      </TableRow>
+                    ) : visibleHolidays.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                          No public holidays stored for this filter. Click "Seed 2026–27 AU Holidays" or "Add Holiday".
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      visibleHolidays.map((h) => (
+                        <TableRow key={h.id}>
+                          <TableCell className="font-mono text-sm">{h.holidayDate}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {dayOfWeek(h.holidayDate)}
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="secondary">{h.jurisdiction}</Badge>
+                          </TableCell>
+                          <TableCell>
+                            <div className="font-medium">{h.name}</div>
+                            {h.regionalNote && (
+                              <div className="text-xs text-muted-foreground">{h.regionalNote}</div>
+                            )}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap gap-1">
+                              {h.isPartDay && (
+                                <Badge variant="outline" className="text-xs">
+                                  Part-day {h.partDayStart}–{h.partDayEnd}
+                                </Badge>
+                              )}
+                              {h.isRegional && (
+                                <Badge variant="outline" className="text-xs">
+                                  Regional
+                                </Badge>
+                              )}
+                              {!h.isPartDay && !h.isRegional && (
+                                <span className="text-xs text-muted-foreground">Full day</span>
+                              )}
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            {h.isVerified ? (
+                              <Badge className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                                Verified
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="border-amber-500 text-amber-700">
+                                Unverified
+                              </Badge>
+                            )}
+                          </TableCell>
+                          {canMutate && (
+                            <TableCell className="text-right">
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => openEditHoliday(h)}
+                                  title="Edit holiday"
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                                <Button
+                                  size="icon"
+                                  variant="ghost"
+                                  onClick={() => deleteHolidayMutation.mutate(h.id)}
+                                  title="Delete holiday"
+                                >
+                                  <Trash2 className="h-4 w-4 text-red-600" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          )}
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* ── TAB 3: SYNC HISTORY ── */}
+        <TabsContent value="logs">
+          <Card>
+            <CardHeader>
+              <CardTitle>FWC Sync Audit History</CardTitle>
+              <CardDescription>Recent catalog syncs, on-demand award syncs, and annual FY refreshes.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="rounded-md border overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Started</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Award / FY</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Rows</TableHead>
+                      <TableHead>Details</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(summary?.recentLogs?.length ?? 0) === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                          No sync runs recorded yet.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      summary!.recentLogs.map((log) => (
+                        <TableRow key={log.id}>
+                          <TableCell className="text-xs">{formatDateTime(log.startedAt)}</TableCell>
+                          <TableCell className="capitalize text-sm">{log.syncType.replace("_", " ")}</TableCell>
+                          <TableCell className="font-mono text-xs">
+                            {log.awardCode || "Catalog"} {log.financialYear ? `(${log.financialYear})` : ""}
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              variant={log.status === "success" ? "default" : "destructive"}
+                              className={log.status === "success" ? "bg-emerald-600" : ""}
+                            >
+                              {log.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {log.recordsSynced.toLocaleString()}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground max-w-md truncate">
+                            {log.errorMessage || log.summary || "—"}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+
+      {/* ── AWARD INSPECT DIALOG ── */}
+      <Dialog open={Boolean(inspectCode)} onOpenChange={(open) => !open && setInspectCode(null)}>
+        <DialogContent className="max-w-5xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center justify-between gap-4 pr-6">
+              <span>
+                {inspectData?.award?.code} — {inspectData?.award?.name}
+              </span>
+              {inspectData?.award?.fwcUrl && (
+                <a
+                  href={inspectData.award.fwcUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-normal text-blue-600 hover:underline inline-flex items-center gap-1"
+                >
+                  Official FWC Award <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
+            </DialogTitle>
+            <DialogDescription className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span>
+                Synced FY: <strong>{inspectData?.financialYear ?? "—"}</strong> · Adult rates
+              </span>
+              {canMutate && inspectData?.award && (
+                <div className="flex items-center gap-2">
+                  {inspectData.award.syncedFinancialYears.length > 1 && (
+                    <Select value={inspectFy} onValueChange={setInspectFy}>
+                      <SelectTrigger className="w-32 h-8">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {inspectData.award.syncedFinancialYears.map((fy) => (
+                          <SelectItem key={fy} value={fy}>
+                            FY {fy}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  <Button
+                    size="sm"
+                    variant={inspectData.award.ratesVerified ? "outline" : "default"}
+                    onClick={() =>
+                      verifyAwardMutation.mutate({
+                        code: inspectData.award.code,
+                        verified: !inspectData.award.ratesVerified,
+                      })
+                    }
+                    disabled={verifyAwardMutation.isPending}
+                  >
+                    <CheckCircle2 className="h-4 w-4 mr-1.5" />
+                    {inspectData.award.ratesVerified ? "Clear Verification" : "Mark Rates Verified"}
+                  </Button>
+                </div>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          {inspectLoading ? (
+            <div className="py-8 text-center text-sm text-muted-foreground">Loading stored award rates...</div>
+          ) : inspectData ? (
+            <Tabs defaultValue="rates" className="mt-2">
+              <TabsList>
+                <TabsTrigger value="rates">
+                  Classifications & Pay Rates ({inspectData.classifications.length})
+                </TabsTrigger>
+                <TabsTrigger value="penalties">
+                  Penalties & Overtime ({inspectData.penalties.length})
+                </TabsTrigger>
+                <TabsTrigger value="allowances">
+                  Allowances ({inspectData.allowances.length})
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="rates" className="mt-3">
+                <div className="rounded-md border max-h-[50vh] overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Classification</TableHead>
+                        <TableHead>Base Rate</TableHead>
+                        <TableHead>Hourly Rate</TableHead>
+                        <TableHead>Operative From</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {inspectData.classifications.map((c) => (
+                        <TableRow key={c.id}>
+                          <TableCell>
+                            <div className="font-medium text-sm">{c.classification}</div>
+                            {c.parentClassificationName && (
+                              <div className="text-xs text-muted-foreground">
+                                {c.parentClassificationName}
+                              </div>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-sm">
+                            {formatMoney(c.baseRate)}{" "}
+                            <span className="text-xs text-muted-foreground">{c.baseRateType}</span>
+                          </TableCell>
+                          <TableCell className="text-sm font-medium">
+                            {formatMoney(c.calculatedRate)}{" "}
+                            <span className="text-xs text-muted-foreground">
+                              {c.calculatedRateType}
+                            </span>
+                          </TableCell>
+                          <TableCell className="font-mono text-xs">{c.operativeFrom ?? "—"}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </TabsContent>
+
+              <TabsContent value="penalties" className="mt-3">
+                <div className="rounded-md border max-h-[50vh] overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Clause / Category</TableHead>
+                        <TableHead>Penalty Description</TableHead>
+                        <TableHead className="text-right">Rate (%)</TableHead>
+                        <TableHead className="text-right">Calculated $/hr</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {inspectData.penalties.slice(0, 200).map((p) => (
+                        <TableRow key={p.id}>
+                          <TableCell className="text-xs">{p.clauseDescription ?? "—"}</TableCell>
+                          <TableCell className="text-xs font-medium">{p.penaltyDescription ?? "—"}</TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {p.rate ? `${Number(p.rate)}%` : "—"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs">
+                            {formatMoney(p.penaltyCalculatedValue)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  {inspectData.penalties.length > 200 && (
+                    <div className="p-2 text-center text-xs text-muted-foreground border-t">
+                      Showing first 200 of {inspectData.penalties.length} stored penalty rows.
+                    </div>
+                  )}
+                </div>
+              </TabsContent>
+
+              <TabsContent value="allowances" className="mt-3">
+                <div className="rounded-md border max-h-[50vh] overflow-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Type</TableHead>
+                        <TableHead>Allowance</TableHead>
+                        <TableHead>Clause</TableHead>
+                        <TableHead className="text-right">Amount</TableHead>
+                        <TableHead>Frequency</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {inspectData.allowances.map((a) => (
+                        <TableRow key={a.id}>
+                          <TableCell>
+                            <Badge variant="outline" className="capitalize">
+                              {a.allowanceType}
+                            </Badge>
+                            {a.isAllPurpose && (
+                              <Badge className="ml-1 bg-blue-600 text-white text-[10px]">
+                                All-purpose
+                              </Badge>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-sm">{a.allowance}</TableCell>
+                          <TableCell className="font-mono text-xs">{a.clauses ?? "—"}</TableCell>
+                          <TableCell className="text-right font-mono text-sm">
+                            {formatMoney(a.allowanceAmount)}
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">
+                            {a.paymentFrequency ?? "—"}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </TabsContent>
+            </Tabs>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── ADD / EDIT PUBLIC HOLIDAY MODAL ── */}
+      <Dialog open={holidayModalOpen} onOpenChange={setHolidayModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{editingHoliday ? "Edit Public Holiday" : "Add Public Holiday"}</DialogTitle>
+            <DialogDescription>
+              Store Australian state, territory, regional, or part-day public holidays for award interpretation.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>State / Territory</Label>
+                <Select
+                  value={holidayForm.jurisdiction}
+                  onValueChange={(v) => setHolidayForm((f) => ({ ...f, jurisdiction: v }))}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {AU_STATES.filter((s) => s !== "ALL").map((st) => (
+                      <SelectItem key={st} value={st}>
+                        {st}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Date</Label>
+                <Input
+                  type="date"
+                  value={holidayForm.holidayDate}
+                  onChange={(e) => setHolidayForm((f) => ({ ...f, holidayDate: e.target.value }))}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Holiday Name</Label>
+              <Input
+                placeholder="e.g. Labour Day"
+                value={holidayForm.name}
+                onChange={(e) => setHolidayForm((f) => ({ ...f, name: e.target.value }))}
+              />
+            </div>
+
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="holiday-part-day"
+                checked={holidayForm.isPartDay}
+                onCheckedChange={(v) => setHolidayForm((f) => ({ ...f, isPartDay: Boolean(v) }))}
+              />
+              <Label htmlFor="holiday-part-day">Part-day public holiday (e.g. SA/QLD/NT Christmas Eve)</Label>
+            </div>
+
+            {holidayForm.isPartDay && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Start Time (24h)</Label>
+                  <Input
+                    placeholder="19:00"
+                    value={holidayForm.partDayStart}
+                    onChange={(e) => setHolidayForm((f) => ({ ...f, partDayStart: e.target.value }))}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>End Time (24h)</Label>
+                  <Input
+                    placeholder="24:00"
+                    value={holidayForm.partDayEnd}
+                    onChange={(e) => setHolidayForm((f) => ({ ...f, partDayEnd: e.target.value }))}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="holiday-regional"
+                checked={holidayForm.isRegional}
+                onCheckedChange={(v) => setHolidayForm((f) => ({ ...f, isRegional: Boolean(v) }))}
+              />
+              <Label htmlFor="holiday-regional">Regional / local holiday only</Label>
+            </div>
+
+            {holidayForm.isRegional && (
+              <div className="space-y-1.5">
+                <Label>Regional Note</Label>
+                <Input
+                  placeholder="e.g. Brisbane area only"
+                  value={holidayForm.regionalNote}
+                  onChange={(e) => setHolidayForm((f) => ({ ...f, regionalNote: e.target.value }))}
+                />
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <Label>Source / Gazette Reference</Label>
+              <Input
+                placeholder="e.g. NSW Public Holidays Act 2010"
+                value={holidayForm.source}
+                onChange={(e) => setHolidayForm((f) => ({ ...f, source: e.target.value }))}
+              />
+            </div>
+
+            <div className="flex items-center space-x-2">
+              <Checkbox
+                id="holiday-verified"
+                checked={holidayForm.isVerified}
+                onCheckedChange={(v) => setHolidayForm((f) => ({ ...f, isVerified: Boolean(v) }))}
+              />
+              <Label htmlFor="holiday-verified">Verified against official state/territory gazette</Label>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setHolidayModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => saveHolidayMutation.mutate()}
+              disabled={saveHolidayMutation.isPending || !holidayForm.name.trim()}
+            >
+              {editingHoliday ? "Save Changes" : "Add Holiday"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

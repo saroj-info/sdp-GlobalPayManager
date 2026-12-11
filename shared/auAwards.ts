@@ -1,0 +1,246 @@
+import {
+  pgTable,
+  varchar,
+  text,
+  integer,
+  boolean,
+  decimal,
+  timestamp,
+  jsonb,
+  index,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
+import { users } from "./schema";
+
+export const AU_JURISDICTIONS = [
+  "NSW",
+  "VIC",
+  "QLD",
+  "WA",
+  "SA",
+  "TAS",
+  "ACT",
+  "NT",
+] as const;
+
+export type AuJurisdiction = (typeof AU_JURISDICTIONS)[number];
+
+export const fwcAwards = pgTable(
+  "fwc_awards",
+  {
+    code: varchar("code", { length: 32 }).primaryKey(), // e.g. 'MA000002'
+    awardFixedId: integer("award_fixed_id"),
+    awardId: integer("award_id"),
+    name: varchar("name", { length: 300 }).notNull(),
+    publishedYear: integer("published_year"),
+    versionNumber: integer("version_number"),
+    awardOperativeFrom: varchar("award_operative_from", { length: 20 }),
+    awardOperativeTo: varchar("award_operative_to", { length: 20 }),
+    lastModifiedDatetime: varchar("last_modified_datetime", { length: 64 }),
+    fwcUrl: varchar("fwc_url", { length: 500 }),
+    isEnabled: boolean("is_enabled").default(false).notNull(),
+    syncedFinancialYears: jsonb("synced_financial_years")
+      .$type<string[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    latestSyncedFy: varchar("latest_synced_fy", { length: 16 }),
+    lastSyncedAt: timestamp("last_synced_at"),
+    classificationCount: integer("classification_count").default(0).notNull(),
+    penaltyCount: integer("penalty_count").default(0).notNull(),
+    allowanceCount: integer("allowance_count").default(0).notNull(),
+    ratesVerified: boolean("rates_verified").default(false).notNull(),
+    ratesVerifiedByUserId: varchar("rates_verified_by_user_id").references(() => users.id),
+    ratesVerifiedAt: timestamp("rates_verified_at"),
+    rulesStatus: varchar("rules_status", { length: 32 }).default("incomplete").notNull(), // 'incomplete' | 'needs_review' | 'approved'
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_fwc_awards_name").on(table.name),
+    index("idx_fwc_awards_enabled").on(table.isEnabled),
+  ],
+);
+
+export const fwcClassifications = pgTable(
+  "fwc_classifications",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    awardCode: varchar("award_code", { length: 32 })
+      .references(() => fwcAwards.code, { onDelete: "cascade" })
+      .notNull(),
+    financialYear: varchar("financial_year", { length: 16 }).notNull(), // e.g. '2026-27'
+    classificationFixedId: integer("classification_fixed_id"),
+    classification: varchar("classification", { length: 300 }).notNull(),
+    parentClassificationName: varchar("parent_classification_name", { length: 300 }),
+    classificationLevel: integer("classification_level"),
+    employeeRateTypeCode: varchar("employee_rate_type_code", { length: 16 })
+      .default("AD")
+      .notNull(),
+    basePayRateId: varchar("base_pay_rate_id", { length: 64 }),
+    baseRate: decimal("base_rate", { precision: 12, scale: 4 }),
+    baseRateType: varchar("base_rate_type", { length: 32 }),
+    calculatedPayRateId: varchar("calculated_pay_rate_id", { length: 64 }),
+    calculatedRate: decimal("calculated_rate", { precision: 12, scale: 4 }),
+    calculatedRateType: varchar("calculated_rate_type", { length: 32 }),
+    operativeFrom: varchar("operative_from", { length: 20 }),
+    operativeTo: varchar("operative_to", { length: 20 }),
+    publishedYear: integer("published_year"),
+    versionNumber: integer("version_number"),
+    lastModifiedDatetime: varchar("last_modified_datetime", { length: 64 }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_fwc_classifications_award_fy").on(table.awardCode, table.financialYear),
+    index("idx_fwc_classifications_base_rate_id").on(table.awardCode, table.basePayRateId),
+  ],
+);
+
+export const fwcPenalties = pgTable(
+  "fwc_penalties",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    awardCode: varchar("award_code", { length: 32 })
+      .references(() => fwcAwards.code, { onDelete: "cascade" })
+      .notNull(),
+    financialYear: varchar("financial_year", { length: 16 }).notNull(),
+    penaltyFixedId: integer("penalty_fixed_id"),
+    clauseFixedId: integer("clause_fixed_id"),
+    clauseDescription: text("clause_description"),
+    penaltyDescription: text("penalty_description"),
+    classificationLevel: integer("classification_level"),
+    basePayRateId: varchar("base_pay_rate_id", { length: 64 }),
+    employeeRateTypeCode: varchar("employee_rate_type_code", { length: 16 })
+      .default("AD")
+      .notNull(),
+    rate: decimal("rate", { precision: 10, scale: 4 }),
+    penaltyCalculatedValue: decimal("penalty_calculated_value", { precision: 12, scale: 4 }),
+    calculatedIncludesAllPurpose: boolean("calculated_includes_all_purpose")
+      .default(false)
+      .notNull(),
+    operativeFrom: varchar("operative_from", { length: 20 }),
+    operativeTo: varchar("operative_to", { length: 20 }),
+    publishedYear: integer("published_year"),
+    versionNumber: integer("version_number"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_fwc_penalties_award_fy").on(table.awardCode, table.financialYear),
+    index("idx_fwc_penalties_base_rate_id").on(table.awardCode, table.basePayRateId),
+  ],
+);
+
+export const fwcAllowances = pgTable(
+  "fwc_allowances",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    awardCode: varchar("award_code", { length: 32 })
+      .references(() => fwcAwards.code, { onDelete: "cascade" })
+      .notNull(),
+    financialYear: varchar("financial_year", { length: 16 }).notNull(),
+    allowanceType: varchar("allowance_type", { length: 16 }).notNull(), // 'wage' | 'expense'
+    sourceFixedId: integer("source_fixed_id"),
+    clauseFixedId: integer("clause_fixed_id"),
+    clauses: varchar("clauses", { length: 120 }),
+    allowance: text("allowance").notNull(),
+    parentAllowance: text("parent_allowance"),
+    isAllPurpose: boolean("is_all_purpose").default(false).notNull(),
+    basePayRateId: varchar("base_pay_rate_id", { length: 64 }),
+    rate: decimal("rate", { precision: 12, scale: 4 }),
+    rateUnit: varchar("rate_unit", { length: 32 }),
+    allowanceAmount: decimal("allowance_amount", { precision: 12, scale: 4 }),
+    paymentFrequency: varchar("payment_frequency", { length: 64 }),
+    operativeFrom: varchar("operative_from", { length: 20 }),
+    operativeTo: varchar("operative_to", { length: 20 }),
+    publishedYear: integer("published_year"),
+    versionNumber: integer("version_number"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_fwc_allowances_award_fy").on(table.awardCode, table.financialYear),
+  ],
+);
+
+export const fwcSyncLogs = pgTable(
+  "fwc_sync_logs",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    syncType: varchar("sync_type", { length: 32 }).notNull(), // 'catalog' | 'award' | 'annual_refresh'
+    awardCode: varchar("award_code", { length: 32 }),
+    financialYear: varchar("financial_year", { length: 16 }),
+    status: varchar("status", { length: 24 }).notNull(), // 'running' | 'success' | 'failed'
+    recordsSynced: integer("records_synced").default(0).notNull(),
+    summary: text("summary"),
+    errorMessage: text("error_message"),
+    triggeredByUserId: varchar("triggered_by_user_id").references(() => users.id),
+    startedAt: timestamp("started_at").defaultNow().notNull(),
+    completedAt: timestamp("completed_at"),
+  },
+  (table) => [
+    index("idx_fwc_sync_logs_started_at").on(table.startedAt),
+    index("idx_fwc_sync_logs_award_code").on(table.awardCode),
+  ],
+);
+
+export const publicHolidays = pgTable(
+  "public_holidays",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    countryCode: varchar("country_code", { length: 10 }).default("AU").notNull(),
+    jurisdiction: varchar("jurisdiction", { length: 32 }).notNull(), // 'NSW' | 'VIC' | ... | 'NATIONAL'
+    holidayDate: varchar("holiday_date", { length: 10 }).notNull(), // YYYY-MM-DD
+    name: varchar("name", { length: 200 }).notNull(),
+    isPartDay: boolean("is_part_day").default(false).notNull(),
+    partDayStart: varchar("part_day_start", { length: 8 }), // e.g. '19:00'
+    partDayEnd: varchar("part_day_end", { length: 8 }), // e.g. '24:00'
+    isRegional: boolean("is_regional").default(false).notNull(),
+    regionalNote: varchar("regional_note", { length: 300 }),
+    financialYear: varchar("financial_year", { length: 16 }),
+    source: varchar("source", { length: 200 }),
+    isVerified: boolean("is_verified").default(false).notNull(),
+    verifiedByUserId: varchar("verified_by_user_id").references(() => users.id),
+    verifiedAt: timestamp("verified_at"),
+    createdByUserId: varchar("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("uq_public_holidays_key").on(
+      table.countryCode,
+      table.jurisdiction,
+      table.holidayDate,
+      table.name,
+    ),
+    index("idx_public_holidays_lookup").on(
+      table.countryCode,
+      table.jurisdiction,
+      table.holidayDate,
+    ),
+  ],
+);
+
+export const insertPublicHolidaySchema = createInsertSchema(publicHolidays)
+  .omit({
+    id: true,
+    verifiedByUserId: true,
+    verifiedAt: true,
+    createdByUserId: true,
+    createdAt: true,
+    updatedAt: true,
+  })
+  .extend({
+    holidayDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
+    name: z.string().trim().min(1, "Holiday name is required").max(200),
+    jurisdiction: z.string().trim().min(2).max(32),
+    countryCode: z.string().trim().min(2).max(10).default("AU"),
+  });
+
+export type FwcAwardRow = typeof fwcAwards.$inferSelect;
+export type FwcClassificationRow = typeof fwcClassifications.$inferSelect;
+export type FwcPenaltyRow = typeof fwcPenalties.$inferSelect;
+export type FwcAllowanceRow = typeof fwcAllowances.$inferSelect;
+export type FwcSyncLogRow = typeof fwcSyncLogs.$inferSelect;
+export type PublicHolidayRow = typeof publicHolidays.$inferSelect;
+export type InsertPublicHolidayInput = z.infer<typeof insertPublicHolidaySchema>;
