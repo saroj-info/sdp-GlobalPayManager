@@ -87,7 +87,7 @@ function ContractStatusBadge({ contract }: { contract: any }) {
 // extension, host client confirmation). Hidden for now (2026-10-15); set to
 // true to show it again. The dialogs, pills, lineage rows and the details
 // modal's confirmation panel stay available.
-const CONTRACT_QUICK_ACTIONS_ENABLED = false;
+const CONTRACT_QUICK_ACTIONS_ENABLED = true;
 
 const fmtDay = (d: string | Date | null | undefined) =>
   d ? new Date(d).toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
