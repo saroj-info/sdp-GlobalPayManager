@@ -90,6 +90,8 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
   const [showPeriodPreview, setShowPeriodPreview] = useState(false);
   const [showMultipleRates, setShowMultipleRates] = useState(false);
   const [projectRateLines, setProjectRateLines] = useState<any[]>([]);
+  const [auClientRateUpliftEnabled, setAuClientRateUpliftEnabled] = useState(false);
+  const [auClientBaseRate, setAuClientBaseRate] = useState('');
   const [showPurchaseOrders, setShowPurchaseOrders] = useState(false);
   const [purchaseOrderLines, setPurchaseOrderLines] = useState<any[]>([]);
   const [tierDiscountLines, setTierDiscountLines] = useState<any[]>([]);
@@ -3480,6 +3482,43 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                     });
                                   }}
                                 />
+                                {formData.isForClient && showBillingRate && (
+                                  <div className="mt-2 space-y-2 rounded-md border border-accent-200 bg-white/80 p-2.5">
+                                    <label className="flex items-start gap-2 text-xs cursor-pointer">
+                                      <Checkbox
+                                        checked={auClientRateUpliftEnabled}
+                                        onCheckedChange={(checked) =>
+                                          setAuClientRateUpliftEnabled(Boolean(checked))
+                                        }
+                                        data-testid="checkbox-au-client-rate-uplift"
+                                      />
+                                      <span>
+                                        <span className="font-semibold text-secondary-800">
+                                          Also apply these multipliers to Client Rates
+                                        </span>
+                                        <span className="block text-[11px] text-muted-foreground mt-0.5">
+                                          Optional pricing choice. Uses a separate client base rate and does not change worker pay.
+                                        </span>
+                                      </span>
+                                    </label>
+                                    {auClientRateUpliftEnabled && (
+                                      <div className="max-w-xs space-y-1">
+                                        <Label className="text-[11px]">
+                                          Client Base Rate (AUD/hr)
+                                        </Label>
+                                        <Input
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          className="h-8 text-xs"
+                                          value={auClientBaseRate || formData.customerBillingRate || ''}
+                                          onChange={(e) => setAuClientBaseRate(e.target.value)}
+                                          placeholder="Enter agreed client rate"
+                                        />
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                               <Button
                                 type="button"
@@ -3523,20 +3562,39 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                     });
                                     return;
                                   }
+                                  const clientBaseRate = parseFloat(
+                                    auClientBaseRate || formData.customerBillingRate || "0",
+                                  );
+                                  if (
+                                    auClientRateUpliftEnabled &&
+                                    (!Number.isFinite(clientBaseRate) || clientBaseRate <= 0)
+                                  ) {
+                                    toast({
+                                      title: "Enter a client base rate",
+                                      description:
+                                        "The optional client uplift uses a separate Client Base Rate and will not use the worker pay rate.",
+                                      variant: "destructive",
+                                    });
+                                    return;
+                                  }
                                   setProjectRateLines(
                                     generated.map((g) => ({
                                       projectName: g.projectName,
                                       projectCode: g.projectCode,
                                       rateType: "hourly",
                                       rate: g.rate,
-                                      clientRate: "",
+                                      clientRate: auClientRateUpliftEnabled
+                                        ? round2(clientBaseRate * (g.multiplierPct / 100)).toFixed(2)
+                                        : "",
                                       currency: "AUD",
                                       isDefault: g.isDefault,
                                     })),
                                   );
                                   toast({
                                     title: `Populated ${generated.length} ${formData.employmentType === "casual" ? "Casual" : "Full-time / Part-time"} rate lines`,
-                                    description: `Scaled from AUD ${round2(norm.baseOrdinaryRate).toFixed(2)}/hr normalized base rate.`,
+                                    description: auClientRateUpliftEnabled
+                                      ? `Worker lines scaled from AUD ${round2(norm.baseOrdinaryRate).toFixed(2)}/hr; client lines scaled from AUD ${round2(clientBaseRate).toFixed(2)}/hr using the same multipliers.`
+                                      : `Scaled from AUD ${round2(norm.baseOrdinaryRate).toFixed(2)}/hr normalized worker base rate.`,
                                   });
                                 }}
                                 data-testid="button-autopopulate-au-rates"
