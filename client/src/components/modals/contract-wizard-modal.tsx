@@ -25,6 +25,18 @@ import { describeMissingBusinessDetails, getMissingBusinessDetails } from "@shar
 import { requiresBillingTerms, type BillingTermsAcceptanceInput, type BillingTermsAcceptanceView, type RenderedBillingTerms } from "@shared/billingTerms";
 import { BillingTermsDialog, BILLING_TERMS_CURRENT_KEY } from "@/components/modals/billing-terms-dialog";
 import { getEngagementTypes } from "@shared/engagementTypes";
+import {
+  AuAwardSelectorSection,
+  type AuAwardDetailsResponse,
+} from "@/components/contracts/AuAwardSelectorSection";
+import {
+  AU_SET_OFF_ENTITLEMENTS,
+  buildScaledAwardRateLines,
+  isAuEmployeeContract,
+  normalizeEnteredRate,
+  round2,
+  type RateStatutoryBasis,
+} from "@shared/auRateCalculation";
 
 /**
  * "Convert quote to contract" (pages/quotes.tsx, pages/quote-editor.tsx): the
@@ -219,7 +231,20 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
         thirdPartyBusinessId: existingContract.thirdPartyBusinessId || '',
         // Pay rate structure
         rateStructure: (existingContract as any).rateStructure ?? '',
+        rateStatutoryBasis: ((existingContract as any).rateStatutoryBasis ?? 'exclusive') as RateStatutoryBasis,
+        casualLoadingIncluded: Boolean((existingContract as any).casualLoadingIncluded),
         totalPackageValue: (existingContract as any).totalPackageValue?.toString() || '',
+        // Australian Modern Award / EBA
+        auAwardCode: (existingContract as any).auAwardCode || '',
+        auAwardFy: (existingContract as any).auAwardFy || '2026-27',
+        auClassificationId: (existingContract as any).auClassificationId || '',
+        auClassificationName: (existingContract as any).auClassificationName || '',
+        auWorkState: (existingContract as any).auWorkState || '',
+        auRateMode: (existingContract as any).auRateMode || 'standard_award',
+        auAwardMinHourlyRate: (existingContract as any).auAwardMinHourlyRate?.toString() || '',
+        auCoveredEntitlements: Array.isArray((existingContract as any).auCoveredEntitlements)
+          ? (existingContract as any).auCoveredEntitlements
+          : ([] as string[]),
         // Client billing type
         clientBillingType: (existingContract as any).clientBillingType ?? '',
         fixedBillingAmount: (existingContract as any).fixedBillingAmount?.toString() || '',
@@ -282,7 +307,18 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       thirdPartyBusinessId: '',
       // Pay rate structure
       rateStructure: 'single' as string, // 'single' | 'multiple'
+      rateStatutoryBasis: 'exclusive' as RateStatutoryBasis,
+      casualLoadingIncluded: false,
       totalPackageValue: '', // for Fixed Salary contracts
+      // Australian Modern Award / EBA
+      auAwardCode: '',
+      auAwardFy: '2026-27',
+      auClassificationId: '',
+      auClassificationName: '',
+      auWorkState: '',
+      auRateMode: 'standard_award' as string,
+      auAwardMinHourlyRate: '',
+      auCoveredEntitlements: ['Ordinary wages', 'Casual loading', 'Overtime', 'Saturday penalties', 'Sunday penalties'] as string[],
       // Client billing type
       clientBillingType: 'rate_based' as string, // 'rate_based' | 'fixed_price'
       fixedBillingAmount: '',
@@ -301,6 +337,80 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
   };
   
   const [formData, setFormData] = useState(getInitialFormData);
+  const [auAwardDetails, setAuAwardDetails] = useState<AuAwardDetailsResponse | null>(null);
+  const [auMultiBaseInput, setAuMultiBaseInput] = useState("");
+
+  const isAuEmployee = isAuEmployeeContract(formData.countryId, formData.employmentType);
+  const isSdpAdmin =
+    (user as any)?.sdpRole === "sdp_super_admin" || (user as any)?.sdpRole === "sdp_admin";
+
+  // Pull active statutory retirement/super rate from unified Cost Settings for the contract country
+  const { data: countryCostsData } = useQuery<{ items: any[] }>({
+    queryKey: ["/api/country-costs", formData.countryId],
+    queryFn: async () =>
+      (await apiRequest("GET", `/api/country-costs/${encodeURIComponent(formData.countryId)}`)).json(),
+    enabled: Boolean(formData.countryId),
+    staleTime: 60_000,
+  });
+
+  const statutoryRetirementInfo = useMemo(() => {
+    const items = countryCostsData?.items ?? [];
+    const match = items.find(
+      (i: any) =>
+        i.isActive !== false &&
+        i.rateType === "percent" &&
+        /super|pension|kiwisaver|cpf|epf|retirement|social_security/i.test(
+          `${i.itemKey || ""} ${i.label || ""}`,
+        ),
+    );
+    if (match && Number.isFinite(Number(match.rateValue))) {
+      return {
+        label: String(match.label || "Statutory Super / Pension"),
+        pct: Number(match.rateValue),
+      };
+    }
+    if (String(formData.countryId || "").toLowerCase() === "au") {
+      return { label: "Superannuation Guarantee", pct: 12 };
+    }
+    return { label: "Statutory Retirement / Pension", pct: 0 };
+  }, [countryCostsData?.items, formData.countryId]);
+
+  // Auto-fill source for AU Work State / Territory:
+  // - Internal work: employing business address (if AU-based)
+  // - Host client work: host client address/city (if AU-based)
+  const auAutoStateSource = useMemo(() => {
+    if (!isAuEmployee) return "";
+    if (formData.isForClient) {
+      const hostBiz = (hostClients as any[]).find(
+        (b: any) => b.id === formData.customerBusinessId,
+      );
+      const isClientAu =
+        /^(au|australia)$/i.test(String(formData.clientCountry || "").trim()) ||
+        String(hostBiz?.registrationCountryId || "").toLowerCase() === "au";
+      if (!isClientAu) return "";
+      return [hostBiz?.address, formData.clientAddress, formData.clientCity]
+        .filter(Boolean)
+        .join(" ");
+    }
+    const employingBiz = (businesses as any[]).find(
+      (b: any) => b.id === (formData.selectedBusinessId || (user as any)?.business?.id),
+    ) || (user as any)?.business;
+    const isBizAu =
+      String(employingBiz?.registrationCountryId || "").toLowerCase() === "au";
+    if (!isBizAu) return "";
+    return String(employingBiz?.address || "");
+  }, [
+    isAuEmployee,
+    formData.isForClient,
+    formData.customerBusinessId,
+    formData.clientCountry,
+    formData.clientAddress,
+    formData.clientCity,
+    formData.selectedBusinessId,
+    hostClients,
+    businesses,
+    user,
+  ]);
 
   // Convert quote to contract with the quote's employee: the existing worker
   // they already are (same id or email, among the workers this business may
@@ -1052,6 +1162,32 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       ...formData,
       rate: effectiveRate,
       customerBillingRate: effectiveCustomerBillingRate,
+      rateStatutoryBasis: formData.rateStatutoryBasis || 'exclusive',
+      casualLoadingIncluded: Boolean(formData.casualLoadingIncluded),
+      ...(isAuEmployee
+        ? {
+            auAwardCode: formData.auAwardCode || null,
+            auAwardFy: formData.auAwardCode ? (formData.auAwardFy || '2026-27') : null,
+            auClassificationId: formData.auClassificationId || null,
+            auClassificationName: formData.auClassificationName || null,
+            auWorkState: formData.auWorkState || null,
+            auRateMode: formData.auAwardCode ? (formData.auRateMode || 'standard_award') : null,
+            auAwardMinHourlyRate: formData.auAwardMinHourlyRate || null,
+            auCoveredEntitlements:
+              formData.auRateMode === 'negotiated_flat_rate'
+                ? formData.auCoveredEntitlements
+                : null,
+          }
+        : {
+            auAwardCode: null,
+            auAwardFy: null,
+            auClassificationId: null,
+            auClassificationName: null,
+            auWorkState: null,
+            auRateMode: null,
+            auAwardMinHourlyRate: null,
+            auCoveredEntitlements: null,
+          }),
       // Internal work has no host client. Clear what an earlier Customer Work
       // choice left behind, otherwise that host client keeps access to the
       // contract. customerBillingRate is kept: a business user editing the
@@ -2578,6 +2714,28 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   )}
                 </div>
 
+                {/* Australian Modern Award / EBA & Work State — right beside Role Title */}
+                {isAuEmployee && (
+                  <AuAwardSelectorSection
+                    auAwardCode={formData.auAwardCode}
+                    auAwardFy={formData.auAwardFy}
+                    auClassificationId={formData.auClassificationId}
+                    auClassificationName={formData.auClassificationName}
+                    auWorkState={formData.auWorkState}
+                    auRateMode={formData.auRateMode}
+                    employmentType={formData.employmentType}
+                    autoStateSource={auAutoStateSource}
+                    isSdpAdmin={isSdpAdmin}
+                    onDetailsLoaded={setAuAwardDetails}
+                    onChange={(patch) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        ...patch,
+                      }))
+                    }
+                  />
+                )}
+
                 {/* Role Description */}
                 <div>
                   <Label htmlFor="roleDescription" className="flex items-center gap-2">
@@ -2946,6 +3104,104 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   {/* Hourly / Daily: Single Rate fields or Multiple Rate Lines table */}
                   {(formData.rateType === 'hourly' || formData.rateType === 'daily') && (
                     <div className="space-y-4">
+                      {/* Global Statutory Basis (Excl vs Incl Super / Pension) + AU Casual Loading */}
+                      <div className="p-3 bg-slate-50 rounded-lg border border-secondary-200 space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                          <div>
+                            <Label className="text-xs font-semibold text-secondary-800">
+                              Rate Statutory Basis (Global)
+                            </Label>
+                            <Select
+                              value={formData.rateStatutoryBasis || 'exclusive'}
+                              onValueChange={(val) =>
+                                setFormData({ ...formData, rateStatutoryBasis: val as RateStatutoryBasis })
+                              }
+                            >
+                              <SelectTrigger className="mt-1 h-8 text-xs bg-white" data-testid="select-rate-statutory-basis">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="exclusive">
+                                  Excludes {statutoryRetirementInfo.label}
+                                  {statutoryRetirementInfo.pct > 0 ? ` (${statutoryRetirementInfo.pct}%)` : ''}
+                                </SelectItem>
+                                <SelectItem value="inclusive">
+                                  Includes {statutoryRetirementInfo.label}
+                                  {statutoryRetirementInfo.pct > 0 ? ` (${statutoryRetirementInfo.pct}%)` : ''}
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          {isAuEmployee && formData.employmentType === 'casual' && (
+                            <div className="pt-4 sm:pt-5">
+                              <label className="flex items-center gap-2 text-xs cursor-pointer">
+                                <Checkbox
+                                  checked={Boolean(formData.casualLoadingIncluded)}
+                                  onCheckedChange={(v) =>
+                                    setFormData({ ...formData, casualLoadingIncluded: Boolean(v) })
+                                  }
+                                  data-testid="checkbox-casual-loading-included"
+                                />
+                                <span className="font-medium text-secondary-800">
+                                  Entered rate already includes 25% casual loading
+                                </span>
+                              </label>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Live Normalized Pay Breakdown & Award Minimum Check (hourly) */}
+                        {formData.rateType === 'hourly' && (() => {
+                          const rawInput =
+                            formData.rateStructure === 'multiple'
+                              ? parseFloat(auMultiBaseInput || projectRateLines[0]?.rate || formData.rate || '0')
+                              : parseFloat(formData.rate || '0');
+                          if (!Number.isFinite(rawInput) || rawInput <= 0) return null;
+                          const norm = normalizeEnteredRate({
+                            enteredRate: rawInput,
+                            rateStatutoryBasis: formData.rateStatutoryBasis || 'exclusive',
+                            statutoryRatePct: statutoryRetirementInfo.pct,
+                            isCasual: isAuEmployee && formData.employmentType === 'casual',
+                            casualLoadingIncluded: Boolean(formData.casualLoadingIncluded),
+                          });
+                          const awardMinBase = parseFloat(formData.auAwardMinHourlyRate || '0');
+                          const belowAward =
+                            isAuEmployee &&
+                            awardMinBase > 0 &&
+                            round2(norm.baseOrdinaryRate) < round2(awardMinBase);
+
+                          return (
+                            <div className="pt-2 border-t border-secondary-200 space-y-1.5 text-xs">
+                              <div className="flex flex-wrap gap-x-4 gap-y-1 text-secondary-700">
+                                <span>
+                                  <strong>Wage ex {statutoryRetirementInfo.label}:</strong>{' '}
+                                  {formData.currency} {round2(norm.wageExStatutory).toFixed(2)}/hr
+                                </span>
+                                {isAuEmployee && (
+                                  <span>
+                                    <strong>Normalized Base Rate:</strong> AUD {round2(norm.baseOrdinaryRate).toFixed(2)}/hr
+                                  </span>
+                                )}
+                                {norm.casualOrdinaryRate !== null && (
+                                  <span>
+                                    <strong>Casual Ordinary (125%):</strong> AUD {round2(norm.casualOrdinaryRate).toFixed(2)}/hr
+                                  </span>
+                                )}
+                              </div>
+                              {belowAward && (
+                                <div className="flex items-center gap-1.5 text-red-700 bg-red-50 border border-red-200 rounded px-2 py-1">
+                                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    Normalized base rate (AUD {round2(norm.baseOrdinaryRate).toFixed(2)}/hr) is below the {formData.auAwardCode} minimum base rate (AUD {round2(awardMinBase).toFixed(2)}/hr).
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+
                       {/* Single Rate: worker rate + optional client rate */}
                       {formData.rateStructure !== 'multiple' && (
                         <div className="space-y-3 p-3 bg-white rounded-lg border border-secondary-200">
@@ -2980,6 +3236,38 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                               </Select>
                             </div>
                           </div>
+
+                          {/* Negotiated Flat Rate: explicitly identified set-off entitlements */}
+                          {isAuEmployee && formData.auAwardCode && formData.auRateMode === 'negotiated_flat_rate' && (
+                            <div className="pt-2.5 border-t border-secondary-100 space-y-2">
+                              <Label className="text-xs font-semibold text-secondary-800">
+                                Identified Monetary Entitlements Intended for Contractual Set-Off
+                              </Label>
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                {AU_SET_OFF_ENTITLEMENTS.map((item) => (
+                                  <label key={item} className="flex items-center gap-1.5 text-xs cursor-pointer">
+                                    <Checkbox
+                                      checked={(formData.auCoveredEntitlements || []).includes(item)}
+                                      onCheckedChange={(checked) => {
+                                        const cur = formData.auCoveredEntitlements || [];
+                                        setFormData({
+                                          ...formData,
+                                          auCoveredEntitlements: checked
+                                            ? [...cur, item]
+                                            : cur.filter((x: string) => x !== item),
+                                        });
+                                      }}
+                                    />
+                                    <span>{item}</span>
+                                  </label>
+                                ))}
+                              </div>
+                              <p className="text-[11px] text-muted-foreground">
+                                After saving the contract, open its detail view to run the Negotiated Rate Compliance Checker and generate the Engagement Schedule Special Conditions draft.
+                              </p>
+                            </div>
+                          )}
+
                           {/* Billing rate for single rate + rate-based billing */}
                           {showBillingRate && (
                             <div className="grid grid-cols-3 gap-3 pt-2 border-t border-secondary-100">
@@ -3016,6 +3304,85 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                       {/* Multiple Rate Lines table */}
                       {formData.rateStructure === 'multiple' && (
                         <div className="space-y-3 p-3 bg-white rounded-lg border border-secondary-200">
+                          {isAuEmployee && formData.auAwardCode && auAwardDetails && formData.rateType === 'hourly' && (
+                            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 p-2.5 rounded-md bg-blue-50 border border-blue-200">
+                              <div className="flex-1 space-y-1">
+                                <Label className="text-xs font-semibold text-blue-900">
+                                  Agreed Reference Rate for {formData.auAwardCode} Multipliers ($/hr)
+                                </Label>
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  className="h-8 text-xs bg-white max-w-xs"
+                                  placeholder={formData.auAwardMinHourlyRate || "e.g. 50.00"}
+                                  value={auMultiBaseInput}
+                                  onChange={(e) => setAuMultiBaseInput(e.target.value)}
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="h-8 text-xs"
+                                onClick={() => {
+                                  const entered = parseFloat(
+                                    auMultiBaseInput || formData.auAwardMinHourlyRate || "0",
+                                  );
+                                  if (!Number.isFinite(entered) || entered <= 0) {
+                                    toast({
+                                      title: "Enter a reference rate",
+                                      description: "Enter an hourly rate (or select a classification) first.",
+                                      variant: "destructive",
+                                    });
+                                    return;
+                                  }
+                                  const norm = normalizeEnteredRate({
+                                    enteredRate: entered,
+                                    rateStatutoryBasis: formData.rateStatutoryBasis || "exclusive",
+                                    statutoryRatePct: statutoryRetirementInfo.pct,
+                                    isCasual: formData.employmentType === "casual",
+                                    casualLoadingIncluded: Boolean(formData.casualLoadingIncluded),
+                                  });
+                                  const cls = auAwardDetails.classifications.find(
+                                    (c) => c.id === formData.auClassificationId,
+                                  );
+                                  const generated = buildScaledAwardRateLines({
+                                    baseOrdinaryRate: norm.baseOrdinaryRate,
+                                    employmentType: formData.employmentType,
+                                    basePayRateId: cls?.basePayRateId ?? null,
+                                    penalties: auAwardDetails.penalties,
+                                    awardCode: formData.auAwardCode,
+                                    classificationName: formData.auClassificationName,
+                                  });
+                                  if (generated.length === 0) {
+                                    toast({
+                                      title: "No penalty rows found",
+                                      description: `No ${formData.employmentType === "casual" ? "Casual" : "Full-time / Part-time"} penalty rows were found for ${formData.auAwardCode}.`,
+                                      variant: "destructive",
+                                    });
+                                    return;
+                                  }
+                                  setProjectRateLines(
+                                    generated.map((g) => ({
+                                      projectName: g.projectName,
+                                      projectCode: g.projectCode,
+                                      rateType: "hourly",
+                                      rate: g.rate,
+                                      clientRate: "",
+                                      currency: "AUD",
+                                      isDefault: g.isDefault,
+                                    })),
+                                  );
+                                  toast({
+                                    title: `Populated ${generated.length} ${formData.employmentType === "casual" ? "Casual" : "Full-time / Part-time"} rate lines`,
+                                    description: `Scaled from AUD ${round2(norm.baseOrdinaryRate).toFixed(2)}/hr normalized base rate.`,
+                                  });
+                                }}
+                                data-testid="button-autopopulate-au-rates"
+                              >
+                                Auto-populate from Award/EBA
+                              </Button>
+                            </div>
+                          )}
                           <p className="text-xs text-secondary-600">Define all rates that apply — including penalty rates such as overtime, weekend and public holiday rates. Workers will select the applicable rate on each timesheet entry.</p>
                           {projectRateLines.map((prl, idx) => (
                             <div key={idx} className={`grid gap-2 items-end bg-secondary-50 p-2 rounded border border-secondary-100 ${showBillingRate ? 'grid-cols-12' : 'grid-cols-10'}`}>

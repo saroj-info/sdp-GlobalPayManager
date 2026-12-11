@@ -31,6 +31,7 @@ function authUser(req: any) {
     id: String(req.user?.id ?? ""),
     userType: String(req.user?.userType ?? ""),
     sdpRole: req.user?.sdpRole ?? null,
+    businessId: req.user?.businessId ?? req.user?.business?.id ?? null,
   };
 }
 
@@ -348,4 +349,64 @@ export function registerAuAwardsRoutes(
       return handleRouteError(res, "auth-list-holidays", err);
     }
   });
+
+  // ── Phase 2: Pre-Engagement Negotiated Rate Compliance Checker per Contract ─
+
+  app.get(
+    "/api/contracts/:contractId/negotiated-rate-assessment",
+    authMiddleware,
+    async (req: any, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      try {
+        const result = await auAwardsService.getContractNegotiatedRateAssessment(
+          authUser(req),
+          req.params.contractId,
+        );
+        return res.json(result);
+      } catch (err: any) {
+        if (/access denied/i.test(err?.message ?? "")) {
+          return res.status(403).json({ message: "Access denied" });
+        }
+        return handleRouteError(res, "get-nrc-assessment", err);
+      }
+    },
+  );
+
+  app.put(
+    "/api/contracts/:contractId/negotiated-rate-assessment",
+    authMiddleware,
+    async (req: any, res) => {
+      try {
+        const result = await auAwardsService.saveContractNegotiatedRateAssessment(
+          authUser(req),
+          req.params.contractId,
+          req.body,
+        );
+        return res.json(result);
+      } catch (err: any) {
+        if (/access denied/i.test(err?.message ?? "")) {
+          return res.status(403).json({ message: "Access denied" });
+        }
+        return handleRouteError(res, "save-nrc-assessment", err);
+      }
+    },
+  );
+
+  app.patch(
+    "/api/contracts/:contractId/negotiated-rate-assessment/review",
+    authMiddleware,
+    requireAdmin,
+    async (req: any, res) => {
+      try {
+        const result = await auAwardsService.reviewContractNegotiatedRateAssessment(
+          authUser(req),
+          req.params.contractId,
+          req.body,
+        );
+        return res.json(result);
+      } catch (err) {
+        return handleRouteError(res, "review-nrc-assessment", err);
+      }
+    },
+  );
 }

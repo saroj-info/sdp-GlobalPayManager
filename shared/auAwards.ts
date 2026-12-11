@@ -13,7 +13,7 @@ import {
 import { sql } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
-import { users } from "./schema";
+import { users, contracts } from "./schema";
 
 export const AU_JURISDICTIONS = [
   "NSW",
@@ -303,6 +303,71 @@ export const createEbaAllowanceSchema = z.object({
   paymentFrequency: z.string().trim().max(64).default("per hour"),
   operativeFrom: z.string().trim().max(20).optional().nullable(),
 });
+
+export const contractNegotiatedRateAssessments = pgTable(
+  "contract_negotiated_rate_assessments",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    contractId: varchar("contract_id")
+      .references(() => contracts.id, { onDelete: "cascade" })
+      .notNull(),
+    awardCode: varchar("award_code", { length: 32 }),
+    financialYear: varchar("financial_year", { length: 16 }),
+    classificationName: varchar("classification_name", { length: 300 }),
+    workState: varchar("work_state", { length: 16 }),
+    payCycle: varchar("pay_cycle", { length: 24 }).default("Weekly").notNull(),
+    enteredFlatRate: decimal("entered_flat_rate", { precision: 12, scale: 4 }),
+    rateStatutoryBasis: varchar("rate_statutory_basis", { length: 16 })
+      .default("exclusive")
+      .notNull(),
+    statutoryRatePct: decimal("statutory_rate_pct", { precision: 6, scale: 3 })
+      .default("12.000")
+      .notNull(),
+    negotiatedWageExSuper: decimal("negotiated_wage_ex_super", { precision: 12, scale: 4 }),
+    awardBaseHourlyRate: decimal("award_base_hourly_rate", { precision: 12, scale: 4 }),
+    casualLoadingPct: decimal("casual_loading_pct", { precision: 6, scale: 2 })
+      .default("25.00")
+      .notNull(),
+    allowancePerHour: decimal("allowance_per_hour", { precision: 12, scale: 4 })
+      .default("0.0000")
+      .notNull(),
+    coveredEntitlements: jsonb("covered_entitlements")
+      .$type<string[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    excludedEntitlements: jsonb("excluded_entitlements")
+      .$type<string[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    clauseReferences: text("clause_references"),
+    assumptions: jsonb("assumptions").$type<Record<string, any>>(),
+    rosterShifts: jsonb("roster_shifts")
+      .$type<Array<{ id: string; date: string; start: string; end: string; breakMinutes: number; notes?: string }>>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
+    calculationSnapshot: jsonb("calculation_snapshot").$type<Record<string, any>>(),
+    specialConditionsDraft: text("special_conditions_draft"),
+    reviewStatus: varchar("review_status", { length: 32 })
+      .default("needs_review")
+      .notNull(), // 'needs_review' | 'incomplete_rules' | 'calculation_complete' | 'approved'
+    verifiedRates: boolean("verified_rates").default(false).notNull(),
+    verifiedRules: boolean("verified_rules").default(false).notNull(),
+    approvedContract: boolean("approved_contract").default(false).notNull(),
+    reviewerNotes: text("reviewer_notes"),
+    reviewedByUserId: varchar("reviewed_by_user_id").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at"),
+    createdByUserId: varchar("created_by_user_id").references(() => users.id),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    index("idx_contract_nrc_contract").on(table.contractId),
+    index("idx_contract_nrc_status").on(table.reviewStatus),
+  ],
+);
+
+export type ContractNegotiatedRateAssessmentRow =
+  typeof contractNegotiatedRateAssessments.$inferSelect;
 
 export type FwcAwardRow = typeof fwcAwards.$inferSelect;
 export type FwcClassificationRow = typeof fwcClassifications.$inferSelect;

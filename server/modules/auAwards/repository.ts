@@ -6,12 +6,17 @@ import {
   fwcAllowances,
   fwcSyncLogs,
   publicHolidays,
+  contractNegotiatedRateAssessments,
+  contracts,
+  workers,
+  businesses,
   type FwcAwardRow,
   type FwcClassificationRow,
   type FwcPenaltyRow,
   type FwcAllowanceRow,
   type FwcSyncLogRow,
   type PublicHolidayRow,
+  type ContractNegotiatedRateAssessmentRow,
 } from "../../../shared/schema";
 import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm";
 
@@ -639,5 +644,91 @@ export const auAwardsRepository = {
       .where(inArray(publicHolidays.id, ids))
       .returning({ id: publicHolidays.id });
     return updated.length;
+  },
+
+  // ── Pre-Engagement Negotiated Rate Assessments (Phase 2) ───────────────────
+
+  async getContractContext(contractId: string) {
+    const [contract] = await db
+      .select()
+      .from(contracts)
+      .where(eq(contracts.id, contractId))
+      .limit(1);
+    if (!contract) return null;
+
+    const [worker] = await db
+      .select()
+      .from(workers)
+      .where(eq(workers.id, contract.workerId))
+      .limit(1);
+    const [business] = await db
+      .select()
+      .from(businesses)
+      .where(eq(businesses.id, contract.businessId))
+      .limit(1);
+
+    return { contract, worker: worker ?? null, business: business ?? null };
+  },
+
+  async getLatestAssessment(contractId: string): Promise<ContractNegotiatedRateAssessmentRow | null> {
+    const [row] = await db
+      .select()
+      .from(contractNegotiatedRateAssessments)
+      .where(eq(contractNegotiatedRateAssessments.contractId, contractId))
+      .orderBy(desc(contractNegotiatedRateAssessments.updatedAt))
+      .limit(1);
+    return row ?? null;
+  },
+
+  async upsertAssessment(
+    contractId: string,
+    data: Omit<typeof contractNegotiatedRateAssessments.$inferInsert, "id" | "contractId" | "createdAt" | "updatedAt">,
+  ): Promise<ContractNegotiatedRateAssessmentRow> {
+    const existing = await this.getLatestAssessment(contractId);
+    const now = new Date();
+    if (existing) {
+      const [updated] = await db
+        .update(contractNegotiatedRateAssessments)
+        .set({ ...data, updatedAt: now })
+        .where(eq(contractNegotiatedRateAssessments.id, existing.id))
+        .returning();
+      return updated;
+    }
+    const [inserted] = await db
+      .insert(contractNegotiatedRateAssessments)
+      .values({ ...data, contractId, updatedAt: now })
+      .returning();
+    return inserted;
+  },
+
+  async updateAssessmentReview(
+    contractId: string,
+    patch: {
+      reviewStatus: string;
+      verifiedRates: boolean;
+      verifiedRules: boolean;
+      approvedContract: boolean;
+      reviewerNotes?: string | null;
+      reviewedByUserId: string;
+    },
+  ): Promise<ContractNegotiatedRateAssessmentRow | null> {
+    const existing = await this.getLatestAssessment(contractId);
+    if (!existing) return null;
+    const now = new Date();
+    const [updated] = await db
+      .update(contractNegotiatedRateAssessments)
+      .set({
+        reviewStatus: patch.reviewStatus,
+        verifiedRates: patch.verifiedRates,
+        verifiedRules: patch.verifiedRules,
+        approvedContract: patch.approvedContract,
+        reviewerNotes: patch.reviewerNotes ?? existing.reviewerNotes,
+        reviewedByUserId: patch.reviewedByUserId,
+        reviewedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(contractNegotiatedRateAssessments.id, existing.id))
+      .returning();
+    return updated ?? null;
   },
 };

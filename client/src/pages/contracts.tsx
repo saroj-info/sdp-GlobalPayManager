@@ -27,6 +27,7 @@ import { getContractStatusLabel, getContractStatusVariant, getSigningVocabulary 
 import { generatePeriodSchedule } from "@shared/timesheetPeriodCalculator";
 import { DataPagination } from "@/components/ui/data-pagination";
 import { ContractActionsMenu } from "@/components/contracts/contract-actions-menu";
+import { NegotiatedRateCheckerPanel } from "@/components/contracts/NegotiatedRateCheckerPanel";
 import { HostClientConfirmationDialog } from "@/components/modals/host-client-confirmation-dialog";
 import { ContractRenewalDialog } from "@/components/modals/contract-renewal-dialog";
 import { ContractExtendDialog } from "@/components/modals/contract-extend-dialog";
@@ -2624,6 +2625,19 @@ export default function ContractsPage() {
               {((user as any)?.userType === 'sdp_internal' || (user as any)?.userType === 'sdp_super_admin') && (
                 <SdpBillingLinesPanel contractId={selectedContract.id} isForClient={!!selectedContract.isForClient} />
               )}
+
+              {/* Australian Modern Award / EBA & Negotiated Rate Compliance Checker */}
+              {(user as any)?.userType !== 'worker' &&
+                (selectedContract as any)?.viewerRole !== 'host_client' &&
+                String(selectedContract.countryId || '').toLowerCase() === 'au' && (
+                  <NegotiatedRateCheckerPanel
+                    contractId={selectedContract.id}
+                    isSdpAdmin={
+                      (user as any)?.sdpRole === 'sdp_super_admin' ||
+                      (user as any)?.sdpRole === 'sdp_admin'
+                    }
+                  />
+                )}
 
               {/* SDP Billing Terms acceptance — SDP and the employing business */}
               {(user as any)?.userType !== 'worker' && (selectedContract as any)?.viewerRole !== 'host_client' && (

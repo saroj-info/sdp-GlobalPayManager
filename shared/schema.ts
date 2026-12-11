@@ -579,7 +579,21 @@ export const contracts = pgTable("contracts", {
   
   // Pay rate structure
   rateStructure: varchar("rate_structure"), // 'single' | 'multiple' — single rate or multiple project/penalty rates
+  // Global statutory rate basis: 'exclusive' (rate excludes super/pension) | 'inclusive' (rate includes statutory retirement contribution)
+  rateStatutoryBasis: varchar("rate_statutory_basis", { length: 16 }).default('exclusive').notNull(),
+  // Australia casual contracts: true when the entered rate already includes casual loading (e.g. 25%)
+  casualLoadingIncluded: boolean("casual_loading_included").default(false).notNull(),
   totalPackageValue: decimal("total_package_value", { precision: 12, scale: 2 }), // For salary contracts: total CTC entered by business
+
+  // Australian Modern Award / EBA linkage (Phase 2)
+  auAwardCode: varchar("au_award_code", { length: 32 }),
+  auAwardFy: varchar("au_award_fy", { length: 16 }),
+  auClassificationId: varchar("au_classification_id"),
+  auClassificationName: varchar("au_classification_name", { length: 300 }),
+  auWorkState: varchar("au_work_state", { length: 16 }), // NSW | VIC | QLD | WA | SA | TAS | ACT | NT
+  auRateMode: varchar("au_rate_mode", { length: 24 }), // 'standard_award' | 'negotiated_flat_rate'
+  auAwardMinHourlyRate: decimal("au_award_min_hourly_rate", { precision: 12, scale: 4 }),
+  auCoveredEntitlements: jsonb("au_covered_entitlements").$type<string[]>(),
 
   // Customer/Client Work Fields
   isForClient: boolean("is_for_client").default(false), // true if work is for external client

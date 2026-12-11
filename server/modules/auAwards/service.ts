@@ -17,6 +17,65 @@ import {
   createEbaSchema,
   insertPublicHolidaySchema,
 } from "../../../shared/auAwards";
+import {
+  AU_SET_OFF_ENTITLEMENTS,
+  buildSpecialConditionsDraft,
+  DEFAULT_NRC_MULTIPLIERS,
+  evaluateNegotiatedRateScenario,
+  normalizeEnteredRate,
+  type RosterShiftInput,
+} from "../../../shared/auRateCalculation";
+import { z } from "zod";
+
+const saveAssessmentSchema = z.object({
+  payCycle: z.enum(["Weekly", "Fortnightly"]).default("Weekly"),
+  enteredFlatRate: z.coerce.number().min(0),
+  rateStatutoryBasis: z.enum(["exclusive", "inclusive"]).default("exclusive"),
+  statutoryRatePct: z.coerce.number().min(0).max(50).default(12),
+  awardBaseHourlyRate: z.coerce.number().min(0),
+  casualLoadingPct: z.coerce.number().min(0).max(100).default(25),
+  allowancePerHour: z.coerce.number().min(0).default(0),
+  workState: z.string().trim().max(16).optional().nullable(),
+  coveredEntitlements: z.array(z.string()).default([]),
+  clauseReferences: z.string().trim().max(2000).optional().nullable(),
+  ordinaryDailyLimit: z.coerce.number().min(0).max(24).default(8),
+  otFirstHours: z.coerce.number().min(0).max(12).default(2),
+  multipliers: z
+    .object({
+      ordinary: z.coerce.number().min(0),
+      ot1: z.coerce.number().min(0),
+      ot2: z.coerce.number().min(0),
+      sat: z.coerce.number().min(0),
+      sun: z.coerce.number().min(0),
+      ph: z.coerce.number().min(0),
+      afternoon: z.coerce.number().min(0),
+      night: z.coerce.number().min(0),
+    })
+    .default(DEFAULT_NRC_MULTIPLIERS),
+  shiftStartAfternoon: z.coerce.number().min(0).max(23).default(12),
+  shiftStartNight: z.coerce.number().min(0).max(23).default(18),
+  includeShiftPremium: z.boolean().default(false),
+  rosterShifts: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        start: z.string().min(4),
+        end: z.string().min(4),
+        breakMinutes: z.coerce.number().min(0).max(600).default(30),
+        notes: z.string().optional(),
+      }),
+    )
+    .default([]),
+});
+
+const reviewAssessmentSchema = z.object({
+  reviewStatus: z.enum(["needs_review", "incomplete_rules", "calculation_complete", "approved"]),
+  verifiedRates: z.boolean(),
+  verifiedRules: z.boolean(),
+  approvedContract: z.boolean(),
+  reviewerNotes: z.string().trim().max(2000).optional().nullable(),
+});
 
 export interface AuAwardsUser {
   id: string;
@@ -528,5 +587,229 @@ export const auAwardsService = {
     const cleanIds = Array.isArray(ids) ? ids.filter((x) => typeof x === "string" && x.trim()) : [];
     const updated = await auAwardsRepository.verifyPublicHolidaysBulk(cleanIds, Boolean(verified), user.id);
     return { updated };
+  },
+
+  // ── Pre-Engagement Negotiated Rate Assessments (Phase 2) ───────────────────
+
+  async getContractNegotiatedRateAssessment(
+    user: AuAwardsUser & { businessId?: string | null },
+    contractId: string,
+  ) {
+    const ctx = await auAwardsRepository.getContractContext(contractId);
+    if (!ctx) throw new Error("Contract not found.");
+
+    if (user.userType !== "sdp_internal") {
+      if (!user.businessId || ctx.contract.businessId !== user.businessId) {
+        throw new Error("Access denied.");
+      }
+    }
+
+    const [assessment, award, holidays] = await Promise.all([
+      auAwardsRepository.getLatestAssessment(contractId),
+      ctx.contract.auAwardCode
+        ? auAwardsRepository.getAwardByCode(ctx.contract.auAwardCode)
+        : Promise.resolve(null),
+      ctx.contract.auWorkState
+        ? auAwardsRepository.listPublicHolidays({
+            countryCode: "AU",
+            jurisdiction: ctx.contract.auWorkState,
+          })
+        : Promise.resolve([]),
+    ]);
+
+    return {
+      assessment,
+      contract: {
+        id: ctx.contract.id,
+        countryId: ctx.contract.countryId,
+        employmentType: ctx.contract.employmentType,
+        rateType: ctx.contract.rateType,
+        rate: ctx.contract.rate,
+        rateStructure: ctx.contract.rateStructure,
+        rateStatutoryBasis: ctx.contract.rateStatutoryBasis,
+        casualLoadingIncluded: ctx.contract.casualLoadingIncluded,
+        auAwardCode: ctx.contract.auAwardCode,
+        auAwardFy: ctx.contract.auAwardFy,
+        auClassificationId: ctx.contract.auClassificationId,
+        auClassificationName: ctx.contract.auClassificationName,
+        auWorkState: ctx.contract.auWorkState,
+        auRateMode: ctx.contract.auRateMode,
+        auAwardMinHourlyRate: ctx.contract.auAwardMinHourlyRate,
+        auCoveredEntitlements: ctx.contract.auCoveredEntitlements ?? [],
+        timesheetFrequency: ctx.contract.timesheetFrequency,
+        workerName: ctx.worker
+          ? `${ctx.worker.firstName} ${ctx.worker.lastName}`.trim()
+          : "Worker",
+        clientOrBusinessName: ctx.contract.isForClient
+          ? ctx.contract.clientName || ctx.business?.name || "Host Client"
+          : ctx.business?.name || "Employer",
+      },
+      award,
+      holidays,
+    };
+  },
+
+  async saveContractNegotiatedRateAssessment(
+    user: AuAwardsUser & { businessId?: string | null },
+    contractId: string,
+    body: unknown,
+  ) {
+    const ctx = await auAwardsRepository.getContractContext(contractId);
+    if (!ctx) throw new Error("Contract not found.");
+    if (user.userType !== "sdp_internal") {
+      if (!user.businessId || ctx.contract.businessId !== user.businessId) {
+        throw new Error("Access denied.");
+      }
+    }
+
+    const parsed = saveAssessmentSchema.parse(body);
+    const workState = (parsed.workState || ctx.contract.auWorkState || "").toUpperCase();
+    const award = ctx.contract.auAwardCode
+      ? await auAwardsRepository.getAwardByCode(ctx.contract.auAwardCode)
+      : null;
+
+    const holidays = workState
+      ? await auAwardsRepository.listPublicHolidays({
+          countryCode: "AU",
+          jurisdiction: workState,
+        })
+      : [];
+    const holidayDates = new Set(holidays.map((h) => h.holidayDate));
+
+    const norm = normalizeEnteredRate({
+      enteredRate: parsed.enteredFlatRate,
+      rateStatutoryBasis: parsed.rateStatutoryBasis,
+      statutoryRatePct: parsed.statutoryRatePct,
+      isCasual: ctx.contract.employmentType === "casual",
+      casualLoadingIncluded: false, // negotiated flat rate is compared as total wage ex super
+      casualLoadingPct: parsed.casualLoadingPct,
+    });
+
+    const existing = await auAwardsRepository.getLatestAssessment(contractId);
+    const verifiedRates = Boolean(award?.ratesVerified);
+    const verifiedRules = Boolean(existing?.verifiedRules);
+    const approvedContract = Boolean(existing?.approvedContract);
+
+    const calc = evaluateNegotiatedRateScenario({
+      shifts: parsed.rosterShifts as RosterShiftInput[],
+      negotiatedWageExSuper: norm.wageExStatutory,
+      awardBaseHourlyRate: parsed.awardBaseHourlyRate,
+      casualLoadingPct: ctx.contract.employmentType === "casual" ? parsed.casualLoadingPct : 0,
+      allowancePerHour: parsed.allowancePerHour,
+      ordinaryDailyLimit: parsed.ordinaryDailyLimit,
+      otFirstHours: parsed.otFirstHours,
+      multipliers: parsed.multipliers,
+      shiftStartAfternoon: parsed.shiftStartAfternoon,
+      shiftStartNight: parsed.shiftStartNight,
+      includeShiftPremium: parsed.includeShiftPremium,
+      holidayDates,
+      verifiedRates,
+      verifiedRules,
+      approvedContract,
+    });
+
+    const excludedEntitlements = AU_SET_OFF_ENTITLEMENTS.filter(
+      (e) => !parsed.coveredEntitlements.includes(e),
+    );
+
+    const workerName = ctx.worker
+      ? `${ctx.worker.firstName} ${ctx.worker.lastName}`.trim()
+      : "Worker";
+    const clientOrBusinessName = ctx.contract.isForClient
+      ? ctx.contract.clientName || ctx.business?.name || "Host Client"
+      : ctx.business?.name || "Employer";
+
+    const specialConditionsDraft = buildSpecialConditionsDraft({
+      workerName,
+      clientOrBusinessName,
+      awardCode: ctx.contract.auAwardCode || "UNSPECIFIED",
+      awardName: award?.name || "Selected Award / EBA",
+      classificationName: ctx.contract.auClassificationName || "Unspecified",
+      workState: workState || "Unspecified",
+      payCycle: parsed.payCycle,
+      negotiatedWageExSuper: norm.wageExStatutory,
+      awardBaseHourlyRate: parsed.awardBaseHourlyRate,
+      casualLoadingPct: ctx.contract.employmentType === "casual" ? parsed.casualLoadingPct : 0,
+      coveredEntitlements: parsed.coveredEntitlements,
+      excludedEntitlements,
+      clauseReferences: parsed.clauseReferences,
+      shifts: parsed.rosterShifts as RosterShiftInput[],
+      calc,
+    });
+
+    // Editing assumptions or roster always resets status to 'needs_review' or 'incomplete_rules'
+    // so an authorised reviewer must explicitly sign off after changes.
+    const nextStatus =
+      !verifiedRates || !verifiedRules
+        ? "incomplete_rules"
+        : parsed.rosterShifts.length > 0 && calc.shortfall === 0
+          ? "calculation_complete"
+          : "needs_review";
+
+    const saved = await auAwardsRepository.upsertAssessment(contractId, {
+      awardCode: ctx.contract.auAwardCode ?? null,
+      financialYear: ctx.contract.auAwardFy ?? DEFAULT_FY,
+      classificationName: ctx.contract.auClassificationName ?? null,
+      workState: workState || null,
+      payCycle: parsed.payCycle,
+      enteredFlatRate: String(parsed.enteredFlatRate),
+      rateStatutoryBasis: parsed.rateStatutoryBasis,
+      statutoryRatePct: String(parsed.statutoryRatePct),
+      negotiatedWageExSuper: String(norm.wageExStatutory),
+      awardBaseHourlyRate: String(parsed.awardBaseHourlyRate),
+      casualLoadingPct: String(parsed.casualLoadingPct),
+      allowancePerHour: String(parsed.allowancePerHour),
+      coveredEntitlements: parsed.coveredEntitlements,
+      excludedEntitlements,
+      clauseReferences: parsed.clauseReferences ?? null,
+      assumptions: {
+        ordinaryDailyLimit: parsed.ordinaryDailyLimit,
+        otFirstHours: parsed.otFirstHours,
+        multipliers: parsed.multipliers,
+        shiftStartAfternoon: parsed.shiftStartAfternoon,
+        shiftStartNight: parsed.shiftStartNight,
+        includeShiftPremium: parsed.includeShiftPremium,
+      },
+      rosterShifts: parsed.rosterShifts,
+      calculationSnapshot: calc,
+      specialConditionsDraft,
+      reviewStatus: nextStatus,
+      verifiedRates,
+      verifiedRules: false,
+      approvedContract: false,
+      reviewedByUserId: null,
+      reviewedAt: null,
+      createdByUserId: user.id,
+    });
+
+    return { assessment: saved, calculation: calc };
+  },
+
+  async reviewContractNegotiatedRateAssessment(
+    user: AuAwardsUser,
+    contractId: string,
+    body: unknown,
+  ) {
+    const parsed = reviewAssessmentSchema.parse(body);
+    if (
+      parsed.reviewStatus === "approved" &&
+      (!parsed.verifiedRates || !parsed.verifiedRules || !parsed.approvedContract)
+    ) {
+      throw new Error(
+        "To mark Approved by authorised reviewer, confirm that rates, award rules, and contractual set-off entitlements have all been reviewed.",
+      );
+    }
+    const updated = await auAwardsRepository.updateAssessmentReview(contractId, {
+      reviewStatus: parsed.reviewStatus,
+      verifiedRates: parsed.verifiedRates,
+      verifiedRules: parsed.verifiedRules,
+      approvedContract: parsed.approvedContract,
+      reviewerNotes: parsed.reviewerNotes ?? null,
+      reviewedByUserId: user.id,
+    });
+    if (!updated) {
+      throw new Error("Save a negotiated-rate calculation before recording reviewer sign-off.");
+    }
+    return { assessment: updated };
   },
 };
