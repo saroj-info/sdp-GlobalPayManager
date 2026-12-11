@@ -30,7 +30,12 @@ import {
   type AuAwardDetailsResponse,
 } from "@/components/contracts/AuAwardSelectorSection";
 import {
+  NegotiatedRateWizardDialog,
+  type WizardNrcCheckResult,
+} from "@/components/contracts/NegotiatedRateWizardDialog";
+import {
   AU_SET_OFF_ENTITLEMENTS,
+  DEFAULT_NRC_MULTIPLIERS,
   buildScaledAwardRateLines,
   isAuEmployeeContract,
   normalizeEnteredRate,
@@ -339,6 +344,8 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
   const [formData, setFormData] = useState(getInitialFormData);
   const [auAwardDetails, setAuAwardDetails] = useState<AuAwardDetailsResponse | null>(null);
   const [auMultiBaseInput, setAuMultiBaseInput] = useState("");
+  const [wizardNrcOpen, setWizardNrcOpen] = useState(false);
+  const [wizardNrcCheck, setWizardNrcCheck] = useState<WizardNrcCheckResult | null>(null);
 
   const isAuEmployee = isAuEmployeeContract(formData.countryId, formData.employmentType);
   const isSdpAdmin =
@@ -836,6 +843,32 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
         const validLines = projectRateLines.filter((l: any) => l.projectName && l.rate && l.rateType);
         if (validLines.length > 0) {
           await apiRequest('POST', `/api/contracts/${contractId}/rate-lines/replace`, { lines: validLines });
+        }
+      }
+      // Save pre-engagement Negotiated Rate check snapshot if completed in Step 4
+      if (contractId && isAuEmployee && formData.auRateMode === 'negotiated_flat_rate' && wizardNrcCheck) {
+        try {
+          await apiRequest('PUT', `/api/contracts/${contractId}/negotiated-rate-assessment`, {
+            payCycle: wizardNrcCheck.payCycle,
+            enteredFlatRate: wizardNrcCheck.enteredFlatRate,
+            rateStatutoryBasis: wizardNrcCheck.rateStatutoryBasis,
+            statutoryRatePct: wizardNrcCheck.statutoryRatePct,
+            awardBaseHourlyRate: wizardNrcCheck.awardBaseHourlyRate,
+            casualLoadingPct: wizardNrcCheck.casualLoadingPct,
+            allowancePerHour: 0,
+            workState: formData.auWorkState || null,
+            coveredEntitlements: formData.auCoveredEntitlements || [],
+            clauseReferences: '',
+            ordinaryDailyLimit: wizardNrcCheck.ordinaryDailyLimit,
+            otFirstHours: wizardNrcCheck.otFirstHours,
+            multipliers: DEFAULT_NRC_MULTIPLIERS,
+            shiftStartAfternoon: 12,
+            shiftStartNight: 18,
+            includeShiftPremium: false,
+            rosterShifts: wizardNrcCheck.shifts,
+          });
+        } catch (nrcErr) {
+          console.error('Failed to persist Step 4 negotiated rate check snapshot:', nrcErr);
         }
       }
       // Save purchase orders if any
@@ -2714,28 +2747,6 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   )}
                 </div>
 
-                {/* Australian Modern Award / EBA & Work State — right beside Role Title */}
-                {isAuEmployee && (
-                  <AuAwardSelectorSection
-                    auAwardCode={formData.auAwardCode}
-                    auAwardFy={formData.auAwardFy}
-                    auClassificationId={formData.auClassificationId}
-                    auClassificationName={formData.auClassificationName}
-                    auWorkState={formData.auWorkState}
-                    auRateMode={formData.auRateMode}
-                    employmentType={formData.employmentType}
-                    autoStateSource={auAutoStateSource}
-                    isSdpAdmin={isSdpAdmin}
-                    onDetailsLoaded={setAuAwardDetails}
-                    onChange={(patch) =>
-                      setFormData((prev) => ({
-                        ...prev,
-                        ...patch,
-                      }))
-                    }
-                  />
-                )}
-
                 {/* Role Description */}
                 <div>
                   <Label htmlFor="roleDescription" className="flex items-center gap-2">
@@ -2930,6 +2941,45 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   )}
                 </div>
               </div>
+
+              {/* Australian Modern Award / EBA & Work State — placed right above Pay Structure */}
+              {isAuEmployee && (
+                <AuAwardSelectorSection
+                  auAwardCode={formData.auAwardCode}
+                  auAwardFy={formData.auAwardFy}
+                  auClassificationId={formData.auClassificationId}
+                  auClassificationName={formData.auClassificationName}
+                  auWorkState={formData.auWorkState}
+                  auRateMode={formData.auRateMode}
+                  employmentType={formData.employmentType}
+                  autoStateSource={auAutoStateSource}
+                  isSdpAdmin={isSdpAdmin}
+                  onDetailsLoaded={setAuAwardDetails}
+                  onChange={(patch) => {
+                    setFormData((prev) => {
+                      const next = { ...prev, ...patch };
+                      // Ensure Pay Mode is hourly when an Award/EBA rate arrangement is selected
+                      if (patch.rateStructure && prev.rateType === 'annual') {
+                        next.rateType = 'hourly';
+                      }
+                      return next;
+                    });
+                    if (patch.rateStructure === 'multiple' && projectRateLines.length === 0) {
+                      setProjectRateLines([
+                        {
+                          projectName: 'Standard Rate',
+                          projectCode: '',
+                          rateType: formData.rateType === 'daily' ? 'daily' : 'hourly',
+                          rate: formData.rate || '',
+                          clientRate: '',
+                          currency: formData.currency || 'AUD',
+                          isDefault: true,
+                        },
+                      ]);
+                    }
+                  }}
+                />
+              )}
 
               {/* Pay Rate Structure */}
               <Card className="bg-secondary-50 border border-secondary-200">
@@ -3237,10 +3287,74 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                             </div>
                           </div>
 
-                          {/* Negotiated Flat Rate: explicitly identified set-off entitlements */}
+                          {/* Negotiated Flat Rate: work pattern check trigger + explicitly identified set-off entitlements */}
                           {isAuEmployee && formData.auAwardCode && formData.auRateMode === 'negotiated_flat_rate' && (
-                            <div className="pt-2.5 border-t border-secondary-100 space-y-2">
-                              <Label className="text-xs font-semibold text-secondary-800">
+                            <div className="pt-2.5 border-t border-secondary-100 space-y-3">
+                              {/* Work Pattern Rate Check CTA + Reminder / Result Summary */}
+                              <div
+                                className={`p-3 rounded-lg border space-y-2 ${
+                                  wizardNrcCheck
+                                    ? wizardNrcCheck.calc.shortfall > 0
+                                      ? 'bg-red-50 border-red-200'
+                                      : 'bg-blue-50 border-blue-200'
+                                    : 'bg-amber-50/70 border-amber-200'
+                                }`}
+                              >
+                                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                  <div className="text-xs">
+                                    {wizardNrcCheck ? (
+                                      wizardNrcCheck.calc.shortfall > 0 ? (
+                                        <span className="text-red-900">
+                                          <strong>Modelled shortfall of AUD {wizardNrcCheck.calc.shortfall.toFixed(2)}</strong>{' '}
+                                          ({wizardNrcCheck.payCycle}, {wizardNrcCheck.calc.totalHours.toFixed(1)} hrs vs AUD{' '}
+                                          {wizardNrcCheck.calc.awardTotal.toFixed(2)} award min). You can still save for review.
+                                        </span>
+                                      ) : (
+                                        <span className="text-blue-950">
+                                          <strong>Covers modelled {wizardNrcCheck.payCycle.toLowerCase()} pattern</strong>{' '}
+                                          ({wizardNrcCheck.calc.totalHours.toFixed(1)} hrs · headroom AUD{' '}
+                                          {wizardNrcCheck.calc.difference.toFixed(2)}) — subject to authorised review.
+                                        </span>
+                                      )
+                                    ) : (
+                                      <span className="text-amber-950">
+                                        <strong>Recommended:</strong> Test whether this negotiated hourly rate covers the worker&apos;s expected pay cycle and shift pattern.
+                                      </span>
+                                    )}
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant={wizardNrcCheck ? 'outline' : 'default'}
+                                    className="h-8 text-xs shrink-0"
+                                    disabled={!formData.rate || parseFloat(formData.rate) <= 0}
+                                    onClick={() => setWizardNrcOpen(true)}
+                                    data-testid="button-open-wizard-nrc-dialog"
+                                  >
+                                    {wizardNrcCheck ? 'Re-check Work Pattern' : 'Check Against Work Pattern'}
+                                  </Button>
+                                </div>
+                              </div>
+
+                              <NegotiatedRateWizardDialog
+                                open={wizardNrcOpen}
+                                onOpenChange={setWizardNrcOpen}
+                                awardCode={formData.auAwardCode}
+                                classificationName={formData.auClassificationName}
+                                workState={formData.auWorkState}
+                                employmentType={formData.employmentType}
+                                enteredFlatRate={parseFloat(formData.rate || '0') || 0}
+                                rateStatutoryBasis={formData.rateStatutoryBasis || 'exclusive'}
+                                statutoryRatePct={statutoryRetirementInfo.pct}
+                                awardBaseHourlyRate={parseFloat(formData.auAwardMinHourlyRate || '0') || 0}
+                                defaultPayCycle={
+                                  formData.timesheetFrequency === 'fortnightly' ? 'Fortnightly' : 'Weekly'
+                                }
+                                initialCheck={wizardNrcCheck}
+                                onConfirm={(res) => setWizardNrcCheck(res)}
+                              />
+
+                              <Label className="text-xs font-semibold text-secondary-800 block">
                                 Identified Monetary Entitlements Intended for Contractual Set-Off
                               </Label>
                               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
@@ -3262,9 +3376,6 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                   </label>
                                 ))}
                               </div>
-                              <p className="text-[11px] text-muted-foreground">
-                                After saving the contract, open its detail view to run the Negotiated Rate Compliance Checker and generate the Engagement Schedule Special Conditions draft.
-                              </p>
                             </div>
                           )}
 
@@ -3308,8 +3419,11 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 p-2.5 rounded-md bg-blue-50 border border-blue-200">
                               <div className="flex-1 space-y-1">
                                 <Label className="text-xs font-semibold text-blue-900">
-                                  Agreed Reference Rate for {formData.auAwardCode} Multipliers ($/hr)
+                                  Base Hourly Rate (for penalty rates)
                                 </Label>
+                                <p className="text-[11px] text-blue-800/80">
+                                  Enter your agreed hourly rate (or leave blank to use the award minimum), then click Auto-populate.
+                                </p>
                                 <Input
                                   type="number"
                                   step="0.01"

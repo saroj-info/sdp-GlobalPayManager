@@ -4,12 +4,21 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { AU_JURISDICTIONS } from "@shared/auAwards";
 import { extractAuStateFromAddress, type AuRateMode } from "@shared/auRateCalculation";
-import { AlertTriangle, CheckCircle2, RefreshCw, Scale } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronsUpDown,
+  RefreshCw,
+  Scale,
+  Search,
+} from "lucide-react";
 
 export interface AuAwardListItem {
   code: string;
@@ -66,6 +75,7 @@ interface Props {
     auRateMode?: AuRateMode;
     auAwardMinHourlyRate?: string;
     rateStructure?: string;
+    rateType?: string;
   }) => void;
   onDetailsLoaded?: (details: AuAwardDetailsResponse | null) => void;
 }
@@ -89,6 +99,7 @@ export function AuAwardSelectorSection({
   onDetailsLoaded,
 }: Props) {
   const { toast } = useToast();
+  const [awardPickerOpen, setAwardPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [userTouchedState, setUserTouchedState] = useState(false);
 
@@ -107,21 +118,30 @@ export function AuAwardSelectorSection({
     staleTime: 60_000,
   });
 
+  const allAwards = awardsPayload?.awards ?? [];
+
   const filteredAwards = useMemo(() => {
-    const list = awardsPayload?.awards ?? [];
-    if (!search.trim()) return list;
     const q = search.trim().toLowerCase();
-    return list.filter(
-      (a) =>
-        a.code.toLowerCase().includes(q) ||
-        a.name.toLowerCase().includes(q) ||
-        (a.ebaEmployerName || "").toLowerCase().includes(q),
-    );
-  }, [awardsPayload?.awards, search]);
+    const list = q
+      ? allAwards.filter(
+          (a) =>
+            a.code.toLowerCase().includes(q) ||
+            a.name.toLowerCase().includes(q) ||
+            (a.ebaEmployerName || "").toLowerCase().includes(q),
+        )
+      : allAwards;
+    // Show synced awards & EBAs first so the most-used ones are immediately visible
+    return [...list].sort((a, b) => {
+      const aReady = a.instrumentType === "eba" || Boolean(a.lastSyncedAt) ? 0 : 1;
+      const bReady = b.instrumentType === "eba" || Boolean(b.lastSyncedAt) ? 0 : 1;
+      if (aReady !== bReady) return aReady - bReady;
+      return a.code.localeCompare(b.code);
+    });
+  }, [allAwards, search]);
 
   const selectedAward = useMemo(
-    () => (awardsPayload?.awards ?? []).find((a) => a.code === auAwardCode) ?? null,
-    [awardsPayload?.awards, auAwardCode],
+    () => allAwards.find((a) => a.code === auAwardCode) ?? null,
+    [allAwards, auAwardCode],
   );
 
   const isSelectedSynced =
@@ -182,6 +202,32 @@ export function AuAwardSelectorSection({
     : 0;
   const casualMinHourly = baseMinHourly > 0 ? baseMinHourly * 1.25 : 0;
 
+  const handleSelectAward = (award: AuAwardListItem | null) => {
+    setAwardPickerOpen(false);
+    setSearch("");
+    if (!award) {
+      onChange({
+        auAwardCode: "",
+        auAwardFy: "2026-27",
+        auClassificationId: "",
+        auClassificationName: "",
+        auAwardMinHourlyRate: "",
+      });
+      return;
+    }
+    const mode: AuRateMode =
+      auRateMode === "negotiated_flat_rate" ? "negotiated_flat_rate" : "standard_award";
+    onChange({
+      auAwardCode: award.code,
+      auAwardFy: award.latestSyncedFy || "2026-27",
+      auClassificationId: "",
+      auClassificationName: "",
+      auAwardMinHourlyRate: "",
+      auRateMode: mode,
+      rateStructure: mode === "negotiated_flat_rate" ? "single" : "multiple",
+    });
+  };
+
   return (
     <div className="p-4 rounded-xl border border-blue-200 bg-blue-50/40 space-y-4">
       <div className="flex items-center justify-between gap-2">
@@ -197,52 +243,111 @@ export function AuAwardSelectorSection({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Award / EBA Picker */}
+        {/* Single Searchable Award / EBA Combobox */}
         <div className="space-y-1.5 md:col-span-2">
           <Label>Modern Award or Enterprise Agreement (EBA)</Label>
-          <Input
-            placeholder="Filter awards/EBAs by code (e.g. MA000002), name, or employer..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="h-8 text-xs bg-white mb-1.5"
-          />
-          <Select
-            value={auAwardCode || "NONE"}
-            onValueChange={(val) => {
-              if (val === "NONE") {
-                onChange({
-                  auAwardCode: "",
-                  auAwardFy: "2026-27",
-                  auClassificationId: "",
-                  auClassificationName: "",
-                  auAwardMinHourlyRate: "",
-                });
-                return;
-              }
-              const picked = (awardsPayload?.awards ?? []).find((a) => a.code === val);
-              onChange({
-                auAwardCode: val,
-                auAwardFy: picked?.latestSyncedFy || "2026-27",
-                auClassificationId: "",
-                auClassificationName: "",
-                auAwardMinHourlyRate: "",
-              });
-            }}
-          >
-            <SelectTrigger className="bg-white" data-testid="select-contract-au-award">
-              <SelectValue placeholder="Select an Australian Modern Award or EBA..." />
-            </SelectTrigger>
-            <SelectContent className="max-h-72">
-              <SelectItem value="NONE">None / Award-free</SelectItem>
-              {filteredAwards.map((a) => (
-                <SelectItem key={a.code} value={a.code}>
-                  {a.instrumentType === "eba" ? "[EBA] " : ""}
-                  {a.code} — {a.name}
-                  {a.instrumentType === "modern_award" && !a.lastSyncedAt ? " (not synced)" : ""}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Popover open={awardPickerOpen} onOpenChange={setAwardPickerOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                role="combobox"
+                aria-expanded={awardPickerOpen}
+                className="w-full justify-between bg-white font-normal text-left h-10"
+                data-testid="select-contract-au-award"
+              >
+                <span className="truncate">
+                  {selectedAward ? (
+                    <>
+                      {selectedAward.instrumentType === "eba" ? "[EBA] " : ""}
+                      <span className="font-medium">{selectedAward.code}</span> — {selectedAward.name}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">
+                      Search and select a Modern Award or EBA (optional)...
+                    </span>
+                  )}
+                </span>
+                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              className="w-[var(--radix-popover-trigger-width)] p-0"
+              align="start"
+            >
+              <div className="flex items-center border-b px-2.5 py-2 gap-2">
+                <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+                <Input
+                  autoFocus
+                  placeholder="Type code (e.g. MA000002), award name, or EBA employer..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="h-7 border-0 p-0 text-xs shadow-none focus-visible:ring-0"
+                />
+                {search && (
+                  <span className="text-[11px] text-muted-foreground shrink-0">
+                    {filteredAwards.length} found
+                  </span>
+                )}
+              </div>
+              <div className="max-h-64 overflow-y-auto p-1">
+                <button
+                  type="button"
+                  onClick={() => handleSelectAward(null)}
+                  className={`w-full flex items-center gap-2 rounded-sm px-2 py-1.5 text-xs text-left hover:bg-accent ${
+                    !auAwardCode ? "bg-accent/60 font-medium" : ""
+                  }`}
+                >
+                  <Check className={`h-3.5 w-3.5 shrink-0 ${!auAwardCode ? "opacity-100" : "opacity-0"}`} />
+                  <span>None / Award-free</span>
+                </button>
+                {filteredAwards.length === 0 ? (
+                  <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                    No matching awards or EBAs found.
+                  </div>
+                ) : (
+                  filteredAwards.map((a) => {
+                    const isSelected = a.code === auAwardCode;
+                    const isReady = a.instrumentType === "eba" || Boolean(a.lastSyncedAt);
+                    return (
+                      <button
+                        key={a.code}
+                        type="button"
+                        onClick={() => handleSelectAward(a)}
+                        className={`w-full flex items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-xs text-left hover:bg-accent ${
+                          isSelected ? "bg-accent/60 font-medium" : ""
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Check
+                            className={`h-3.5 w-3.5 shrink-0 ${isSelected ? "opacity-100" : "opacity-0"}`}
+                          />
+                          <span className="truncate">
+                            {a.instrumentType === "eba" && (
+                              <span className="text-purple-700 font-semibold mr-1">[EBA]</span>
+                            )}
+                            <span className="font-mono font-semibold">{a.code}</span> — {a.name}
+                          </span>
+                        </div>
+                        {isReady ? (
+                          <Badge
+                            variant="secondary"
+                            className="text-[10px] shrink-0 bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          >
+                            {a.instrumentType === "eba" ? "EBA" : "Synced"}
+                          </Badge>
+                        ) : (
+                          <span className="text-[10px] text-muted-foreground shrink-0">
+                            Not synced
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
 
           {selectedAward && selectedAward.instrumentType === "modern_award" && !isSelectedSynced && (
             <div className="flex items-center justify-between gap-2 p-2.5 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900 mt-1.5">
@@ -360,12 +465,14 @@ export function AuAwardSelectorSection({
                     ? "border-blue-600 bg-white ring-1 ring-blue-600"
                     : "border-gray-200 bg-white/70 hover:bg-white"
                 }`}
+                data-testid="button-au-mode-standard"
               >
                 <div className="text-xs font-semibold text-secondary-900">
-                  Standard Award / EBA Rates (Multiple Rates)
+                  Standard Award / EBA Rates
                 </div>
                 <div className="text-[11px] text-muted-foreground mt-0.5">
-                  Penalties, weekend, public holiday &amp; overtime rates paid separately using {isCasual ? "Casual" : "Full-time / Part-time"} multipliers.
+                  Auto-selects <strong>Multiple Rates / Penalty Rates</strong> below using{" "}
+                  {isCasual ? "Casual" : "Full-time / Part-time"} multipliers.
                 </div>
               </button>
 
@@ -382,12 +489,13 @@ export function AuAwardSelectorSection({
                     ? "border-blue-600 bg-white ring-1 ring-blue-600"
                     : "border-gray-200 bg-white/70 hover:bg-white"
                 }`}
+                data-testid="button-au-mode-negotiated"
               >
                 <div className="text-xs font-semibold text-secondary-900">
                   Negotiated Flat Rate (Contractual Set-Off)
                 </div>
                 <div className="text-[11px] text-muted-foreground mt-0.5">
-                  Single negotiated wage intended to satisfy explicitly identified entitlements, reconciled per pay period.
+                  Auto-selects <strong>Single Rate</strong> below for a flat wage reconciled per pay period.
                 </div>
               </button>
             </div>
