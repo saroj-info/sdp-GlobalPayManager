@@ -2981,6 +2981,34 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                 />
               )}
 
+              {/* Keep AU casual loading visible independently of internal/client billing selections */}
+              {isAuEmployee && formData.employmentType === 'casual' && (
+                <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+                  <Checkbox
+                    id="au-casual-loading-included"
+                    checked={Boolean(formData.casualLoadingIncluded)}
+                    onCheckedChange={(v) =>
+                      setFormData((prev) => ({
+                        ...prev,
+                        casualLoadingIncluded: Boolean(v),
+                      }))
+                    }
+                    data-testid="checkbox-casual-loading-included"
+                  />
+                  <div className="space-y-0.5">
+                    <Label
+                      htmlFor="au-casual-loading-included"
+                      className="cursor-pointer text-xs font-semibold text-secondary-800"
+                    >
+                      Entered worker rate already includes 25% casual loading
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      This setting applies to the worker&apos;s pay rate whether the work is internal or for a host client.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Pay Rate Structure */}
               <Card className="bg-secondary-50 border border-secondary-200">
                 <CardContent className="p-4 space-y-5">
@@ -3195,22 +3223,6 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                             </Select>
                           </div>
 
-                          {isAuEmployee && formData.employmentType === 'casual' && (
-                            <div className="pt-4 sm:pt-5">
-                              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                                <Checkbox
-                                  checked={Boolean(formData.casualLoadingIncluded)}
-                                  onCheckedChange={(v) =>
-                                    setFormData({ ...formData, casualLoadingIncluded: Boolean(v) })
-                                  }
-                                  data-testid="checkbox-casual-loading-included"
-                                />
-                                <span className="font-medium text-secondary-800">
-                                  Entered rate already includes 25% casual loading
-                                </span>
-                              </label>
-                            </div>
-                          )}
                         </div>
 
                         {/* Live Normalized Pay Breakdown & Award Minimum Check (hourly) */}
