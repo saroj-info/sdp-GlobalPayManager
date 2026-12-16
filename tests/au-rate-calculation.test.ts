@@ -6,6 +6,7 @@ import {
   DEFAULT_NRC_MULTIPLIERS,
   evaluateNegotiatedRateScenario,
   extractAuStateFromAddress,
+  findAwardClassification,
   normalizeEnteredRate,
   round2,
 } from "../shared/auRateCalculation";
@@ -173,4 +174,31 @@ test("evaluateNegotiatedRateScenario calculates weekday, weekend, public holiday
   });
   assert.match(draft, /NEGOTIATED FLAT RATE/);
   assert.match(draft, /does not constitute a statutory BOOT pass/);
+});
+
+test("findAwardClassification keeps the contract's classification after an award re-sync", () => {
+  const link = { id: "old-row-id", fixedId: 42, name: "Level 1" };
+  const rows = [
+    { id: "new-a", classification: "Level 1", classificationFixedId: 41 }, // same name, other stream
+    { id: "new-b", classification: "Level 1", classificationFixedId: 42 },
+    { id: "new-c", classification: "Level 2", classificationFixedId: 43 },
+  ];
+  // The row id is gone and the name alone would pick the wrong stream: the fixed id decides
+  assert.equal(findAwardClassification(rows, link)?.id, "new-b");
+  // A live row id always wins
+  assert.equal(findAwardClassification(rows, { ...link, id: "new-c" })?.id, "new-c");
+  // Several rows on one fixed id: the same-named one
+  const shared = [
+    { id: "s1", classification: "Level 1 - trainee", classificationFixedId: 42 },
+    { id: "s2", classification: "level 1 ", classificationFixedId: 42 },
+  ];
+  assert.equal(findAwardClassification(shared, link)?.id, "s2");
+});
+
+test("findAwardClassification handles EBA rows, name-only links and no match", () => {
+  const eba = [{ id: "eba-1", classification: "Operator", classificationFixedId: null }];
+  assert.equal(findAwardClassification(eba, { id: "eba-1", fixedId: null, name: "Operator" })?.id, "eba-1");
+  assert.equal(findAwardClassification(eba, { id: "gone", fixedId: null, name: "OPERATOR" })?.id, "eba-1");
+  assert.equal(findAwardClassification(eba, { id: "", fixedId: null, name: "" }), null);
+  assert.equal(findAwardClassification(undefined, { id: "eba-1" }), null);
 });

@@ -19,6 +19,8 @@ export const INTERPRETATION_STATUSES = [
   "incomplete_rules",
   "calculation_complete",
   "approved",
+  // The engine threw for an approved timesheet; the row holds the invoice until someone re-runs it.
+  "failed",
 ] as const;
 export type InterpretationStatus = (typeof INTERPRETATION_STATUSES)[number];
 
@@ -150,7 +152,6 @@ export const timesheetInterpretationLines = pgTable(
   },
   (table) => [
     index("idx_timesheet_interp_lines_interp").on(table.interpretationId),
-    index("idx_timesheet_interp_lines_date").on(table.workDate),
   ],
 );
 
@@ -232,7 +233,6 @@ export const payInterpretationRules = pgTable(
       table.instrumentCode,
       table.employmentBasis,
     ),
-    index("idx_pay_interp_rules_instrument").on(table.countryCode, table.instrumentCode),
   ],
 );
 

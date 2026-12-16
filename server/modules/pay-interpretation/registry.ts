@@ -8,6 +8,7 @@
  */
 
 import type { PayInterpretationEngineResult } from "../../../shared/payInterpretationEngine";
+import { isPayInterpretationEnabled } from "../../featureFlags";
 
 export interface PayInterpreterPlugin {
   countryCode: string; // Uppercase ISO2, e.g. 'AU', 'NZ', 'UK'
@@ -38,7 +39,9 @@ export function getInterpreterForCountry(countryCode?: string | null): PayInterp
   return registry.get(String(countryCode).trim().toUpperCase()) ?? null;
 }
 
+/** `null` while the feature flag is off: every contract then invoices on approval as before. */
 export function getInterpreterForContract(contract: any): PayInterpreterPlugin | null {
+  if (!isPayInterpretationEnabled()) return null;
   if (!contract) return null;
   const plugin = getInterpreterForCountry(contract.countryId);
   if (!plugin) return null;

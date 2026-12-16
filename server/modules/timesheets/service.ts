@@ -8,6 +8,7 @@ import {
   doesContractRequireInterpretation,
   payInterpretationRepository,
 } from "../pay-interpretation";
+import { isPayInterpretationEnabled } from "../../featureFlags";
 
 /**
  * For business users we mark each row as `isProvided` (worker provided to this business
@@ -60,15 +61,23 @@ export async function listTimesheets(user: AuthUser, query: TimesheetListQuery):
   let items = tagProvidedFlag(scope, raw.items);
   items = await Promise.all(items.map(attachContractMeta));
 
-  // Batch-attach pay interpretation status badges (single query, country-agnostic)
-  const interpMap = await payInterpretationRepository.getSummariesByTimesheetIds(
-    items.map((t: any) => t.id),
-  );
-  items = items.map((t: any) => ({
-    ...t,
-    requiresInterpretation: doesContractRequireInterpretation(t.contract),
-    interpretation: interpMap.get(t.id) ?? null,
-  }));
+  // Pay interpretation badges, only while the feature is on. A failure here (for example
+  // the table not pushed yet) must never break the timesheet list.
+  if (isPayInterpretationEnabled()) {
+    let interpMap = new Map<string, unknown>();
+    try {
+      interpMap = await payInterpretationRepository.getSummariesByTimesheetIds(
+        items.map((t: any) => t.id),
+      );
+    } catch (err: any) {
+      console.error("[timesheets] pay interpretation badges skipped:", err?.message);
+    }
+    items = items.map((t: any) => ({
+      ...t,
+      requiresInterpretation: doesContractRequireInterpretation(t.contract),
+      interpretation: interpMap.get(t.id) ?? null,
+    }));
+  }
 
   return {
     ok: true,

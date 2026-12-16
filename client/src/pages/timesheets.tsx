@@ -259,6 +259,9 @@ export default function Timesheets() {
   const queryClient = useQueryClient();
 
   const isWorker = (user as any)?.userType === 'worker';
+  // Pay interpretation is behind `AU_PAY_INTERPRETATION_ENABLED`.
+  const showInterpretation =
+    !isWorker && (user as any)?.featureFlags?.payInterpretationEnabled === true;
 
   const { data: interpBadgeData } = useQuery<any>({
     queryKey: ['/api/pay-interpretations', 'badge-summary'],
@@ -266,7 +269,7 @@ export default function Timesheets() {
       const res = await apiRequest('GET', '/api/pay-interpretations?page=1&pageSize=1');
       return res.json();
     },
-    enabled: !isWorker,
+    enabled: showInterpretation,
   });
   const awaitingInterpretationCount: number = interpBadgeData?.kpis?.awaitingReview ?? 0;
   const isSDP = (user as any)?.userType === 'sdp_internal';
@@ -1610,7 +1613,7 @@ export default function Timesheets() {
                 <Plus className="h-4 w-4" />New Timesheet
               </Button>
             )}
-            {!isWorker && (
+            {showInterpretation && (
               <div className="inline-flex rounded-lg border bg-white p-1 shadow-sm">
                 <Button
                   type="button"
@@ -1668,7 +1671,7 @@ export default function Timesheets() {
           )}
         </div>
 
-        {!isWorker && activeSection === 'interpretation' ? (
+        {showInterpretation && activeSection === 'interpretation' ? (
           <PayInterpretationQueueTab />
         ) : (
         <>

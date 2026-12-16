@@ -101,7 +101,6 @@ export const fwcClassifications = pgTable(
   },
   (table) => [
     index("idx_fwc_classifications_award_fy").on(table.awardCode, table.financialYear),
-    index("idx_fwc_classifications_base_rate_id").on(table.awardCode, table.basePayRateId),
   ],
 );
 
@@ -139,8 +138,7 @@ export const fwcPenalties = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    index("idx_fwc_penalties_award_fy").on(table.awardCode, table.financialYear),
-    index("idx_fwc_penalties_base_rate_id").on(table.awardCode, table.basePayRateId),
+    // Also serves award + year lookups (leading columns).
     index("idx_fwc_penalties_emp_basis").on(
       table.awardCode,
       table.financialYear,
@@ -229,11 +227,6 @@ export const publicHolidays = pgTable(
       table.jurisdiction,
       table.holidayDate,
       table.name,
-    ),
-    index("idx_public_holidays_lookup").on(
-      table.countryCode,
-      table.jurisdiction,
-      table.holidayDate,
     ),
   ],
 );
@@ -361,7 +354,8 @@ export const contractNegotiatedRateAssessments = pgTable(
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => [
-    index("idx_contract_nrc_contract").on(table.contractId),
+    // One assessment per contract: `upsertAssessment` relies on it.
+    uniqueIndex("uq_contract_nrc_contract").on(table.contractId),
     index("idx_contract_nrc_status").on(table.reviewStatus),
   ],
 );

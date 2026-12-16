@@ -5,7 +5,7 @@
  * holidays from PostgreSQL and delegates calculation to the shared pure engine.
  */
 
-import { isAuEmployeeContract } from "../../../shared/auRateCalculation";
+import { findAwardClassification, isAuEmployeeContract } from "../../../shared/auRateCalculation";
 import {
   interpretAuTimesheet,
   type InterpretationShiftInput,
@@ -45,9 +45,10 @@ export const auPayInterpreterPlugin: PayInterpreterPlugin = {
     if (!contract) return false;
     if (!isAuEmployeeContract(contract.countryId, contract.employmentType)) return false;
     if (!contract.auAwardCode) return false;
-    // Salary contracts are handled via payroll rather than hourly timesheet interpretation
-    if (String(contract.rateType || "hourly").toLowerCase() === "annual") return false;
-    return true;
+    // The engine reads `contract.rate` as an hourly rate and timesheet entries as hours.
+    // Salary contracts go through payroll; daily-rate contracts (entries in `daysWorked`)
+    // would be misread, so both take the normal approval path.
+    return String(contract.rateType || "hourly").toLowerCase() === "hourly";
   },
 
   async interpret({ contract, timesheet, entries }): Promise<PayInterpretationEngineResult> {
@@ -62,17 +63,11 @@ export const auPayInterpreterPlugin: PayInterpreterPlugin = {
     const penalties = awardDetail?.penalties || [];
 
     // Resolve matching classification to get basePayRateId and award base hourly rate
-    const matchedCls =
-      (contract.auClassificationId
-        ? classifications.find((c) => c.id === contract.auClassificationId)
-        : null) ||
-      (contract.auClassificationName
-        ? classifications.find(
-            (c) =>
-              c.classification.toLowerCase() ===
-              String(contract.auClassificationName).trim().toLowerCase(),
-          )
-        : null);
+    const matchedCls = findAwardClassification(classifications, {
+      id: contract.auClassificationId,
+      fixedId: contract.auClassificationFixedId,
+      name: contract.auClassificationName,
+    });
 
     const awardBaseHourlyRate =
       Number(contract.auAwardMinHourlyRate) ||

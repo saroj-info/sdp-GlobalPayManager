@@ -66,6 +66,33 @@ export function extractAuStateFromAddress(text?: string | null): AuJurisdiction 
   return "";
 }
 
+/**
+ * Find the classification a contract points at among an award's rows for one year.
+ *
+ * Re-syncing an award deletes and re-inserts its rows, so the stored row id goes stale; the
+ * FWC fixed id survives. EBA rows have no fixed id but are never re-synced. Order: row id,
+ * fixed id (the same-named row when several share it), then name.
+ */
+export function findAwardClassification<
+  T extends { id: string; classification: string; classificationFixedId?: number | null },
+>(
+  rows: readonly T[] | null | undefined,
+  link: { id?: string | null; fixedId?: number | null; name?: string | null },
+): T | null {
+  const list = rows ?? [];
+  const byId = link.id ? list.find((r) => r.id === link.id) : undefined;
+  if (byId) return byId;
+
+  const name = String(link.name ?? "").trim().toLowerCase();
+  const sameName = (r: T) => name !== "" && r.classification.trim().toLowerCase() === name;
+
+  if (link.fixedId !== null && link.fixedId !== undefined) {
+    const matches = list.filter((r) => r.classificationFixedId === link.fixedId);
+    if (matches.length > 0) return matches.find(sameName) ?? matches[0];
+  }
+  return list.find(sameName) ?? null;
+}
+
 export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
 }

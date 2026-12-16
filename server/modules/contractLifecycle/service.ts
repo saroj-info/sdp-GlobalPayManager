@@ -105,7 +105,7 @@ const COPIED_COLUMNS = [
   "requiresTimesheet", "timesheetFrequency", "timesheetApproverRole", "timesheetCalculationMethod",
   "paymentScheduleType", "paymentDay", "paymentDaysAfterPeriod", "paymentHolidayRule", "noticePeriodDays",
   "rateStructure", "rateStatutoryBasis", "casualLoadingIncluded",
-  "auAwardCode", "auAwardFy", "auClassificationId", "auClassificationName",
+  "auAwardCode", "auAwardFy", "auClassificationId", "auClassificationFixedId", "auClassificationName",
   "auWorkState", "auRateMode", "auAwardMinHourlyRate", "auCoveredEntitlements",
   "isForClient", "clientName", "clientAddress", "clientCity", "clientCountry", "clientContactEmail", "clientContactPhone",
   "thirdPartyBusinessId", "sdpEntityId",

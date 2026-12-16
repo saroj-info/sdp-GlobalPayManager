@@ -142,6 +142,13 @@ export function InterpretationStatusBadge({
       </Badge>
     );
   }
+  if (status === "failed") {
+    return (
+      <Badge className="bg-red-100 text-red-800 border border-red-200 hover:bg-red-100">
+        Did Not Run · Re-run
+      </Badge>
+    );
+  }
   if (status === "incomplete_rules") {
     return (
       <Badge className="bg-amber-100 text-amber-800 border border-amber-200 hover:bg-amber-100">

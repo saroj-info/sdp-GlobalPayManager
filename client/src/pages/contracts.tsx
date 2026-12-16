@@ -2627,7 +2627,8 @@ export default function ContractsPage() {
               )}
 
               {/* Australian Modern Award / EBA & Negotiated Rate Compliance Checker */}
-              {(user as any)?.userType !== 'worker' &&
+              {(user as any)?.featureFlags?.auAwardsEnabled === true &&
+                (user as any)?.userType !== 'worker' &&
                 (selectedContract as any)?.viewerRole !== 'host_client' &&
                 String(selectedContract.countryId || '').toLowerCase() === 'au' && (
                   <NegotiatedRateCheckerPanel

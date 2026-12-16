@@ -41,8 +41,9 @@ import { registerQuotesRoutes, quotesService, provisionQuoteWorkerLogin } from "
 import { registerBusinessEntitiesRoutes, businessEntitiesService } from "./modules/businessEntities";
 import { registerFxRoutes } from "./modules/fx";
 import { registerCountryCostsRoutes } from "./modules/countryCosts";
-import { registerAuAwardsRoutes } from "./modules/auAwards";
+import { auAwardsService, registerAuAwardsRoutes } from "./modules/auAwards";
 import { registerPayInterpretationRoutes } from "./modules/pay-interpretation";
+import { isAuAwardsEnabled, isPayInterpretationEnabled } from "./featureFlags";
 
 // Simple in-memory rate limiting for login attempts
 const loginAttempts = new Map<string, { count: number; lastAttempt: Date; lockedUntil?: Date }>();
@@ -317,7 +318,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json({
           ...userData,
           ...businessContext,
-          featureFlags: { aiContractDraftEnabled: isAiEnabled(), aiSearchEnabled: isAiSearchEnabled(), aiCountryIntelEnabled: isAiCountryIntelEnabled(), aiRoleSuggestEnabled: isAiRoleSuggestEnabled() },
+          featureFlags: { aiContractDraftEnabled: isAiEnabled(), aiSearchEnabled: isAiSearchEnabled(), aiCountryIntelEnabled: isAiCountryIntelEnabled(), aiRoleSuggestEnabled: isAiRoleSuggestEnabled(), auAwardsEnabled: isAuAwardsEnabled(), payInterpretationEnabled: isPayInterpretationEnabled() },
         });
       }
     }
@@ -342,7 +343,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       return res.json({
         ...userData,
         ...businessContext,
-        featureFlags: { aiContractDraftEnabled: isAiEnabled(), aiSearchEnabled: isAiSearchEnabled(), aiCountryIntelEnabled: isAiCountryIntelEnabled(), aiRoleSuggestEnabled: isAiRoleSuggestEnabled() },
+        featureFlags: { aiContractDraftEnabled: isAiEnabled(), aiSearchEnabled: isAiSearchEnabled(), aiCountryIntelEnabled: isAiCountryIntelEnabled(), aiRoleSuggestEnabled: isAiRoleSuggestEnabled(), auAwardsEnabled: isAuAwardsEnabled(), payInterpretationEnabled: isPayInterpretationEnabled() },
       });
     }
     
@@ -5861,6 +5862,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(employerBlock.status).json(employerBlock.body);
       }
 
+      const awardBlock = await auAwardsService.checkAwardForContract((finalContractData as any).auAwardCode);
+      if (awardBlock) {
+        return res.status(awardBlock.status).json(awardBlock.body);
+      }
+
       // Last point with no writes (the role-title upsert below inserts a row):
       // a quote that cannot be converted refuses the whole request here.
       if (sourceQuoteId) {
@@ -6202,6 +6208,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       if (employerBlock) {
         return res.status(employerBlock.status).json(employerBlock.body);
+      }
+
+      const awardBlock = await auAwardsService.checkAwardForContract((data as any).auAwardCode);
+      if (awardBlock) {
+        return res.status(awardBlock.status).json(awardBlock.body);
       }
 
       // Remuneration lines are SDP-managed (the line routes are sdpOnly). A sent

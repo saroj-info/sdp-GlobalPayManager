@@ -127,6 +127,8 @@ export interface AuthUser extends Omit<User, 'country'> {
     aiSearchEnabled?: boolean;
     aiCountryIntelEnabled?: boolean;
     aiRoleSuggestEnabled?: boolean;
+    auAwardsEnabled?: boolean;
+    payInterpretationEnabled?: boolean;
   };
 }
 

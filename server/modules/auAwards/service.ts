@@ -91,7 +91,43 @@ function toDecimalString(v: number | string | null | undefined): string | null {
   return Number.isFinite(n) ? String(n) : null;
 }
 
+/** An award / EBA that contracts point at cannot be deleted (HTTP 409). */
+export class AwardInUseError extends Error {
+  readonly code = "AWARD_IN_USE";
+  constructor(awardCode: string, contractCount?: number) {
+    const who =
+      contractCount === undefined
+        ? "at least one contract"
+        : `${contractCount} contract${contractCount === 1 ? "" : "s"}`;
+    super(`"${awardCode}" is used by ${who}, so it cannot be deleted.`);
+    this.name = "AwardInUseError";
+  }
+}
+
+/** Postgres foreign-key violation; drizzle may wrap the driver error in `cause`. */
+function isForeignKeyViolation(err: any): boolean {
+  return err?.code === "23503" || err?.cause?.code === "23503";
+}
+
 export const auAwardsService = {
+  /**
+   * Contract save guard: an unknown award code answers 400 instead of a raw foreign-key error.
+   * `null` means the contract may be saved.
+   */
+  async checkAwardForContract(
+    awardCode: string | null | undefined,
+  ): Promise<{ status: number; body: { message: string; code: string } } | null> {
+    if (!awardCode) return null;
+    if (await auAwardsRepository.getAwardByCode(awardCode)) return null;
+    return {
+      status: 400,
+      body: {
+        message: `The award or enterprise agreement "${awardCode}" no longer exists. Please pick another one.`,
+        code: "INVALID_AWARD",
+      },
+    };
+  },
+
   async getSummary() {
     const stats = await auAwardsRepository.getSummary();
     return {
@@ -402,7 +438,15 @@ export const auAwardsService = {
     if (existing.instrumentType !== "eba") {
       throw new Error("Fair Work Modern Awards cannot be deleted.");
     }
-    await auAwardsRepository.deleteEba(code);
+    const inUse = await auAwardsRepository.countContractsUsingAward(code);
+    if (inUse > 0) throw new AwardInUseError(code, inUse);
+    try {
+      await auAwardsRepository.deleteEba(code);
+    } catch (err) {
+      // A contract was linked between the count and the delete
+      if (isForeignKeyViolation(err)) throw new AwardInUseError(code);
+      throw err;
+    }
     return { deleted: true };
   },
 

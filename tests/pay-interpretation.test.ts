@@ -143,15 +143,24 @@ test("interpretAuTimesheet flags incomplete_rules when no synced penalties exist
 
 test("country-agnostic registry gates only award-linked non-salary AU employees by default", () => {
   registerPayInterpreter(auPayInterpreterPlugin);
+  const awardCasualHourly = {
+    countryId: "AU",
+    employmentType: "casual",
+    rateType: "hourly",
+    auAwardCode: "MA000002",
+  };
 
+  // Switched off ("false"): nothing is gated, every timesheet invoices on approval as before
+  process.env.AU_PAY_INTERPRETATION_ENABLED = "false";
+  assert.equal(doesContractRequireInterpretation(awardCasualHourly), false);
+
+  // On by default: no env var needed
+  delete process.env.AU_PAY_INTERPRETATION_ENABLED;
+  assert.equal(doesContractRequireInterpretation(awardCasualHourly), true);
+  // Daily-rate contracts are not interpreted (the engine reads rates and entries as hourly)
   assert.equal(
-    doesContractRequireInterpretation({
-      countryId: "AU",
-      employmentType: "casual",
-      rateType: "hourly",
-      auAwardCode: "MA000002",
-    }),
-    true,
+    doesContractRequireInterpretation({ ...awardCasualHourly, rateType: "daily" }),
+    false,
   );
   // AU contractor does NOT require award interpretation
   assert.equal(

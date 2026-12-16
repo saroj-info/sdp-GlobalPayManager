@@ -17,6 +17,8 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import type { QuoteCostLine, QuoteFeeLine, QuoteTotals } from "./quotes";
+// auAwards.ts imports this file back; only read it inside lazy `.references(() => …)` callbacks.
+import { fwcAwards } from "./auAwards";
 
 // Session storage table.
 // (IMPORTANT) This table is mandatory for Replit Auth, don't drop it.
@@ -586,9 +588,12 @@ export const contracts = pgTable("contracts", {
   totalPackageValue: decimal("total_package_value", { precision: 12, scale: 2 }), // For salary contracts: total CTC entered by business
 
   // Australian Modern Award / EBA linkage (Phase 2)
-  auAwardCode: varchar("au_award_code", { length: 32 }),
+  auAwardCode: varchar("au_award_code", { length: 32 }).references((): AnyPgColumn => fwcAwards.code),
   auAwardFy: varchar("au_award_fy", { length: 16 }),
+  // Row id in fwc_classifications. An award re-sync re-creates those rows with new ids, so this
+  // can go stale: always resolve through `findAwardClassification` (shared/auRateCalculation.ts).
   auClassificationId: varchar("au_classification_id"),
+  auClassificationFixedId: integer("au_classification_fixed_id"), // FWC's own id, survives a re-sync; null for EBAs
   auClassificationName: varchar("au_classification_name", { length: 300 }),
   auWorkState: varchar("au_work_state", { length: 16 }), // NSW | VIC | QLD | WA | SA | TAS | ACT | NT
   auRateMode: varchar("au_rate_mode", { length: 24 }), // 'standard_award' | 'negotiated_flat_rate'
@@ -2190,6 +2195,10 @@ export const insertContractSchema = createInsertSchema(contracts).omit({
     val === '' || val === null || val === undefined ? null : val
   ),
   employerType: z.enum(['sdp', 'business_entity']).optional(),
+  // FK to fwc_awards.code (stored upper-case). Missing stays undefined so a PUT keeps the stored code.
+  auAwardCode: z.string().max(32).nullish().transform((val) =>
+    val === undefined ? undefined : (val?.trim().toUpperCase() || null)
+  ),
   businessEntityId: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>
     val === '' || val === null || val === undefined ? null : val
   ),

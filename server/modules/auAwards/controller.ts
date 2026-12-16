@@ -24,7 +24,7 @@
  */
 import type { Express, RequestHandler } from "express";
 import { ZodError } from "zod";
-import { auAwardsService } from "./service";
+import { auAwardsService, AwardInUseError } from "./service";
 import { auAwardsRepository } from "./repository";
 
 function authUser(req: any) {
@@ -42,6 +42,9 @@ function handleRouteError(res: any, label: string, err: any) {
       message: err.errors[0]?.message || "Invalid input",
       errors: err.errors,
     });
+  }
+  if (err instanceof AwardInUseError) {
+    return res.status(409).json({ message: err.message, code: err.code });
   }
   const msg = err?.message ?? String(err);
   const status =

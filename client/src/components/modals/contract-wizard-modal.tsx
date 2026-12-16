@@ -37,6 +37,7 @@ import {
   AU_SET_OFF_ENTITLEMENTS,
   DEFAULT_NRC_MULTIPLIERS,
   buildScaledAwardRateLines,
+  findAwardClassification,
   isAuEmployeeContract,
   normalizeEnteredRate,
   round2,
@@ -245,6 +246,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
         auAwardCode: (existingContract as any).auAwardCode || '',
         auAwardFy: (existingContract as any).auAwardFy || '2026-27',
         auClassificationId: (existingContract as any).auClassificationId || '',
+        auClassificationFixedId: ((existingContract as any).auClassificationFixedId ?? null) as number | null,
         auClassificationName: (existingContract as any).auClassificationName || '',
         auWorkState: (existingContract as any).auWorkState || '',
         auRateMode: (existingContract as any).auRateMode || 'standard_award',
@@ -321,6 +323,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       auAwardCode: '',
       auAwardFy: '2026-27',
       auClassificationId: '',
+      auClassificationFixedId: null as number | null,
       auClassificationName: '',
       auWorkState: '',
       auRateMode: 'standard_award' as string,
@@ -349,7 +352,9 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
   const [wizardNrcOpen, setWizardNrcOpen] = useState(false);
   const [wizardNrcCheck, setWizardNrcCheck] = useState<WizardNrcCheckResult | null>(null);
 
-  const isAuEmployee = isAuEmployeeContract(formData.countryId, formData.employmentType);
+  // Award linkage is behind `AU_AWARDS_ENABLED`; off = the wizard behaves as it did before.
+  const auAwardsEnabled = (user as any)?.featureFlags?.auAwardsEnabled === true;
+  const isAuEmployee = auAwardsEnabled && isAuEmployeeContract(formData.countryId, formData.employmentType);
   const isSdpAdmin =
     (user as any)?.sdpRole === "sdp_super_admin" || (user as any)?.sdpRole === "sdp_admin";
 
@@ -1199,11 +1204,14 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       customerBillingRate: effectiveCustomerBillingRate,
       rateStatutoryBasis: formData.rateStatutoryBasis || 'exclusive',
       casualLoadingIncluded: Boolean(formData.casualLoadingIncluded),
-      ...(isAuEmployee
+      // While the awards flag is off the form cannot change these, so send back what the
+      // contract already holds (the form is seeded from it) instead of clearing it.
+      ...(isAuEmployee || !auAwardsEnabled
         ? {
             auAwardCode: formData.auAwardCode || null,
             auAwardFy: formData.auAwardCode ? (formData.auAwardFy || '2026-27') : null,
             auClassificationId: formData.auClassificationId || null,
+            auClassificationFixedId: formData.auClassificationFixedId ?? null,
             auClassificationName: formData.auClassificationName || null,
             auWorkState: formData.auWorkState || null,
             auRateMode: formData.auAwardCode ? (formData.auRateMode || 'standard_award') : null,
@@ -1217,6 +1225,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
             auAwardCode: null,
             auAwardFy: null,
             auClassificationId: null,
+            auClassificationFixedId: null,
             auClassificationName: null,
             auWorkState: null,
             auRateMode: null,
@@ -2950,6 +2959,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   auAwardCode={formData.auAwardCode}
                   auAwardFy={formData.auAwardFy}
                   auClassificationId={formData.auClassificationId}
+                  auClassificationFixedId={formData.auClassificationFixedId}
                   auClassificationName={formData.auClassificationName}
                   auWorkState={formData.auWorkState}
                   auRateMode={formData.auRateMode}
@@ -3196,7 +3206,9 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                   {/* Hourly / Daily: Single Rate fields or Multiple Rate Lines table */}
                   {(formData.rateType === 'hourly' || formData.rateType === 'daily') && (
                     <div className="space-y-4">
-                      {/* Global Statutory Basis (Excl vs Incl Super / Pension) + AU Casual Loading */}
+                      {/* Statutory basis (excl vs incl super) + AU casual loading. Only the AU award
+                          engine reads these, so other contracts do not show them. */}
+                      {isAuEmployee && (
                       <div className="p-3 bg-slate-50 rounded-lg border border-secondary-200 space-y-2.5">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
                           <div>
@@ -3277,6 +3289,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                           );
                         })()}
                       </div>
+                      )}
 
                       {/* Single Rate: worker rate + optional client rate */}
                       {formData.rateStructure !== 'multiple' && (
@@ -3543,9 +3556,11 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                     isCasual: formData.employmentType === "casual",
                                     casualLoadingIncluded: Boolean(formData.casualLoadingIncluded),
                                   });
-                                  const cls = auAwardDetails.classifications.find(
-                                    (c) => c.id === formData.auClassificationId,
-                                  );
+                                  const cls = findAwardClassification(auAwardDetails.classifications, {
+                                    id: formData.auClassificationId,
+                                    fixedId: formData.auClassificationFixedId,
+                                    name: formData.auClassificationName,
+                                  });
                                   const generated = buildScaledAwardRateLines({
                                     baseOrdinaryRate: norm.baseOrdinaryRate,
                                     employmentType: formData.employmentType,

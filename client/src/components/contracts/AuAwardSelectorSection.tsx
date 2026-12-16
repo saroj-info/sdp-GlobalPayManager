@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { AU_JURISDICTIONS } from "@shared/auAwards";
-import { extractAuStateFromAddress, type AuRateMode } from "@shared/auRateCalculation";
+import { extractAuStateFromAddress, findAwardClassification, type AuRateMode } from "@shared/auRateCalculation";
 import {
   AlertTriangle,
   Check,
@@ -35,6 +35,7 @@ export interface AuAwardDetailsResponse {
   financialYear: string | null;
   classifications: Array<{
     id: string;
+    classificationFixedId: number | null;
     classification: string;
     parentClassificationName: string | null;
     basePayRateId: string | null;
@@ -59,6 +60,7 @@ interface Props {
   auAwardCode: string;
   auAwardFy: string;
   auClassificationId: string;
+  auClassificationFixedId: number | null;
   auClassificationName: string;
   auWorkState: string;
   auRateMode: string;
@@ -70,6 +72,7 @@ interface Props {
     auAwardCode?: string;
     auAwardFy?: string;
     auClassificationId?: string;
+    auClassificationFixedId?: number | null;
     auClassificationName?: string;
     auWorkState?: string;
     auRateMode?: AuRateMode;
@@ -90,6 +93,8 @@ export function AuAwardSelectorSection({
   auAwardCode,
   auAwardFy,
   auClassificationId,
+  auClassificationFixedId,
+  auClassificationName,
   auWorkState,
   auRateMode,
   employmentType,
@@ -192,8 +197,13 @@ export function AuAwardSelectorSection({
   });
 
   const selectedClassification = useMemo(
-    () => details?.classifications?.find((c) => c.id === auClassificationId) ?? null,
-    [details?.classifications, auClassificationId],
+    () =>
+      findAwardClassification(details?.classifications, {
+        id: auClassificationId,
+        fixedId: auClassificationFixedId,
+        name: auClassificationName,
+      }),
+    [details?.classifications, auClassificationId, auClassificationFixedId, auClassificationName],
   );
 
   const isCasual = employmentType === "casual";
@@ -210,6 +220,7 @@ export function AuAwardSelectorSection({
         auAwardCode: "",
         auAwardFy: "2026-27",
         auClassificationId: "",
+        auClassificationFixedId: null,
         auClassificationName: "",
         auAwardMinHourlyRate: "",
       });
@@ -221,6 +232,7 @@ export function AuAwardSelectorSection({
       auAwardCode: award.code,
       auAwardFy: award.latestSyncedFy || "2026-27",
       auClassificationId: "",
+      auClassificationFixedId: null,
       auClassificationName: "",
       auAwardMinHourlyRate: "",
       auRateMode: mode,
@@ -380,12 +392,13 @@ export function AuAwardSelectorSection({
         <div className="space-y-1.5">
           <Label>Award / EBA Classification</Label>
           <Select
-            value={auClassificationId || "NONE"}
+            value={selectedClassification?.id ?? "NONE"}
             disabled={!auAwardCode || !isSelectedSynced || detailsLoading}
             onValueChange={(val) => {
               if (val === "NONE") {
                 onChange({
                   auClassificationId: "",
+                  auClassificationFixedId: null,
                   auClassificationName: "",
                   auAwardMinHourlyRate: "",
                 });
@@ -394,6 +407,7 @@ export function AuAwardSelectorSection({
               const cls = details?.classifications?.find((c) => c.id === val);
               onChange({
                 auClassificationId: val,
+                auClassificationFixedId: cls?.classificationFixedId ?? null,
                 auClassificationName: cls?.classification ?? "",
                 auAwardMinHourlyRate: cls?.calculatedRate ?? "",
               });

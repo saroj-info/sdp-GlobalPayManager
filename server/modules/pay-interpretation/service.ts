@@ -17,25 +17,14 @@ import {
   getInterpreterForContract,
 } from "./registry";
 import { payInterpretationRepository } from "./repository";
+import { canAccessInterpretationBusiness, type InterpretationAccess } from "./authorize";
 
-export interface InterpretationAuthUser {
-  id: string;
-  userType: string;
-  sdpRole?: string | null;
-  businessId?: string | null;
+function assertBusinessAccess(access: InterpretationAccess, businessId: string): void {
+  if (!canAccessInterpretationBusiness(access, businessId)) throw new Error("Forbidden");
 }
 
-function isSdpStaff(user: InterpretationAuthUser): boolean {
-  return (
-    user.userType === "sdp" ||
-    user.userType === "admin" ||
-    Boolean(user.sdpRole)
-  );
-}
-
-function resolveBusinessScope(user: InterpretationAuthUser): string | undefined {
-  if (isSdpStaff(user)) return undefined;
-  return user.businessId || "__none__";
+function assertCanWrite(access: InterpretationAccess): void {
+  if (!access.canWrite) throw new Error("Forbidden");
 }
 
 function determineInitialInvoicingStatus(contract: any): InvoicingGateStatus {
@@ -116,14 +105,44 @@ export const payInterpretationService = {
     const plugin = getInterpreterForContract(contract);
     if (!plugin) return null;
 
+    // A confirmed interpretation is final: approving the same timesheet again must not
+    // reopen it (and release its invoices a second time).
+    const existing = await payInterpretationRepository.getByTimesheetId(timesheet.id);
+    if (
+      existing &&
+      (existing.interpretation.status === "approved" ||
+        existing.interpretation.invoicingStatus === "triggered")
+    ) {
+      console.log(`[pay-interpretation] timesheet=${timesheet.id} already confirmed, left as is`);
+      return existing;
+    }
+
     const fullTimesheet = await storage.getTimesheetById(timesheet.id);
     const entries = fullTimesheet?.entries || timesheet.entries || [];
 
-    const result = await plugin.interpret({
-      contract,
-      timesheet: fullTimesheet || timesheet,
-      entries,
-    });
+    let result;
+    try {
+      result = await plugin.interpret({
+        contract,
+        timesheet: fullTimesheet || timesheet,
+        entries,
+      });
+    } catch (err: any) {
+      // The invoice is on hold, so the timesheet must stay visible: store a `failed` row
+      // the reviewer can re-run from the queue.
+      console.error(
+        `[pay-interpretation] engine failed for timesheet=${timesheet.id}: ${err?.message}`,
+      );
+      await payInterpretationRepository.recordFailure({
+        timesheet: fullTimesheet || timesheet,
+        contract,
+        countryCode: plugin.countryCode,
+        engineKey: plugin.engineKey,
+        message: String(err?.message || "unknown error").slice(0, 500),
+        invoicingStatus: determineInitialInvoicingStatus(contract),
+      });
+      return null;
+    }
 
     const invoicingStatus = determineInitialInvoicingStatus(contract);
     const saved = await payInterpretationRepository.upsertFromEngine({
@@ -141,14 +160,12 @@ export const payInterpretationService = {
     return saved;
   },
 
-  async runForTimesheet(timesheetId: string, user: InterpretationAuthUser) {
+  async runForTimesheet(timesheetId: string, access: InterpretationAccess) {
+    assertCanWrite(access);
     const timesheet = await storage.getTimesheetById(timesheetId);
     if (!timesheet) throw new Error("Timesheet not found");
 
-    const businessScope = resolveBusinessScope(user);
-    if (businessScope && timesheet.businessId !== businessScope) {
-      throw new Error("You do not have access to this timesheet");
-    }
+    assertBusinessAccess(access, timesheet.businessId);
 
     const contract = await storage.getContractById(timesheet.contractId);
     if (!contract) throw new Error("Contract not found");
@@ -161,6 +178,9 @@ export const payInterpretationService = {
     }
 
     const existing = await payInterpretationRepository.getByTimesheetId(timesheetId);
+    if (existing?.interpretation?.status === "approved") {
+      throw new Error("This interpretation is already confirmed and can no longer be re-run.");
+    }
     const preserveTriggered = existing?.interpretation?.invoicingStatus === "triggered";
 
     const result = await plugin.interpret({
@@ -193,52 +213,47 @@ export const payInterpretationService = {
       page?: number;
       pageSize?: number;
     },
-    user: InterpretationAuthUser,
+    access: InterpretationAccess,
   ) {
-    const businessId = resolveBusinessScope(user);
     return payInterpretationRepository.listQueue({
       ...filters,
-      businessId,
+      businessIds: access.businessIds ?? undefined,
     });
   },
 
-  async getDetailById(id: string, user: InterpretationAuthUser) {
+  async getDetailById(id: string, access: InterpretationAccess) {
     const detail = await payInterpretationRepository.getByIdWithContext(id);
     if (!detail) return null;
-    const businessScope = resolveBusinessScope(user);
-    if (businessScope && detail.interpretation.businessId !== businessScope) {
-      throw new Error("Forbidden");
-    }
+    assertBusinessAccess(access, detail.interpretation.businessId);
     return detail;
   },
 
-  async getOrRunForTimesheet(timesheetId: string, user: InterpretationAuthUser) {
+  async getOrRunForTimesheet(timesheetId: string, access: InterpretationAccess) {
     const existing = await payInterpretationRepository.getByTimesheetId(timesheetId);
     if (existing) {
-      const businessScope = resolveBusinessScope(user);
-      if (businessScope && existing.interpretation.businessId !== businessScope) {
-        throw new Error("Forbidden");
-      }
+      assertBusinessAccess(access, existing.interpretation.businessId);
       return existing;
     }
-    return this.runForTimesheet(timesheetId, user);
+    // Nothing stored yet: only a reviewer may start a run.
+    return this.runForTimesheet(timesheetId, access);
   },
 
   async saveOverrides(
     interpretationId: string,
     rawInput: unknown,
-    user: InterpretationAuthUser,
+    access: InterpretationAccess,
   ) {
+    assertCanWrite(access);
     const parsed: UpdateInterpretationLinesInput = updateInterpretationLinesSchema.parse(rawInput);
     const detail = await payInterpretationRepository.getByIdWithContext(interpretationId);
     if (!detail) throw new Error("Interpretation not found");
 
-    const businessScope = resolveBusinessScope(user);
-    if (businessScope && detail.interpretation.businessId !== businessScope) {
-      throw new Error("Forbidden");
-    }
-    if (detail.interpretation.invoicingStatus === "triggered") {
-      throw new Error("Invoices have already been released for this timesheet; overrides are locked.");
+    assertBusinessAccess(access, detail.interpretation.businessId);
+    if (
+      detail.interpretation.invoicingStatus === "triggered" ||
+      detail.interpretation.status === "approved"
+    ) {
+      throw new Error("This interpretation is already confirmed; overrides are locked.");
     }
 
     const normalizedLines = parsed.lines.map((l) => {
@@ -297,7 +312,7 @@ export const payInterpretationService = {
 
     await payInterpretationRepository.saveManualOverrides({
       interpretationId,
-      userId: user.id,
+      userId: access.userId,
       overrideReason: parsed.overrideReason,
       lines: normalizedLines,
       totals: {
@@ -315,27 +330,43 @@ export const payInterpretationService = {
     return payInterpretationRepository.getByIdWithContext(interpretationId);
   },
 
-  async resetToEngine(interpretationId: string, user: InterpretationAuthUser) {
+  async resetToEngine(interpretationId: string, access: InterpretationAccess) {
     const detail = await payInterpretationRepository.getByIdWithContext(interpretationId);
     if (!detail) throw new Error("Interpretation not found");
+    assertBusinessAccess(access, detail.interpretation.businessId);
     if (detail.interpretation.invoicingStatus === "triggered") {
       throw new Error("Cannot reset an interpretation after invoices have been released.");
     }
-    return this.runForTimesheet(detail.interpretation.timesheetId, user);
+    return this.runForTimesheet(detail.interpretation.timesheetId, access);
   },
 
-  async confirmAndRelease(interpretationId: string, user: InterpretationAuthUser) {
+  async confirmAndRelease(interpretationId: string, access: InterpretationAccess) {
+    assertCanWrite(access);
     const detail = await payInterpretationRepository.getByIdWithContext(interpretationId);
     if (!detail) throw new Error("Interpretation not found");
-
-    const businessScope = resolveBusinessScope(user);
-    if (businessScope && detail.interpretation.businessId !== businessScope) {
-      throw new Error("Forbidden");
-    }
+    assertBusinessAccess(access, detail.interpretation.businessId);
 
     if (detail.timesheet.status !== "approved") {
       throw new Error("The underlying timesheet must be approved before confirming interpretation.");
     }
+    const previousStatus = detail.interpretation.status;
+    if (previousStatus === "approved") {
+      throw new Error("This interpretation is already confirmed.");
+    }
+    if (previousStatus === "failed") {
+      throw new Error("The pay interpretation did not run for this timesheet. Re-run it before confirming.");
+    }
+    // Unverified award rates or rules: a reviewer has to look at the lines and save them
+    // with a reason first (the same rule the bulk confirm applies).
+    if (previousStatus === "incomplete_rules" && !detail.interpretation.hasManualOverrides) {
+      throw new Error(
+        "The award rates or rules for this timesheet are not verified. Verify them and re-run, or review the pay lines and save them with a reason, before confirming.",
+      );
+    }
+
+    // The lock against a second click or a parallel bulk confirm.
+    const claimed = await payInterpretationRepository.claimForConfirmation(interpretationId, access.userId);
+    if (!claimed) throw new Error("This interpretation is already confirmed.");
 
     const contract = detail.contract;
     const timesheet = { ...detail.timesheet, entries: detail.entries };
@@ -388,12 +419,18 @@ export const payInterpretationService = {
         workerCostOverride = buildInvoiceLineItemsFromInterpretation(detail.lines, contract);
       }
 
-      await runAutoInvoiceForApproval({
-        contract,
-        timesheet,
-        userId: user.id,
-        workerCostOverride,
-      });
+      try {
+        await runAutoInvoiceForApproval({
+          contract,
+          timesheet,
+          userId: access.userId,
+          workerCostOverride,
+        });
+      } catch (err) {
+        // Nothing was released: hand the row back so the reviewer can try again.
+        await payInterpretationRepository.releaseConfirmation(interpretationId, previousStatus);
+        throw err;
+      }
       finalInvoicingStatus = "triggered";
       invoicedAt = new Date();
     } else if (finalInvoicingStatus === "held_pending_confirmation") {
@@ -402,7 +439,7 @@ export const payInterpretationService = {
 
     await payInterpretationRepository.markConfirmed({
       interpretationId,
-      userId: user.id,
+      userId: access.userId,
       invoicingStatus: finalInvoicingStatus,
       invoicedAt,
     });
@@ -410,14 +447,14 @@ export const payInterpretationService = {
     return payInterpretationRepository.getByIdWithContext(interpretationId);
   },
 
-  async bulkConfirmClean(interpretationIds: string[], user: InterpretationAuthUser) {
+  async bulkConfirmClean(interpretationIds: string[], access: InterpretationAccess) {
     const confirmed: string[] = [];
     const skipped: Array<{ id: string; reason: string }> = [];
 
     for (const id of interpretationIds) {
       try {
         const detail = await payInterpretationRepository.getByIdWithContext(id);
-        if (!detail) {
+        if (!detail || !canAccessInterpretationBusiness(access, detail.interpretation.businessId)) {
           skipped.push({ id, reason: "Not found" });
           continue;
         }
@@ -432,6 +469,10 @@ export const payInterpretationService = {
           });
           continue;
         }
+        if (detail.interpretation.status === "failed") {
+          skipped.push({ id, reason: "The interpretation did not run. Re-run it first" });
+          continue;
+        }
         if (detail.interpretation.status === "incomplete_rules") {
           skipped.push({
             id,
@@ -439,7 +480,7 @@ export const payInterpretationService = {
           });
           continue;
         }
-        await this.confirmAndRelease(id, user);
+        await this.confirmAndRelease(id, access);
         confirmed.push(id);
       } catch (err: any) {
         skipped.push({ id, reason: err?.message || "Failed to confirm" });
@@ -451,11 +492,10 @@ export const payInterpretationService = {
 
   async exportPayrollCsv(
     filters: { countryCode?: string },
-    user: InterpretationAuthUser,
+    access: InterpretationAccess,
   ): Promise<string> {
-    const businessId = resolveBusinessScope(user);
     const rows = await payInterpretationRepository.listConfirmedPayrollLines({
-      businessId,
+      businessIds: access.businessIds ?? undefined,
       countryCode: filters.countryCode,
     });
 

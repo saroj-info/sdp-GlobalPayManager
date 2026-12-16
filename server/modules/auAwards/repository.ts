@@ -203,6 +203,14 @@ export const auAwardsRepository = {
     return row ?? null;
   },
 
+  async countContractsUsingAward(code: string): Promise<number> {
+    const [row] = await db
+      .select({ c: sql<number>`count(*)::int` })
+      .from(contracts)
+      .where(eq(contracts.auAwardCode, code));
+    return row?.c ?? 0;
+  },
+
   async deleteEba(code: string): Promise<boolean> {
     const deleted = await db
       .delete(fwcAwards)
@@ -687,21 +695,17 @@ export const auAwardsRepository = {
     contractId: string,
     data: Omit<typeof contractNegotiatedRateAssessments.$inferInsert, "id" | "contractId" | "createdAt" | "updatedAt">,
   ): Promise<ContractNegotiatedRateAssessmentRow> {
-    const existing = await this.getLatestAssessment(contractId);
     const now = new Date();
-    if (existing) {
-      const [updated] = await db
-        .update(contractNegotiatedRateAssessments)
-        .set({ ...data, updatedAt: now })
-        .where(eq(contractNegotiatedRateAssessments.id, existing.id))
-        .returning();
-      return updated;
-    }
-    const [inserted] = await db
+    // One row per contract (unique index on contract_id), so two saves at once cannot add a second.
+    const [saved] = await db
       .insert(contractNegotiatedRateAssessments)
       .values({ ...data, contractId, updatedAt: now })
+      .onConflictDoUpdate({
+        target: contractNegotiatedRateAssessments.contractId,
+        set: { ...data, updatedAt: now },
+      })
       .returning();
-    return inserted;
+    return saved;
   },
 
   async updateAssessmentReview(
