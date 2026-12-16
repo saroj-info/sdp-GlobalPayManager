@@ -29,10 +29,12 @@ import { DataPagination } from "@/components/ui/data-pagination";
 import { ContractActionsMenu } from "@/components/contracts/contract-actions-menu";
 import { NegotiatedRateCheckerPanel } from "@/components/contracts/NegotiatedRateCheckerPanel";
 import { HostClientConfirmationDialog } from "@/components/modals/host-client-confirmation-dialog";
+import { RecordAcknowledgmentDialog } from "@/components/modals/record-acknowledgment-dialog";
 import { ContractRenewalDialog } from "@/components/modals/contract-renewal-dialog";
 import { ContractExtendDialog } from "@/components/modals/contract-extend-dialog";
 import { DeleteContractDialog } from "@/components/modals/delete-contract-dialog";
-import { canUseContractActions, HOST_CLIENT_CONFIRMATION_LABELS, type HostClientConfirmationStatus } from "@shared/contractLifecycle";
+import { canRecordAcknowledgment, canUseContractActions, HOST_CLIENT_CONFIRMATION_LABELS, SIGNED_ON_BEHALF, type HostClientConfirmationStatus } from "@shared/contractLifecycle";
+import { formatSummaryDate } from "@shared/contractSummary";
 import { EMPLOYER_TYPE_BADGE, EMPLOYER_TYPE_LABEL, normaliseEmployerType } from "@shared/employerEntity";
 
 interface ContractInstance {
@@ -1377,6 +1379,7 @@ export default function ContractsPage() {
   const [pendingOpenContractId, setPendingOpenContractId] = useState<string | null>(null);
   // "Delete Contract" (details footer / hidden quick-actions menu): the contract the confirm dialog is for.
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  const [acknowledgeTarget, setAcknowledgeTarget] = useState<any>(null);
   const [showContractDetails, setShowContractDetails] = useState(false);
   const [showContractDocument, setShowContractDocument] = useState(false);
   const [isEditingContract, setIsEditingContract] = useState(false);
@@ -2149,6 +2152,11 @@ export default function ContractsPage() {
         }}
       />
       <ContractExtendDialog open={activeAction === 'extend'} onOpenChange={closeQuickAction} contract={actionContract} />
+      <RecordAcknowledgmentDialog
+        open={!!acknowledgeTarget}
+        onOpenChange={(open) => { if (!open) setAcknowledgeTarget(null); }}
+        contract={acknowledgeTarget}
+      />
       <DeleteContractDialog
         open={!!deleteTarget}
         onOpenChange={(open) => { if (!open) setDeleteTarget(null); }}
@@ -2597,9 +2605,20 @@ export default function ContractsPage() {
                         <div><span className="text-xs text-muted-foreground">{getSigningVocabulary((selectedContract as any).signingMode).doneLabel}: </span><span className="font-medium">{new Date(selectedContract.signedAt).toLocaleString()}</span></div>
                       )}
                       {(selectedContract as any).signatureText && (
-                        <div><span className="text-xs text-muted-foreground">{getSigningVocabulary((selectedContract as any).signingMode).doneByLabel}: </span><span className="font-medium">{(selectedContract as any).signatureText}</span></div>
+                        <div><span className="text-xs text-muted-foreground">{(selectedContract as any).signedVia === SIGNED_ON_BEHALF ? "Acknowledged By" : getSigningVocabulary((selectedContract as any).signingMode).doneByLabel}: </span><span className="font-medium">{(selectedContract as any).signatureText}</span></div>
                       )}
-
+                      {(selectedContract as any).signedVia === SIGNED_ON_BEHALF && (
+                        <>
+                          <div data-testid="text-acknowledgment-recorded-by"><span className="text-xs text-muted-foreground">Recorded on behalf by: </span><span className="font-medium">{(selectedContract as any).signedOnBehalfByName || "SDP Global Pay"}</span></div>
+                          {(selectedContract as any).signedOnBehalfDate && (
+                            <div><span className="text-xs text-muted-foreground">Acknowledged outside the platform on: </span><span className="font-medium">{formatSummaryDate((selectedContract as any).signedOnBehalfDate)}</span></div>
+                          )}
+                          {/* The server leaves the note out for workers and host clients. */}
+                          {(selectedContract as any).signedOnBehalfNote && (
+                            <div className="col-span-2" data-testid="text-acknowledgment-note"><span className="text-xs text-muted-foreground">How it was confirmed: </span><span className="font-medium whitespace-pre-wrap">{(selectedContract as any).signedOnBehalfNote}</span></div>
+                          )}
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -2820,6 +2839,18 @@ export default function ContractsPage() {
                                 Refresh Document
                               </>
                             )}
+                          </Button>
+                        )}
+                        {canRecordAcknowledgment(user as any, selectedContract as any) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setAcknowledgeTarget(selectedContract)}
+                            title="Record the acknowledgment on behalf of the worker"
+                            data-testid="button-record-acknowledgment"
+                          >
+                            <CheckCircle className="mr-2 h-4 w-4" />
+                            Record Acknowledgment
                           </Button>
                         )}
                         {!isLocked && !isFullySigned && (

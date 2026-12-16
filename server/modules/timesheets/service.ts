@@ -1,5 +1,6 @@
 /** Orchestrator: authorize → fetch (paginated + counts) → enrich → tag. */
 
+import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
 import { resolveTimesheetListScope } from "./authorize";
 import { fetchTimesheetList } from "./repository";
@@ -60,6 +61,11 @@ export async function listTimesheets(user: AuthUser, query: TimesheetListQuery):
 
   let items = tagProvidedFlag(scope, raw.items);
   items = await Promise.all(items.map(attachContractMeta));
+  items = items.map((t: any) =>
+    t.contract && (user.userType === "worker" || t.isProvided)
+      ? { ...t, contract: withoutAcknowledgmentNote(t.contract) }
+      : t,
+  );
 
   // Pay interpretation badges, only while the feature is on. A failure here (for example
   // the table not pushed yet) must never break the timesheet list.

@@ -76,6 +76,8 @@ export const TRACKED_CONTRACT_FIELDS: Array<{ key: string; label: string }> = [
   { key: "hostClientReference",            label: "Host Client PO / SOW Reference" },
   { key: "hostClientConfirmationNote",     label: "Host Client Confirmation Note" },
   { key: "hostClientConfirmationDocument", label: "Host Client Confirmation File" },
+  // Pseudo-key too: "<name> on <day>", without the internal note (host clients read this log).
+  { key: "acknowledgmentRecorded",         label: "Acknowledgment Recorded on Behalf" },
 ];
 
 const TRACKED_KEYS = new Set(TRACKED_CONTRACT_FIELDS.map((f) => f.key));

@@ -1,7 +1,7 @@
 /**
  * Contract lifecycle service: renewal (clone a contract into a new row and
- * copy its lines), extension (end date only), host client confirmation and
- * deletion (only when nothing has been recorded against the contract).
+ * copy its lines), extension (end date only), host client confirmation,
+ * an acknowledgment recorded on behalf of the worker, and deletion (only when nothing has been recorded against the contract).
  * Built through a factory so the logic can be exercised without a database.
  *
  * Why dedicated endpoints: PUT /api/contracts/:id validates the whole row
@@ -21,6 +21,7 @@ import type {
   SelectContractBillingLine,
   SelectContractRateLine,
   SelectContractTierDiscount,
+  User,
   Worker,
 } from "@shared/schema";
 import {
@@ -31,10 +32,13 @@ import {
   hasContractDeleteBlockers,
   extendContractSchema,
   followRateOnRemunerationLines,
+  getAcknowledgmentRefusal,
   hostClientConfirmationSchema,
   isEndDateLater,
+  recordAcknowledgmentSchema,
   renewContractSchema,
   resolveRenewalStatus,
+  SIGNED_ON_BEHALF,
 } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
 import { isUploadOwnedBy } from "../../uploadClaims";
@@ -42,9 +46,15 @@ import { checkBusinessProfileForContract, type ContractProfileBlock } from "../b
 import { businessEntitiesService, type EmployerCheckBlock } from "../businessEntities";
 import { deactivateAssociation, isWorkerLinkedToBusiness, upsertContractAssociation } from "../workforce/associations";
 import { logContractChanges } from "../contracts/changeLog";
-import { notifySalaryContract, notifySdpOfContractRequest } from "./notifications";
-import { countContractActivity, countContractsForWorkerAndBusiness, deleteContractWithLinks } from "./repository";
+import { notifySalaryContract, notifySdpOfContractRequest, sendAcknowledgmentRecordedEmail } from "./notifications";
+import {
+  countContractActivity,
+  countContractsForWorkerAndBusiness,
+  deleteContractWithLinks,
+  recordAcknowledgmentIfUnsigned,
+} from "./repository";
 import type {
+  AcknowledgmentRecordedEmail,
   AuthUser,
   ConfirmationResult,
   ContractActivityCounts,
@@ -52,6 +62,8 @@ import type {
   DeleteOutcome,
   DeletionCheck,
   ExtendResult,
+  OnBehalfAcknowledgment,
+  RecordAcknowledgmentResult,
   RenewResult,
   Result,
 } from "./types";
@@ -84,6 +96,10 @@ export interface ContractLifecycleDeps {
   logContractChanges(params: { contractId: string; before: Record<string, any>; after: Record<string, any>; changedBy: string | null }): Promise<unknown>;
   notifySdpOfContractRequest(contract: Contract, business: Business, worker: Worker, requesterUserId: string): Promise<void>;
   notifySalaryContract(contract: Contract, business: Business, worker: Worker): Promise<void>;
+  getUser(id: string): Promise<User | undefined>;
+  /** Writes the acknowledgment only while `signedAt` is null; undefined = someone was first. */
+  recordAcknowledgmentIfUnsigned(contractId: string, values: OnBehalfAcknowledgment): Promise<Contract | undefined>;
+  sendAcknowledgmentRecordedEmail(email: AcknowledgmentRecordedEmail): Promise<boolean>;
   // Deletion (repository.ts); behind deps so the factory stays DB-free in tests.
   countContractActivity(contractId: string): Promise<ContractActivityCounts>;
   deleteContractWithLinks(contractId: string): Promise<DeleteOutcome>;
@@ -337,6 +353,11 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
       signingUserAgent: null,
       signingToken: null,
       signatureText: null,
+      signedVia: null,
+      signedOnBehalfByUserId: null,
+      signedOnBehalfByName: null,
+      signedOnBehalfDate: null,
+      signedOnBehalfNote: null,
       createdByUserId: user.id,
       createdOnBehalfOfBusinessId: user.userType === 'sdp_internal' ? source.createdOnBehalfOfBusinessId : null,
       renewedFromContractId: source.id,
@@ -513,6 +534,70 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
     return { ok: true, data: { contract: updated } };
   }
 
+  // ---- Acknowledgment on behalf of the worker ---------------------------------
+
+  /**
+   * SDP or the employing business records that the worker acknowledged a contract signed
+   * outside the platform. Same effect as the worker's own link (`signedAt`, active), so
+   * every check on `signedAt` keeps working.
+   */
+  async function recordAcknowledgment(user: AuthUser, id: string, body: unknown): Promise<Result<RecordAcknowledgmentResult>> {
+    const contract = await deps.getContract(id);
+    if (!contract) return fail(404, "Contract not found", 'CONTRACT_NOT_FOUND');
+    const auth = await authorizeWrite(user, contract);
+    if (!auth.ok) return auth;
+    const refusal = getAcknowledgmentRefusal(user, contract);
+    if (refusal) return fail(refusal.status, refusal.message, refusal.code);
+
+    const parsed = recordAcknowledgmentSchema.safeParse(body);
+    if (!parsed.success) return fail(400, firstIssue(parsed.error, "Invalid acknowledgment details"), 'ACKNOWLEDGMENT_INVALID');
+    const input = parsed.data;
+
+    const [business, recorder] = await Promise.all([deps.getBusinessById(contract.businessId), deps.getUser(user.id)]);
+    const businessName = business?.name || "the business";
+    const recordedBy = user.userType === 'sdp_internal' ? "SDP Global Pay" : businessName;
+    const recorderName = `${recorder?.firstName ?? ''} ${recorder?.lastName ?? ''}`.trim() || recorder?.email || null;
+
+    const updated = await deps.recordAcknowledgmentIfUnsigned(id, {
+      signedAt: now(),
+      signatureText: input.acknowledgedBy,
+      signedVia: SIGNED_ON_BEHALF,
+      signedOnBehalfByUserId: user.id,
+      signedOnBehalfByName: recorderName ? `${recorderName} (${recordedBy})` : recordedBy,
+      signedOnBehalfDate: dayToDate(input.acknowledgedOn),
+      signedOnBehalfNote: input.note,
+    });
+    if (!updated) return fail(409, "This contract is already acknowledged.", 'CONTRACT_ALREADY_ACKNOWLEDGED');
+
+    try {
+      // Without the note: a host client can read the change history.
+      await deps.logContractChanges({
+        contractId: id,
+        before: {},
+        after: { acknowledgmentRecorded: `${input.acknowledgedBy} on ${input.acknowledgedOn}` },
+        changedBy: user.id,
+      });
+    } catch (error) { logError("change log failed", error); }
+
+    let emailSent = false;
+    try {
+      const worker = await deps.getWorkerById(contract.workerId);
+      if (worker?.email) {
+        emailSent = await deps.sendAcknowledgmentRecordedEmail({
+          to: worker.email,
+          workerName: `${worker.firstName ?? ''} ${worker.lastName ?? ''}`.trim(),
+          businessName,
+          contractLabel: contract.contractName || contract.customRoleTitle || "your contract",
+          recordedBy,
+          acknowledgedBy: input.acknowledgedBy,
+          acknowledgedOn: input.acknowledgedOn,
+        });
+      }
+    } catch (error) { logError("acknowledgment email failed", error); }
+
+    return { ok: true, data: { contract: updated, emailSent } };
+  }
+
   // ---- Deletion -----------------------------------------------------------------
 
   /** What a delete would do: blockers (timesheets, invoices, …), what cascades, signing state. */
@@ -567,7 +652,7 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
     return { ok: true, data: { deleted: true, id: contractId } };
   }
 
-  return { renewContract, extendContract, setHostClientConfirmation, getDeletionCheck, deleteContract };
+  return { renewContract, extendContract, setHostClientConfirmation, recordAcknowledgment, getDeletionCheck, deleteContract };
 }
 
 export const contractLifecycleService = createContractLifecycleService({
@@ -610,6 +695,9 @@ export const contractLifecycleService = createContractLifecycleService({
   logContractChanges,
   notifySdpOfContractRequest,
   notifySalaryContract,
+  getUser: (id) => storage.getUser(id),
+  recordAcknowledgmentIfUnsigned,
+  sendAcknowledgmentRecordedEmail,
   countContractActivity,
   deleteContractWithLinks,
   countContractsForWorkerAndBusiness,

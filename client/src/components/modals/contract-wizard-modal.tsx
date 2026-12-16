@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { describeHostClientLogin } from "@/lib/hostClientLogin";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useLocation } from "wouter";
@@ -152,16 +153,20 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
   const [newHostClientEmail, setNewHostClientEmail] = useState('');
   const [newHostClientContact, setNewHostClientContact] = useState('');
   const [newHostClientAddress, setNewHostClientAddress] = useState('');
+  // Off by default: a login is created and emailed only when this is ticked.
+  const [newHostClientSendLogin, setNewHostClientSendLogin] = useState(false);
 
   const createHostClientMutation = useMutation({
-    mutationFn: async (data: { name: string; contactEmail?: string; contactName?: string; address?: string; parentBusinessId?: string }) => {
+    mutationFn: async (data: { name: string; contactEmail?: string; contactName?: string; address?: string; parentBusinessId?: string; sendLogin: boolean }) => {
       const response = await apiRequest("POST", "/api/businesses/host-clients", data);
       return await response.json();
     },
-    onSuccess: (newClient: any) => {
+    onSuccess: (newClient: any, variables) => {
+      const login = describeHostClientLogin(variables.sendLogin, newClient);
       toast({
         title: "Host Client Created",
-        description: `${newClient.name} has been added as a host client.`,
+        description: `${newClient.name} has been added as a host client. ${login.message}`,
+        variant: login.failed ? "destructive" : undefined,
       });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses/host-clients'] });
       queryClient.invalidateQueries({ queryKey: ['/api/businesses'] });
@@ -177,6 +182,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       setNewHostClientEmail('');
       setNewHostClientContact('');
       setNewHostClientAddress('');
+      setNewHostClientSendLogin(false);
     },
     onError: (error: any) => {
       toast({
@@ -2396,8 +2402,21 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                     placeholder="e.g. billing@cxtech.com"
                                     className="bg-white"
                                   />
+                                </div>
+                              </div>
+                              <div className="flex items-start gap-2">
+                                <Checkbox
+                                  id="newHostClientSendLogin"
+                                  className="mt-0.5"
+                                  checked={newHostClientSendLogin && !!newHostClientEmail.trim()}
+                                  disabled={!newHostClientEmail.trim()}
+                                  onCheckedChange={(checked) => setNewHostClientSendLogin(checked === true)}
+                                  data-testid="checkbox-send-host-client-login"
+                                />
+                                <div>
+                                  <Label htmlFor="newHostClientSendLogin">Send login details to this host client</Label>
                                   <p className="text-xs text-muted-foreground mt-1">
-                                    If provided, a login will be created for this contact and credentials emailed to them.
+                                    Creates a login and emails a temporary password to the contact email.
                                   </p>
                                 </div>
                               </div>
@@ -2425,6 +2444,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                     setNewHostClientEmail('');
                                     setNewHostClientContact('');
                                     setNewHostClientAddress('');
+                                    setNewHostClientSendLogin(false);
                                   }}
                                 >
                                   Cancel
@@ -2454,6 +2474,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                       contactName: newHostClientContact.trim() || undefined,
                                       address: newHostClientAddress.trim() || undefined,
                                       parentBusinessId,
+                                      sendLogin: newHostClientSendLogin && !!newHostClientEmail.trim(),
                                     });
                                   }}
                                 >

@@ -133,6 +133,8 @@ export interface AuInterpretationInput {
   awardRulesVerified: boolean;
   /** Whether any public holidays matched are unverified */
   hasUnverifiedHolidays?: boolean;
+  /** `false` = no public holidays are stored for this state and year, so none could match */
+  holidaysLoaded?: boolean;
   /** Optional admin-defined rule record for this instrument & employment basis */
   adminRule?: AdminInterpretationRuleLike | null;
   /** Shifts / timesheet entries for a SINGLE pay period (never cross-period) */
@@ -585,17 +587,21 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
   // Base rate used for multiplier calculations:
   // - For Negotiated Flat Rate: compare against the Award/EBA permanent base rate (minimum statutory entitlement)
   // - For Standard Award: apply Award/EBA multipliers to the higher of contract base ordinary rate or award minimum
-  const awardBase = Number.isFinite(input.awardBaseHourlyRate) && input.awardBaseHourlyRate > 0
-    ? input.awardBaseHourlyRate
-    : normalizedContract.baseOrdinaryRate;
+  const hasAwardMinimum = Number.isFinite(input.awardBaseHourlyRate) && input.awardBaseHourlyRate > 0;
+  const awardBase = hasAwardMinimum ? input.awardBaseHourlyRate : normalizedContract.baseOrdinaryRate;
+  if (!hasAwardMinimum) {
+    warnings.push(
+      `The ${input.awardCode} minimum rate for this classification is unknown, so the contract rate could not be checked against it.`,
+    );
+  }
 
   let referenceBase = awardBase;
   if (input.rateMode === "standard_award") {
     if (normalizedContract.baseOrdinaryRate > 0) {
-      referenceBase = normalizedContract.baseOrdinaryRate;
+      referenceBase = Math.max(normalizedContract.baseOrdinaryRate, awardBase);
       if (awardBase > 0 && normalizedContract.baseOrdinaryRate + 0.005 < awardBase) {
         warnings.push(
-          `Contract base ordinary rate ($${normalizedContract.baseOrdinaryRate.toFixed(2)}/hr) is below the ${input.awardCode} minimum ($${awardBase.toFixed(2)}/hr).`,
+          `Contract base ordinary rate ($${normalizedContract.baseOrdinaryRate.toFixed(2)}/hr) is below the ${input.awardCode} minimum ($${awardBase.toFixed(2)}/hr). The minimum was used.`,
         );
       }
     }
@@ -608,9 +614,16 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
   let hasMissingStartEnd = false;
   let holidayHits = 0;
 
-  const sortedShifts = [...input.shifts].sort((a, b) =>
-    normalizeDateKey(a.date).localeCompare(normalizeDateKey(b.date)),
+  // By day, then start time: entries on one day share the daily limit in the order they were worked.
+  const sortedShifts = [...input.shifts].sort(
+    (a, b) =>
+      normalizeDateKey(a.date).localeCompare(normalizeDateKey(b.date)) ||
+      (parseTimeToMinutes(a.start) ?? Infinity) - (parseTimeToMinutes(b.start) ?? Infinity) ||
+      0,
   );
+  // Ordinary and first-tier overtime hours left per day (the day the shift starts).
+  const hoursLeftByDay = new Map<string, { ordinary: number; firstOt: number }>();
+  const ruleByLine = new Map<NormalizedPayLine, ResolvedMultiplierRule>();
 
   for (const shift of sortedShifts) {
     const dateKey = normalizeDateKey(shift.date);
@@ -675,8 +688,11 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
       });
     }
 
-    let remainingOrdinary = Math.max(0, resolvedRules.ordinaryDailyLimit);
-    let remainingFirstOt = Math.max(0, resolvedRules.otFirstHours);
+    const hoursLeft = hoursLeftByDay.get(dateKey) ?? {
+      ordinary: Math.max(0, resolvedRules.ordinaryDailyLimit),
+      firstOt: Math.max(0, resolvedRules.otFirstHours),
+    };
+    hoursLeftByDay.set(dateKey, hoursLeft);
 
     for (const seg of segmentsToProcess) {
       totalHours += seg.paidHours;
@@ -691,6 +707,7 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
 
         let rule: ResolvedMultiplierRule = resolvedRules.rules.ordinary;
         let payCode = "ORDINARY";
+        let payCategory: string | null = null;
 
         if (phase === "ot1") {
           rule = resolvedRules.rules.ot1;
@@ -715,6 +732,22 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
           payCode = "NIGHT_SHIFT";
         }
 
+        // Overtime is never paid below the rate of the day it falls on: award overtime rates are
+        // usually set for Monday to Saturday, while Sundays and public holidays pay more.
+        if (phase !== "ordinary") {
+          const dayRule = isPh
+            ? resolvedRules.rules.ph
+            : day === 0
+              ? resolvedRules.rules.sun
+              : day === 6
+                ? resolvedRules.rules.sat
+                : null;
+          if (dayRule && dayRule.multiplier > rule.multiplier) {
+            payCategory = `${rule.label} at the ${dayRule.label} rate`;
+            rule = dayRule;
+          }
+        }
+
         const effectiveRate = round4(referenceBase * rule.multiplier + allowancePerHour);
         const amount = round2(hours * effectiveRate);
         const sourceTag =
@@ -727,16 +760,16 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
                 : "estimated default (verify against instrument)";
 
         const ruleExplanation =
-          `${rule.label} — ${rule.pct}% of $${referenceBase.toFixed(2)} base` +
+          `${payCategory ?? rule.label} — ${rule.pct}% of $${referenceBase.toFixed(2)} base` +
           (allowancePerHour > 0 ? ` + $${allowancePerHour.toFixed(2)} allowance` : "") +
           ` = $${effectiveRate.toFixed(2)}/hr (${sourceTag})`;
 
-        lines.push({
+        const line: NormalizedPayLine = {
           timesheetEntryId: shift.timesheetEntryId ?? null,
           workDate: seg.segDate,
           lineType: "earnings",
           payCode,
-          payCategory: rule.label,
+          payCategory: payCategory ?? rule.label,
           units: round4(hours),
           unitType: "hours",
           baseRate: round4(referenceBase),
@@ -748,18 +781,20 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
           isManualOverride: false,
           overrideNote: null,
           sortOrder: sortOrder++,
-        });
+        };
+        lines.push(line);
+        ruleByLine.set(line, rule);
       };
 
-      const ordinary = Math.min(remaining, remainingOrdinary);
+      const ordinary = Math.min(remaining, hoursLeft.ordinary);
       pushSlice(ordinary, "ordinary");
       remaining -= ordinary;
-      remainingOrdinary -= ordinary;
+      hoursLeft.ordinary -= ordinary;
 
-      const firstOt = Math.min(remaining, remainingFirstOt);
+      const firstOt = Math.min(remaining, hoursLeft.firstOt);
       pushSlice(firstOt, "ot1");
       remaining -= firstOt;
-      remainingFirstOt -= firstOt;
+      hoursLeft.firstOt -= firstOt;
 
       pushSlice(remaining, "ot2");
     }
@@ -770,24 +805,7 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
   for (const line of lines) {
     const key = `${line.payCode}|${line.effectiveRate}`;
     const existing = bucketMap.get(key);
-    const ruleKey = (
-      line.payCode === "OT_TIER_1"
-        ? "ot1"
-        : line.payCode === "OT_TIER_2"
-          ? "ot2"
-          : line.payCode === "PUBLIC_HOLIDAY"
-            ? "ph"
-            : line.payCode === "SUNDAY"
-              ? "sun"
-              : line.payCode === "SATURDAY"
-                ? "sat"
-                : line.payCode === "AFTERNOON_SHIFT"
-                  ? "afternoon"
-                  : line.payCode === "NIGHT_SHIFT"
-                    ? "night"
-                    : "ordinary"
-    ) as ResolvedMultiplierRule["key"];
-    const rule = resolvedRules.rules[ruleKey];
+    const rule = ruleByLine.get(line) ?? resolvedRules.rules.ordinary;
     if (existing) {
       existing.hours = round4(existing.hours + line.units);
       existing.amount = round2(existing.amount + line.amount);
@@ -845,6 +863,11 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
   if (!input.awardRatesVerified) {
     warnings.push(`${input.awardCode} rates have not yet been marked verified by an authorised admin.`);
   }
+  if (input.holidaysLoaded === false) {
+    warnings.push(
+      `No public holidays are loaded for ${input.workState || "Australia"} in this period's year, so holiday rates could not be applied. Load them on the AU Awards page and re-run.`,
+    );
+  }
   if (hasMissingStartEnd) {
     warnings.push(
       "One or more entries had hours logged without start/end times; shift span and evening/night penalties could not be evaluated automatically.",
@@ -866,7 +889,7 @@ export function interpretAuTimesheet(input: AuInterpretationInput): PayInterpret
 
   // Determine explicit review status (never an automatic green "Compliant" label)
   let status: InterpretationStatus = "calculation_complete";
-  if (resolvedRules.matchedPenaltyCount === 0 || hasRelevantFallbacks) {
+  if (resolvedRules.matchedPenaltyCount === 0 || hasRelevantFallbacks || !hasAwardMinimum) {
     status = "incomplete_rules";
   } else if (shortfallAmount > 0 || warnings.length > 0) {
     status = "needs_review";

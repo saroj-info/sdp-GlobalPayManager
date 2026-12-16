@@ -1483,7 +1483,8 @@ export class DatabaseStorage implements IStorage {
         status: 'active', // Change status to active when signed
         updatedAt: new Date()
       })
-      .where(eq(contracts.id, contractId));
+      // First record wins: never overwrite an acknowledgment recorded on the worker's behalf.
+      .where(and(eq(contracts.id, contractId), isNull(contracts.signedAt)));
   }
 
   async getPendingSignatureContracts(workerId: string): Promise<Contract[]> {

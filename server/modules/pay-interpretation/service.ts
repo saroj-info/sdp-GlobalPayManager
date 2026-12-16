@@ -1,10 +1,11 @@
 import { storage } from "../../storage";
-import { round2 } from "../../../shared/auRateCalculation";
+import { findAwardClassification, round2 } from "../../../shared/auRateCalculation";
 import {
   interpretAuTimesheet,
   type InterpretationShiftInput,
 } from "../../../shared/payInterpretationEngine";
 import {
+  canBulkConfirm,
   updateInterpretationLinesSchema,
   type InvoicingGateStatus,
   type UpdateInterpretationLinesInput,
@@ -16,6 +17,8 @@ import {
   doesContractRequireInterpretation,
   getInterpreterForContract,
 } from "./registry";
+import { loadAuHolidays } from "./holidays";
+import { buildPayableLines, computeOverrideTotals, type PayableLine } from "./payable";
 import { payInterpretationRepository } from "./repository";
 import { canAccessInterpretationBusiness, type InterpretationAccess } from "./authorize";
 
@@ -37,8 +40,8 @@ function determineInitialInvoicingStatus(contract: any): InvoicingGateStatus {
   return "held_pending_confirmation";
 }
 
-function buildInvoiceLineItemsFromInterpretation(
-  lines: any[],
+function buildInvoiceLineItems(
+  lines: PayableLine[],
   contract: any,
 ): { workerCost: number; workerCostLineItems: InvoiceLineItem[] } {
   const currency = contract.currency || "AUD";
@@ -272,59 +275,22 @@ export const payInterpretationService = {
       };
     });
 
-    // Separate award/earnings lines from explicit top-up lines
-    const earningsAndAllowances = normalizedLines.filter((l) => l.lineType !== "top_up");
-    const topUpLines = normalizedLines.filter((l) => l.lineType === "top_up");
-
-    const totalHours = round2(
-      earningsAndAllowances
-        .filter((l) => l.unitType === "hours")
-        .reduce((s, l) => s + l.units, 0),
-    );
-    const interpretedPayTotal = round2(
-      earningsAndAllowances.reduce((s, l) => s + l.amount, 0),
-    );
-
-    const isNegotiated = detail.interpretation.rateMode === "negotiated_flat_rate";
-    const wageExSuper =
-      Number(detail.interpretation.assumptions?.contractWageExSuper) ||
-      Number(detail.contract.rate) ||
-      0;
-    const contractPayTotal = isNegotiated
-      ? round2(totalHours * wageExSuper)
-      : interpretedPayTotal;
-    const varianceAmount = round2(contractPayTotal - interpretedPayTotal);
-    const shortfallAmount = isNegotiated
-      ? round2(Math.max(0, interpretedPayTotal - contractPayTotal))
-      : 0;
-
-    const explicitTopUp = round2(topUpLines.reduce((s, l) => s + l.amount, 0));
-    const topUpAmount =
-      parsed.topUpAmount !== undefined
-        ? round2(parsed.topUpAmount)
-        : explicitTopUp > 0
-          ? explicitTopUp
-          : shortfallAmount;
-
-    const payableTotal = isNegotiated
-      ? round2(contractPayTotal + topUpAmount)
-      : interpretedPayTotal;
+    const totals = computeOverrideTotals({
+      lines: normalizedLines,
+      rateMode: detail.interpretation.rateMode,
+      wageExSuper:
+        Number(detail.interpretation.assumptions?.contractWageExSuper) ||
+        Number(detail.contract.rate) ||
+        0,
+      topUpAmount: parsed.topUpAmount,
+    });
 
     await payInterpretationRepository.saveManualOverrides({
       interpretationId,
       userId: access.userId,
       overrideReason: parsed.overrideReason,
       lines: normalizedLines,
-      totals: {
-        totalHours,
-        interpretedPayTotal,
-        contractPayTotal,
-        varianceAmount,
-        shortfallAmount,
-        topUpAmount,
-        payableTotal,
-        hasShortfall: shortfallAmount > 0,
-      },
+      totals,
     });
 
     return payInterpretationRepository.getByIdWithContext(interpretationId);
@@ -379,45 +345,10 @@ export const payInterpretationService = {
     let invoicedAt: Date | null = detail.interpretation.invoicedAt ?? null;
 
     if (shouldInvoice) {
-      // Build confirmed worker cost override from the confirmed interpretation lines
-      const isNegotiated = detail.interpretation.rateMode === "negotiated_flat_rate";
-      const payableTotal = Number(detail.interpretation.payableTotal) || 0;
-      const topUpAmount = Number(detail.interpretation.topUpAmount) || 0;
-      const contractPayTotal = Number(detail.interpretation.contractPayTotal) || 0;
-      const totalHours = Number(detail.interpretation.totalHours) || 0;
-
-      let workerCostOverride: { workerCost: number; workerCostLineItems: InvoiceLineItem[] };
-      if (isNegotiated) {
-        const currency = contract.currency || "AUD";
-        const wageExSuper =
-          Number(detail.interpretation.assumptions?.contractWageExSuper) ||
-          Number(contract.rate) ||
-          0;
-        const items: InvoiceLineItem[] = [
-          {
-            description: `Negotiated Flat Rate — ${totalHours.toFixed(2)}h @ ${currency} ${wageExSuper.toFixed(2)}/hr`,
-            quantity: totalHours.toFixed(2),
-            unitPrice: wageExSuper.toFixed(2),
-            amount: contractPayTotal.toFixed(2),
-            sortOrder: 0,
-          },
-        ];
-        if (topUpAmount > 0) {
-          items.push({
-            description: `Award Shortfall Top-Up (${detail.interpretation.instrumentCode || "AU Award"} period reconciliation)`,
-            quantity: "1",
-            unitPrice: topUpAmount.toFixed(2),
-            amount: topUpAmount.toFixed(2),
-            sortOrder: 1,
-          });
-        }
-        workerCostOverride = {
-          workerCost: payableTotal,
-          workerCostLineItems: items,
-        };
-      } else {
-        workerCostOverride = buildInvoiceLineItemsFromInterpretation(detail.lines, contract);
-      }
+      const workerCostOverride = buildInvoiceLineItems(
+        buildPayableLines(detail.interpretation, detail.lines),
+        contract,
+      );
 
       try {
         await runAutoInvoiceForApproval({
@@ -480,6 +411,10 @@ export const payInterpretationService = {
           });
           continue;
         }
+        if (!canBulkConfirm(detail.interpretation)) {
+          skipped.push({ id, reason: "Has warnings — must be reviewed individually" });
+          continue;
+        }
         await this.confirmAndRelease(id, access);
         confirmed.push(id);
       } catch (err: any) {
@@ -531,36 +466,47 @@ export const payInterpretationService = {
       "Override Note",
     ];
 
-    const csvLines = [header.join(",")];
+    // One interpretation's lines together, turned into what is really payable.
+    const byInterpretation = new Map<string, typeof rows>();
     for (const r of rows) {
-      const workerName = `${r.workerFirstName || ""} ${r.workerLastName || ""}`.trim();
-      csvLines.push(
-        [
-          r.interpretation.countryCode,
-          r.businessName,
-          workerName,
-          r.workerEmail,
-          r.interpretation.periodStart?.toISOString().slice(0, 10) || "",
-          r.interpretation.periodEnd?.toISOString().slice(0, 10) || "",
-          r.interpretation.instrumentCode || "",
-          r.interpretation.rateMode,
-          r.line.workDate || "",
-          r.line.lineType,
-          r.line.payCode,
-          r.line.payCategory,
-          r.line.units,
-          r.line.unitType,
-          r.line.baseRate,
-          r.line.multiplier,
-          r.line.effectiveRate,
-          r.line.amount,
-          r.interpretation.currency,
-          r.line.isManualOverride ? "Yes" : "No",
-          r.line.overrideNote || r.interpretation.overrideReason || "",
-        ]
-          .map(escapeCsv)
-          .join(","),
-      );
+      const group = byInterpretation.get(r.interpretation.id);
+      if (group) group.push(r);
+      else byInterpretation.set(r.interpretation.id, [r]);
+    }
+
+    const csvLines = [header.join(",")];
+    for (const group of byInterpretation.values()) {
+      const { interpretation, workerFirstName, workerLastName, workerEmail, businessName } = group[0];
+      const workerName = `${workerFirstName || ""} ${workerLastName || ""}`.trim();
+      for (const line of buildPayableLines(interpretation, group.map((r) => r.line))) {
+        csvLines.push(
+          [
+            interpretation.countryCode,
+            businessName,
+            workerName,
+            workerEmail,
+            interpretation.periodStart?.toISOString().slice(0, 10) || "",
+            interpretation.periodEnd?.toISOString().slice(0, 10) || "",
+            interpretation.instrumentCode || "",
+            interpretation.rateMode,
+            line.workDate || "",
+            line.lineType,
+            line.payCode,
+            line.payCategory,
+            round2(line.units),
+            line.unitType,
+            line.baseRate.toFixed(4),
+            line.multiplier.toFixed(4),
+            line.effectiveRate.toFixed(4),
+            line.amount.toFixed(2),
+            interpretation.currency,
+            line.isManualOverride ? "Yes" : "No",
+            line.overrideNote || interpretation.overrideReason || "",
+          ]
+            .map(escapeCsv)
+            .join(","),
+        );
+      }
     }
 
     return csvLines.join("\n");
@@ -594,31 +540,17 @@ export const payInterpretationService = {
     const penalties = awardDetail?.penalties || [];
     const classifications = awardDetail?.classifications || [];
 
-    const matchedCls =
-      (args.classificationId ? classifications.find((c) => c.id === args.classificationId) : null) ||
-      (args.classificationName
-        ? classifications.find(
-            (c) =>
-              c.classification.toLowerCase() ===
-              String(args.classificationName).trim().toLowerCase(),
-          )
-        : null);
+    const matchedCls = findAwardClassification(classifications, {
+      id: args.classificationId,
+      name: args.classificationName,
+    });
 
     const dates = args.shifts.map((s) => String(s.date || "").slice(0, 10)).filter(Boolean).sort();
-    const fromDate = dates[0];
-    const toDate = dates[dates.length - 1];
-
-    const holidayRows =
-      fromDate && toDate
-        ? await auAwardsRepository.listPublicHolidays({
-            countryCode: "AU",
-            jurisdiction: args.workState ? args.workState.toUpperCase() : undefined,
-            fromDate,
-            toDate,
-          })
-        : [];
-
-    const holidayDates = new Set(holidayRows.map((h) => h.holidayDate));
+    const holidays = await loadAuHolidays({
+      workState: args.workState ? args.workState.toUpperCase() : null,
+      fromDate: dates[0] ?? "",
+      toDate: dates[dates.length - 1] ?? "",
+    });
     const empBasis: "casual" | "full_part_time" =
       String(args.employmentType || "").toLowerCase() === "casual"
         ? "casual"
@@ -648,10 +580,9 @@ export const payInterpretationService = {
       includeShiftPremium: Boolean(args.includeShiftPremium),
       penalties,
       basePayRateId: matchedCls?.basePayRateId ?? null,
-      holidayDates,
+      ...holidays,
       awardRatesVerified: Boolean(awardDetail?.award?.ratesVerified),
       awardRulesVerified: Boolean(adminRule?.isVerified) || awardDetail?.award?.rulesStatus === "approved",
-      hasUnverifiedHolidays: holidayRows.some((h) => !h.isVerified),
       adminRule,
       shifts: args.shifts,
     });

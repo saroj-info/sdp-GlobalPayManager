@@ -23,6 +23,8 @@ import {
 } from "@/components/ui/table";
 import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
+import { canBulkConfirm } from "@shared/payInterpretation";
 import {
   InterpretationStatusBadge,
   PayInterpretationReviewDrawer,
@@ -61,6 +63,9 @@ const fmtShortDate = (d: any) => {
 export function PayInterpretationQueueTab() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  // Only SDP confirms or changes an interpretation; a business reads its own.
+  const canReview = (user as any)?.userType === "sdp_internal";
 
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [countryFilter, setCountryFilter] = useState<string>("all");
@@ -96,18 +101,13 @@ export function PayInterpretationQueueTab() {
     heldInvoices: 0,
   };
 
-  // Only clean, unconfirmed rows can be bulk-selected so shortfalls/incomplete rules always get reviewed
+  // Only rows without a shortfall or a warning can be bulk-selected; the server applies the same rule
   const selectableIds = useMemo(
     () =>
       items
-        .filter(
-          (row) =>
-            row.status !== "approved" &&
-            !row.hasShortfall &&
-            row.status !== "incomplete_rules",
-        )
+        .filter((row) => canReview && canBulkConfirm(row))
         .map((row) => row.id),
-    [items],
+    [items, canReview],
   );
 
   const allCleanSelected =
@@ -423,10 +423,7 @@ export function PayInterpretationQueueTab() {
                 </TableRow>
               ) : (
                 items.map((row, idx) => {
-                  const canBulkSelect =
-                    row.status !== "approved" &&
-                    !row.hasShortfall &&
-                    row.status !== "incomplete_rules";
+                  const canBulkSelect = canReview && canBulkConfirm(row);
                   const isNeg = row.rateMode === "negotiated_flat_rate";
                   return (
                     <TableRow
@@ -441,11 +438,13 @@ export function PayInterpretationQueueTab() {
                         title={
                           canBulkSelect
                             ? "Select for bulk confirmation"
-                            : row.hasShortfall
-                              ? "Shortfalls must be reviewed individually"
-                              : row.status === "incomplete_rules"
-                                ? "Incomplete rules must be reviewed individually"
-                                : "Already confirmed"
+                            : !canReview
+                              ? "SDP confirms pay interpretations"
+                              : row.status === "approved"
+                                ? "Already confirmed"
+                                : row.hasShortfall
+                                  ? "Shortfalls must be reviewed individually"
+                                  : "Rows with warnings must be reviewed individually"
                         }
                       >
                         <Checkbox

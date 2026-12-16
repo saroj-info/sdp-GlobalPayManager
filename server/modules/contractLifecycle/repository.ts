@@ -1,10 +1,10 @@
 /**
- * Direct Drizzle access for deleting a contract: activity counts and the
- * transactional delete. Nothing here goes through `storage`, and nothing
+ * Direct Drizzle access for recording an acknowledgment on behalf of the worker and for
+ * deleting a contract: activity counts and the transactional delete. Nothing here goes through `storage`, and nothing
  * inside the transaction uses the pooled `db` (it would not see the
  * uncommitted delete).
  */
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../../db";
 import {
   contracts,
@@ -16,7 +16,32 @@ import {
   timesheets,
   workerBusinessAssociations,
 } from "@shared/schema";
-import type { ContractActivityCounts, DeleteOutcome } from "./types";
+import type { Contract } from "@shared/schema";
+import type { ContractActivityCounts, DeleteOutcome, OnBehalfAcknowledgment } from "./types";
+
+/**
+ * Only while the contract is unsigned, in one statement: the guard against a double click and
+ * against the worker using the emailed link at the same moment.
+ */
+export async function recordAcknowledgmentIfUnsigned(
+  contractId: string,
+  values: OnBehalfAcknowledgment,
+): Promise<Contract | undefined> {
+  const [row] = await db
+    .update(contracts)
+    .set({
+      ...values,
+      status: 'active', // as storage.signContract does
+      // Whoever opened the link earlier did not sign from there.
+      signingIpAddress: null,
+      signingLocation: null,
+      signingUserAgent: null,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(contracts.id, contractId), isNull(contracts.signedAt)))
+    .returning();
+  return row;
+}
 
 const countOf = sql<number>`count(*)::int`;
 

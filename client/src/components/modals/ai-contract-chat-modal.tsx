@@ -28,6 +28,7 @@ import {
   FileText,
 } from "lucide-react";
 import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { describeHostClientLogin } from "@/lib/hostClientLogin";
 import { useToast } from "@/hooks/use-toast";
 import { WorkerCombobox } from "@/components/pickers/WorkerCombobox";
 import { BusinessCombobox } from "@/components/pickers/BusinessCombobox";
@@ -669,6 +670,10 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
   // the billing mode changes and on close; the server enforces the rule.
   const [billingTermsAcceptance, setBillingTermsAcceptance] = useState<BillingTermsAcceptanceInput | null>(null);
   const [billingTermsDialogOpen, setBillingTermsDialogOpen] = useState(false);
+  // "Send login details to this host client", off by default. Kept out of the draft: the
+  // model must not set it. The ref carries the outcome to the final success toast.
+  const [sendHostClientLogin, setSendHostClientLogin] = useState(false);
+  const hostClientLoginOutcome = useRef<ReturnType<typeof describeHostClientLogin> | null>(null);
   useEffect(() => {
     setBillingTermsAcceptance(null);
   }, [draft.billingMode, draft.isForClient, draft.selectedBusinessId]);
@@ -764,6 +769,8 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
       setResolvedRefs({});
       setBillingTermsAcceptance(null);
       setBillingTermsDialogOpen(false);
+      setSendHostClientLogin(false);
+      hostClientLoginOutcome.current = null;
       setActiveStep(1);
       setManuallyNavigated(false);
       setMention(null);
@@ -900,6 +907,7 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
         contactEmail: draft.clientContactEmail || undefined,
         contactName: draft.clientContactName || undefined,
         address: draft.clientAddress || undefined,
+        sendLogin: sendHostClientLogin,
       };
       // For business_user callers the server forces parentBusinessId from
       // the JWT; sdp_internal callers must supply it via selectedBusinessId.
@@ -907,6 +915,7 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
 
       const hcResp = await apiRequest("POST", "/api/businesses/host-clients", hcPayload);
       const hostClient = await hcResp.json();
+      hostClientLoginOutcome.current = describeHostClientLogin(sendHostClientLogin, hostClient);
       // Mirror the freshly-created host client's snapshot fields back onto
       // the draft — clientName / clientContactEmail / clientAddress are
       // snapshot columns on the contract row read directly by the wizard's
@@ -1121,11 +1130,14 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
     },
     onSuccess: async () => {
       const withDoc = !!documentContent;
+      const saved = withDoc
+        ? "The AI-drafted contract and its rendered document have been saved."
+        : "The AI-drafted contract has been saved.";
+      const login = hostClientLoginOutcome.current;
       toast({
         title: withDoc ? "Contract created with document" : "Contract created",
-        description: withDoc
-          ? "The AI-drafted contract and its rendered document have been saved."
-          : "The AI-drafted contract has been saved.",
+        description: login ? `${saved} ${login.message}` : saved,
+        variant: login?.failed ? "destructive" : undefined,
       });
       await invalidateContractQueries();
       onOpenChange(false);
@@ -1965,6 +1977,26 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
     createContractMutation.mutate({});
   };
 
+  // Shown while a new host client is pending, on step 2 and under its summary once the
+  // chat has moved on, so the choice stays reachable until Create Contract.
+  const renderHostClientLoginCheckbox = () => (
+    <div className="mt-2 flex items-start gap-2 text-xs">
+      <Checkbox
+        id="ai-send-host-client-login"
+        className="mt-0.5"
+        checked={sendHostClientLogin}
+        onCheckedChange={(checked) => setSendHostClientLogin(checked === true)}
+        data-testid="checkbox-ai-send-host-client-login"
+      />
+      <label htmlFor="ai-send-host-client-login" className="cursor-pointer">
+        <span className="font-medium text-foreground">Send login details to this host client</span>
+        <span className="block text-muted-foreground">
+          Creates a login and emails a temporary password. Leave this off if timesheets are not sent to them.
+        </span>
+      </label>
+    </div>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
@@ -2488,7 +2520,7 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
                     .map((k) => resolveLabel(k, draft[k]))
                     .filter(Boolean)
                     .join(" · ");
-                  return (
+                  const summaryButton = (
                     <button
                       key={section.step}
                       type="button"
@@ -2509,6 +2541,13 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
                         {summary}
                       </span>
                     </button>
+                  );
+                  if (!needsHostClientBanner) return summaryButton;
+                  return (
+                    <div key={section.step}>
+                      {summaryButton}
+                      {renderHostClientLoginCheckbox()}
+                    </div>
                   );
                 }
 
@@ -2546,20 +2585,19 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
                           </div>
                           {ready ? (
                             <div className="text-muted-foreground">
-                              "{draft.clientName}" will be added on Create Contract. A login will be
-                              created for{" "}
+                              "{draft.clientName}" will be added on Create Contract, with{" "}
                               <span className="font-medium text-foreground">
                                 {draft.clientContactEmail}
                               </span>{" "}
-                              and temp credentials emailed there.
+                              as the contact email.
                             </div>
                           ) : (
                             <div className="text-muted-foreground">
                               To create "{draft.clientName}" as a host client, provide the{" "}
-                              {missing.join(" and ")}. The contact email becomes the client's login
-                              username; credentials are auto-emailed.
+                              {missing.join(" and ")}.
                             </div>
                           )}
+                          {renderHostClientLoginCheckbox()}
                         </div>
                       );
                     })()}

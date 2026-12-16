@@ -15,6 +15,7 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import type { ContractWithDerived } from "@/types/api";
 import { getSigningVocabulary } from "@shared/contractHelpers";
 import { buildContractSummary, groupContractSummary } from "@shared/contractSummary";
+import { SIGNED_ON_BEHALF } from "@shared/contractLifecycle";
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -158,6 +159,11 @@ export default function SignContract() {
                 <p className="text-green-700 text-sm">
                   This contract was {vocab.verbPast} on {new Date(contract.signedAt!).toLocaleDateString()} at {new Date(contract.signedAt!).toLocaleTimeString()}
                 </p>
+                {(contract as any).signedVia === SIGNED_ON_BEHALF && (
+                  <p className="text-green-700 text-sm" data-testid="text-recorded-on-behalf">
+                    It was recorded on your behalf by {(contract as any).signedOnBehalfByName || "SDP Global Pay"}. If this is not correct, please contact them.
+                  </p>
+                )}
               </div>
             </div>
           </div>

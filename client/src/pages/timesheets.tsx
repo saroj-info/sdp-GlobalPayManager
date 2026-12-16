@@ -1450,7 +1450,7 @@ export default function Timesheets() {
                   Awaiting approval by {approverRole === 'sdp' ? 'SDP' : approverRole === 'business' ? 'Employing Business' : 'Host Client'}
                 </span>
               )}
-              {!isWorker && (timesheet.requiresInterpretation || timesheet.interpretation) && (
+              {!isWorker && ((isSDP && timesheet.requiresInterpretation) || timesheet.interpretation) && (
                 <div className="flex items-center gap-2">
                   {timesheet.interpretation && (
                     <InterpretationStatusBadge
@@ -1502,7 +1502,7 @@ export default function Timesheets() {
           <span className="capitalize">{s}</span>
         </Badge>
         <div className="flex gap-1 items-center">
-          {!isWorker && (timesheet.requiresInterpretation || timesheet.interpretation) && (
+          {!isWorker && ((isSDP && timesheet.requiresInterpretation) || timesheet.interpretation) && (
             <Button
               size="sm"
               variant="ghost"

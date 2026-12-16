@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/table";
 import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/useAuth";
 import {
   AlertTriangle,
   ArrowRight,
@@ -183,6 +184,9 @@ export function PayInterpretationReviewDrawer({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [showBreakdown, setShowBreakdown] = useState(true);
+  const { user } = useAuth();
+  // The server refuses every change from anyone else (business users may read their own).
+  const canReview = (user as any)?.userType === "sdp_internal";
   const [editMode, setEditMode] = useState(false);
   const [editableLines, setEditableLines] = useState<EditableLine[]>([]);
   const [overrideReason, setOverrideReason] = useState("");
@@ -573,7 +577,7 @@ export function PayInterpretationReviewDrawer({
                   <div>
                     <strong>Manual override applied:</strong> {interp.overrideReason}
                   </div>
-                  {!isLocked && (
+                  {canReview && !isLocked && (
                     <Button
                       type="button"
                       size="sm"
@@ -672,10 +676,12 @@ export function PayInterpretationReviewDrawer({
                   <div className="rounded-lg border bg-white overflow-hidden">
                     <div className="px-3.5 py-2.5 border-b bg-slate-50 flex flex-wrap items-center justify-between gap-2">
                       <div className="text-sm font-medium">
-                        Interpreted Pay Lines (Payroll-Ready)
+                        {interp.rateMode === "negotiated_flat_rate"
+                          ? "Award Comparison (what the award would have paid)"
+                          : "Interpreted Pay Lines (Payroll-Ready)"}
                       </div>
                       <div className="flex items-center gap-2">
-                        {!isLocked && !editMode && (
+                        {canReview && !isLocked && !editMode && (
                           <Button
                             type="button"
                             size="sm"
@@ -950,15 +956,17 @@ export function PayInterpretationReviewDrawer({
             ) : interp?.invoicingStatus === "held_pending_confirmation" ? (
               <span className="flex items-center gap-1.5 text-amber-800">
                 <Lock className="h-3.5 w-3.5" />
-                Auto-invoicing is paused until you confirm this interpretation.
+                Auto-invoicing is paused until {canReview ? "you confirm" : "SDP confirms"} this interpretation.
               </span>
+            ) : !canReview ? (
+              <span>SDP reviews and confirms these pay lines.</span>
             ) : (
               <span>Confirm to mark these pay lines ready for Payroll.</span>
             )}
           </div>
 
           <div className="flex items-center gap-2">
-            {!isLocked && !editMode && interp && (
+            {canReview && !isLocked && !editMode && interp && (
               <Button
                 type="button"
                 variant="outline"
@@ -971,7 +979,7 @@ export function PayInterpretationReviewDrawer({
               </Button>
             )}
 
-            {!isConfirmed && !editMode && interp && (
+            {canReview && !isConfirmed && !editMode && interp && (
               <Button
                 type="button"
                 size="sm"

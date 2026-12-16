@@ -645,6 +645,13 @@ export const contracts = pgTable("contracts", {
   signingUserAgent: text("signing_user_agent"),
   signingToken: varchar("signing_token"), // Unique token for the signing link
   signatureText: varchar("signature_text"), // The typed signature
+  // An acknowledgment recorded by SDP or the business instead of the worker
+  // (modules/contractLifecycle). Null `signedVia` = the worker used the emailed link.
+  signedVia: varchar("signed_via", { length: 20 }), // 'on_behalf' | null
+  signedOnBehalfByUserId: varchar("signed_on_behalf_by_user_id").references(() => users.id),
+  signedOnBehalfByName: varchar("signed_on_behalf_by_name"), // Name at the time, for display
+  signedOnBehalfDate: timestamp("signed_on_behalf_date"), // Day it was acknowledged outside the platform
+  signedOnBehalfNote: text("signed_on_behalf_note"), // Internal: never sent to workers or host clients
   
   // Audit fields
   createdByUserId: varchar("created_by_user_id").references(() => users.id), // Who created this contract
@@ -2155,6 +2162,11 @@ export const insertContractSchema = createInsertSchema(contracts).omit({
   hostClientConfirmationDocumentPath: true,
   hostClientConfirmationUpdatedAt: true,
   hostClientConfirmationUpdatedByUserId: true,
+  signedVia: true,
+  signedOnBehalfByUserId: true,
+  signedOnBehalfByName: true,
+  signedOnBehalfDate: true,
+  signedOnBehalfNote: true,
   // Legacy empty column (see the contracts table); never accepted from a payload.
   sourceQuoteId: true,
 }).extend({

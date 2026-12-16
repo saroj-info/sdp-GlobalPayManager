@@ -12,6 +12,7 @@ import {
   type PayInterpretationEngineResult,
 } from "../../../shared/payInterpretationEngine";
 import { auAwardsRepository } from "../auAwards/repository";
+import { loadAuHolidays } from "./holidays";
 import { payInterpretationRepository } from "./repository";
 import type { PayInterpreterPlugin } from "./registry";
 
@@ -77,18 +78,7 @@ export const auPayInterpreterPlugin: PayInterpreterPlugin = {
     const startIso = fmtIsoDate(timesheet.periodStart) || fmtIsoDate(entries[0]?.date);
     const endIso = addDaysIso(fmtIsoDate(timesheet.periodEnd) || startIso, 1);
 
-    const holidayRows =
-      startIso && endIso
-        ? await auAwardsRepository.listPublicHolidays({
-            countryCode: "AU",
-            jurisdiction: workState || undefined,
-            fromDate: startIso,
-            toDate: endIso,
-          })
-        : [];
-
-    const holidayDates = new Set(holidayRows.map((h) => h.holidayDate));
-    const hasUnverifiedHolidays = holidayRows.some((h) => !h.isVerified);
+    const holidays = await loadAuHolidays({ workState, fromDate: startIso, toDate: startIso ? endIso : "" });
 
     // Load admin-defined interpretation rule for this Award/EBA + employment basis (falls back to 'all')
     const employmentBasis: "casual" | "full_part_time" =
@@ -169,10 +159,9 @@ export const auPayInterpreterPlugin: PayInterpreterPlugin = {
       includeShiftPremium,
       penalties,
       basePayRateId: matchedCls?.basePayRateId ?? null,
-      holidayDates,
+      ...holidays,
       awardRatesVerified: Boolean(awardDetail?.award?.ratesVerified),
       awardRulesVerified: Boolean(adminRule?.isVerified) || awardDetail?.award?.rulesStatus === "approved",
-      hasUnverifiedHolidays,
       adminRule,
       shifts,
     });

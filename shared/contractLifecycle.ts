@@ -2,7 +2,8 @@
  * Contract lifecycle rules shared by the client and the server:
  *   - host client confirmation (status, date, reference, note, optional file),
  *   - renewal (a brand-new contract cloned from an existing one),
- *   - extension (same contract, later end date).
+ *   - extension (same contract, later end date),
+ *   - acknowledgment recorded on behalf of the worker.
  * Pure functions and Zod schemas only, like shared/billingTerms.ts.
  */
 import { z } from "zod";
@@ -212,6 +213,83 @@ export function canUseContractActions(
   const type = user?.userType;
   if (type === "sdp_internal") return true;
   return type === "business_user" && contract?.readOnly !== true;
+}
+
+// ---- Acknowledgment recorded on behalf of the worker -----------------------------
+
+/** `contracts.signedVia` when SDP or the business recorded the acknowledgment. Null = the worker's own link. */
+export const SIGNED_ON_BEHALF = "on_behalf";
+
+export const recordAcknowledgmentSchema = z.object({
+  acknowledgedBy: z
+    .string()
+    .trim()
+    .min(2, "Enter the name of the person who acknowledged the contract.")
+    .max(200, "The name is too long (200 characters max)"),
+  acknowledgedOn: isoDaySchema
+    .refine((day) => dateToDay(dayToDate(day)) === day, "Enter a valid date.")
+    // The server's day is UTC; someone ahead of it may already be on the next one.
+    .refine((day) => day <= addDays(todayDay(), 1), "The date cannot be in the future."),
+  note: z
+    .string()
+    .trim()
+    .min(5, "Explain how the acknowledgment was confirmed.")
+    .max(1000, "The note is too long (1000 characters max)"),
+});
+export type RecordAcknowledgmentInput = z.input<typeof recordAcknowledgmentSchema>;
+
+type AcknowledgmentRefusal = { status: number; code: string; message: string };
+
+/** Why this contract cannot be acknowledged on the worker's behalf, or null. Ownership is checked separately. */
+export function getAcknowledgmentRefusal(
+  user: { userType?: string | null } | null | undefined,
+  contract: { signingMode?: string | null; signedAt?: Date | string | null; status?: string | null },
+): AcknowledgmentRefusal | null {
+  if (contract.signingMode !== "acknowledgment") {
+    return {
+      status: 400,
+      code: "ACKNOWLEDGMENT_NOT_APPLICABLE",
+      message: "Only contracts signed outside the platform can be acknowledged on behalf of the worker.",
+    };
+  }
+  if (contract.signedAt) {
+    return { status: 409, code: "CONTRACT_ALREADY_ACKNOWLEDGED", message: "This contract is already acknowledged." };
+  }
+  if (contract.status === "terminated") {
+    return { status: 409, code: "CONTRACT_TERMINATED", message: "A terminated contract cannot be acknowledged." };
+  }
+  // Recording makes the contract active, so a business must not use it to skip SDP's review.
+  if (contract.status === "pending_sdp_review" && user?.userType !== "sdp_internal") {
+    return {
+      status: 409,
+      code: "CONTRACT_PENDING_SDP_REVIEW",
+      message: "SDP is still reviewing this contract. You can record the acknowledgment once the review is done.",
+    };
+  }
+  return null;
+}
+
+export function canRecordAcknowledgment(
+  user: { userType?: string | null } | null | undefined,
+  contract:
+    | { readOnly?: boolean | null; signingMode?: string | null; signedAt?: Date | string | null; status?: string | null }
+    | null
+    | undefined,
+): boolean {
+  if (!contract || !canUseContractActions(user, contract)) return false;
+  return getAcknowledgmentRefusal(user, contract) === null;
+}
+
+/** For any contract row that goes to a worker, a host client or a public page. */
+export function withoutAcknowledgmentNote<T extends object>(
+  contract: T,
+): Omit<T, "signedOnBehalfNote" | "signedOnBehalfByUserId"> {
+  const { signedOnBehalfNote, signedOnBehalfByUserId, ...rest } = contract as T & {
+    signedOnBehalfNote?: unknown;
+    signedOnBehalfByUserId?: unknown;
+  };
+  void signedOnBehalfNote; void signedOnBehalfByUserId;
+  return rest as Omit<T, "signedOnBehalfNote" | "signedOnBehalfByUserId">;
 }
 
 // ---- Deleting a contract -------------------------------------------------------

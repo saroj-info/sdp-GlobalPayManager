@@ -24,6 +24,14 @@ export const INTERPRETATION_STATUSES = [
 ] as const;
 export type InterpretationStatus = (typeof INTERPRETATION_STATUSES)[number];
 
+/**
+ * Bulk confirm is for calculations with nothing to look at. Anything with a warning (unverified
+ * award rates, missing holidays, pay below the minimum…) is `needs_review` and is confirmed one by one.
+ */
+export function canBulkConfirm(row: { status: string; hasShortfall?: boolean | null }): boolean {
+  return row.status === "calculation_complete" && !row.hasShortfall;
+}
+
 export const PAYROLL_HANDOFF_STATUSES = [
   "pending_interpretation",
   "needs_review",

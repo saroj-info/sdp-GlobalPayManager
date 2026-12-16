@@ -78,6 +78,19 @@ export function registerContractLifecycleRoutes(app: Express, authMiddleware: Re
     }
   });
 
+  app.post("/api/contracts/:id/acknowledgment", authMiddleware, async (req: any, res) => {
+    try {
+      const user = toAuthUser(req);
+      if (!user) return res.status(401).json({ message: "Unauthorized" });
+      const result = await svc.recordAcknowledgment(user, req.params.id, req.body ?? {});
+      if (!result.ok) return sendError(res, result);
+      return res.json(result.data);
+    } catch (error: any) {
+      console.error("[contract-lifecycle] acknowledgment failed:", error?.message ?? String(error));
+      return res.status(500).json({ message: "Failed to record the acknowledgment" });
+    }
+  });
+
   app.get("/api/contracts/:id/deletion-check", authMiddleware, async (req: any, res) => {
     try {
       const user = toAuthUser(req);

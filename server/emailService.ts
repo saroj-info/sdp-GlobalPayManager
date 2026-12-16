@@ -931,6 +931,56 @@ class EmailService {
   }
 
   /**
+   * Tells the worker that SDP or the business recorded the acknowledgment for them
+   * (modules/contractLifecycle), so they can object if it is wrong. No link, no action.
+   */
+  async sendContractAcknowledgmentRecordedEmail(opts: {
+    to: string;
+    workerName: string;
+    businessName: string;
+    contractLabel: string;
+    recordedBy: string;
+    acknowledgedBy: string;
+    acknowledgedOn: string;
+  }): Promise<boolean> {
+    const esc = (v: unknown) => String(v ?? '')
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const day = new Date(`${opts.acknowledgedOn}T00:00:00Z`).toLocaleDateString('en-GB', {
+      day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+    });
+    const greeting = opts.workerName || 'there';
+    const html = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Contract Acknowledgment Recorded</title></head>
+<body style="font-family: Arial, sans-serif; background-color: #f9fafb; margin: 0; padding: 20px;">
+  <div style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+    <div style="background-color: #1e3a5f; padding: 32px 40px; text-align: center;">
+      <h1 style="color: #ffffff; margin: 0; font-size: 22px;">SDP Global Pay</h1>
+      <p style="color: #93c5fd; margin: 8px 0 0 0; font-size: 14px;">Contract Acknowledgment Recorded</p>
+    </div>
+    <div style="padding: 32px 40px;">
+      <p style="color: #111827; font-size: 16px; margin: 0 0 16px 0;">Hello ${esc(greeting)},</p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;"><strong>${esc(opts.recordedBy)}</strong> recorded on your behalf that your contract with <strong>${esc(opts.businessName)}</strong> (${esc(opts.contractLabel)}) was acknowledged by <strong>${esc(opts.acknowledgedBy)}</strong> on <strong>${esc(day)}</strong>.</p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;">You do not need to do anything. If you received an earlier email asking you to acknowledge this contract, you can ignore it.</p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;">If this is not correct, please contact ${esc(opts.recordedBy)} as soon as possible.</p>
+    </div>
+    <div style="background-color: #f3f4f6; padding: 16px 40px; text-align: center;">
+      <p style="margin: 0; color: #9ca3af; font-size: 12px;">SDP Global Pay — Global Workforce Management</p>
+    </div>
+  </div>
+</body>
+</html>`;
+    const text = `Hello ${greeting},\n\n${opts.recordedBy} recorded on your behalf that your contract with ${opts.businessName} (${opts.contractLabel}) was acknowledged by ${opts.acknowledgedBy} on ${day}.\n\nYou do not need to do anything. If you received an earlier email asking you to acknowledge this contract, you can ignore it.\n\nIf this is not correct, please contact ${opts.recordedBy} as soon as possible.\n\nSDP Global Pay`;
+    return this.sendEmail({
+      to: opts.to,
+      subject: `Your contract with ${opts.businessName} was recorded as acknowledged`,
+      html,
+      text,
+    });
+  }
+
+  /**
    * Sent to whoever has approval authority on a contract (business, host client or SDP) when
    * a worker submits a timesheet for review. Lists every day of the period (weekends included)
    * and, when `approveLink` / `rejectLink` are given, two buttons that open the public confirm

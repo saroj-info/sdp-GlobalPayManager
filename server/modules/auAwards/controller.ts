@@ -26,14 +26,22 @@ import type { Express, RequestHandler } from "express";
 import { ZodError } from "zod";
 import { auAwardsService, AwardInUseError } from "./service";
 import { auAwardsRepository } from "./repository";
+import { storage } from "../../storage";
 
 function authUser(req: any) {
   return {
     id: String(req.user?.id ?? ""),
     userType: String(req.user?.userType ?? ""),
     sdpRole: req.user?.sdpRole ?? null,
-    businessId: req.user?.businessId ?? req.user?.business?.id ?? null,
   };
+}
+
+/** The contract assessment routes also serve the employing business, on its own contracts. */
+async function assessmentUser(req: any) {
+  const user = authUser(req);
+  const business =
+    user.userType === "business_user" ? await storage.getPrimaryBusinessForUser(user.id) : undefined;
+  return { ...user, businessId: business?.id ?? null };
 }
 
 function handleRouteError(res: any, label: string, err: any) {
@@ -363,7 +371,7 @@ export function registerAuAwardsRoutes(
       res.setHeader("Cache-Control", "no-store");
       try {
         const result = await auAwardsService.getContractNegotiatedRateAssessment(
-          authUser(req),
+          await assessmentUser(req),
           req.params.contractId,
         );
         return res.json(result);
@@ -382,7 +390,7 @@ export function registerAuAwardsRoutes(
     async (req: any, res) => {
       try {
         const result = await auAwardsService.saveContractNegotiatedRateAssessment(
-          authUser(req),
+          await assessmentUser(req),
           req.params.contractId,
           req.body,
         );

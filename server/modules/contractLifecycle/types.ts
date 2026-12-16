@@ -35,6 +35,36 @@ export interface ConfirmationResult {
   contract: Contract;
 }
 
+// ---- Acknowledgment recorded on behalf of the worker -----------------------------
+
+/** The columns written when someone records the acknowledgment for the worker. */
+export interface OnBehalfAcknowledgment {
+  signedAt: Date;
+  signatureText: string;
+  signedVia: string;
+  signedOnBehalfByUserId: string;
+  signedOnBehalfByName: string;
+  signedOnBehalfDate: Date;
+  signedOnBehalfNote: string;
+}
+
+export interface AcknowledgmentRecordedEmail {
+  to: string;
+  workerName: string;
+  businessName: string;
+  contractLabel: string;
+  /** "SDP Global Pay" or the business's name. */
+  recordedBy: string;
+  acknowledgedBy: string;
+  /** YYYY-MM-DD */
+  acknowledgedOn: string;
+}
+
+export interface RecordAcknowledgmentResult {
+  contract: Contract;
+  emailSent: boolean;
+}
+
 // ---- Deleting a contract -------------------------------------------------------
 
 export interface ContractActivityCounts extends ContractDeleteBlockers {

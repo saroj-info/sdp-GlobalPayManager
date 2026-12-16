@@ -633,8 +633,8 @@ export function computeChecklist(draft: Record<string, any>, role: CallerRole): 
     const customerResolved = hasValue(draft.customerBusinessId);
     if (!customerResolved) {
       // Creating a new host client. The modal POSTs these to
-      // /api/businesses/host-clients, and the server uses contactEmail to
-      // provision a business_user login + email temp credentials.
+      // /api/businesses/host-clients. A login is created for contactEmail only
+      // when the user ticks "Send login details to this host client".
       if (!hasValue(draft.clientName)) conditional.push("clientName");
       if (!hasValue(draft.clientContactEmail)) conditional.push("clientContactEmail");
       if (!hasValue(draft.clientAddress)) conditional.push("clientAddress");

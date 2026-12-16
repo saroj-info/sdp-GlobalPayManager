@@ -10,6 +10,7 @@
  * ~20 rows we're returning, not the whole result set.
  */
 
+import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
 import { resolveContractListScope } from "./authorize";
 import { fetchContractList } from "./repository";
@@ -73,6 +74,10 @@ export async function listContracts(user: AuthUser, query: ContractListQuery): P
       return rest;
     });
   }
+  // How an on-behalf acknowledgment was confirmed is between SDP and the employing business.
+  items = items.map((c: any) =>
+    user.userType === "worker" || c.readOnly ? withoutAcknowledgmentNote(c) : c,
+  );
 
   return { ok: true, data: { ...raw, items } };
 }

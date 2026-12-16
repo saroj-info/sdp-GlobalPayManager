@@ -9,6 +9,8 @@ import {
   registerPayInterpreter,
 } from "../server/modules/pay-interpretation/registry";
 import { auPayInterpreterPlugin } from "../server/modules/pay-interpretation/auPlugin";
+import { buildPayableLines, computeOverrideTotals } from "../server/modules/pay-interpretation/payable";
+import { canBulkConfirm } from "../shared/payInterpretation";
 
 // Representative MA000002 synced FWC penalty rows (matching actual DB values)
 const MA000002_PENALTIES = [
@@ -102,18 +104,18 @@ test("interpretAuTimesheet detects per-period Negotiated Rate shortfall and requ
     awardRatesVerified: true,
     awardRulesVerified: true,
     shifts: [
-      // Sunday 8h casual: 7.6h @ 225% ($67.50 = $513.00) + 0.4h @ 175% ($52.50 = $21.00) = $534.00
+      // Sunday 8h casual: every hour @ 225% ($67.50), overtime included (175% would be less) = $540.00
       { id: "sun1", date: "2026-06-14", start: "08:00", end: "16:30", breakMinutes: 30 },
     ],
   });
 
   assert.equal(res.totalHours, 8);
   assert.equal(res.contractPayTotal, 320); // 8 * $40
-  assert.equal(res.interpretedPayTotal, 534);
+  assert.equal(res.interpretedPayTotal, 540);
   assert.equal(res.hasShortfall, true);
-  assert.equal(res.shortfallAmount, 214);
-  assert.equal(res.topUpAmount, 214);
-  assert.equal(res.payableTotal, 534); // contractPayTotal + topUpAmount
+  assert.equal(res.shortfallAmount, 220);
+  assert.equal(res.topUpAmount, 220);
+  assert.equal(res.payableTotal, 540); // contractPayTotal + topUpAmount
   assert.equal(res.status, "needs_review");
 });
 
@@ -233,4 +235,152 @@ test("interpretAuTimesheet honors admin-defined daily ordinary limit (e.g. 10h) 
   assert.equal(res.lines[1].units, 1);
   assert.equal(res.lines[1].amount, 70);
   assert.equal(res.interpretedPayTotal, 570);
+});
+
+// ─── Pay must never fall below the award (review of 2026-12-16) ──────────────────
+
+const PERMANENT_30 = {
+  awardCode: "MA000002",
+  awardName: "Clerks - Private Sector Award",
+  workState: "NSW",
+  employmentType: "permanent",
+  rateMode: "standard_award" as "standard_award" | "negotiated_flat_rate",
+  contractHourlyRate: 30,
+  rateStatutoryBasis: "exclusive" as const,
+  statutoryRatePct: 12,
+  casualLoadingIncluded: false,
+  awardBaseHourlyRate: 30,
+  ordinaryDailyLimit: 7.6,
+  otFirstHours: 2,
+  penalties: MA000002_PENALTIES,
+  holidayDates: new Set<string>(),
+  holidaysLoaded: true,
+  awardRatesVerified: true,
+  awardRulesVerified: true,
+};
+const shift = (id: string, date: string, start: string, end: string) => ({ id, date, start, end, breakMinutes: 0 });
+
+test("overtime on a public holiday, Sunday or Saturday never drops below that day's rate", () => {
+  const holiday = interpretAuTimesheet({
+    ...PERMANENT_30,
+    holidayDates: new Set(["2026-12-25"]),
+    shifts: [shift("h", "2026-12-25", "08:00", "18:00")],
+  });
+  assert.equal(holiday.payableTotal, 750); // 10h @ 250%
+  assert.deepEqual(holiday.lines.map((l) => l.payCode), ["PUBLIC_HOLIDAY", "OT_TIER_1", "OT_TIER_2"]);
+  assert.equal(holiday.lines[1].effectiveRate, 75);
+  assert.match(holiday.lines[1].payCategory, /Public holiday/);
+
+  const sunday = interpretAuTimesheet({ ...PERMANENT_30, shifts: [shift("s", "2026-12-13", "08:00", "18:00")] });
+  assert.equal(sunday.payableTotal, 600); // 10h @ 200%
+
+  // Saturday overtime is dearer than the Saturday rate, so the overtime rate stays.
+  const saturday = interpretAuTimesheet({ ...PERMANENT_30, shifts: [shift("t", "2026-12-12", "08:00", "18:00")] });
+  assert.equal(saturday.payableTotal, 285 + 90 + 24);
+});
+
+test("two entries on one day share one daily limit, in start order", () => {
+  const split = interpretAuTimesheet({
+    ...PERMANENT_30,
+    shifts: [shift("pm", "2026-12-14", "13:00", "18:00"), shift("am", "2026-12-14", "06:00", "11:00")],
+  });
+  const single = interpretAuTimesheet({ ...PERMANENT_30, shifts: [shift("d", "2026-12-14", "08:00", "18:00")] });
+  assert.equal(single.payableTotal, 342);
+  assert.equal(split.payableTotal, 342);
+  assert.equal(split.lines[0].units, 5); // the morning entry is all ordinary time
+
+  const twoDays = interpretAuTimesheet({
+    ...PERMANENT_30,
+    shifts: [shift("a", "2026-12-14", "08:00", "13:00"), shift("b", "2026-12-15", "08:00", "13:00")],
+  });
+  assert.equal(twoDays.payableTotal, 300);
+});
+
+test("a standard award contract below the minimum is paid at the minimum, with a warning", () => {
+  const res = interpretAuTimesheet({
+    ...PERMANENT_30,
+    contractHourlyRate: 20,
+    shifts: [shift("d", "2026-12-14", "09:00", "16:00")],
+  });
+  assert.equal(res.payableTotal, 210);
+  assert.equal(res.status, "needs_review");
+  assert.match(res.warnings.join(" "), /below the MA000002 minimum/);
+
+  const above = interpretAuTimesheet({
+    ...PERMANENT_30,
+    contractHourlyRate: 40,
+    shifts: [shift("d", "2026-12-14", "09:00", "16:00")],
+  });
+  assert.equal(above.payableTotal, 280);
+});
+
+test("an unknown award minimum is incomplete, never 'calculation complete'", () => {
+  for (const rateMode of ["negotiated_flat_rate", "standard_award"] as const) {
+    const res = interpretAuTimesheet({
+      ...PERMANENT_30,
+      rateMode,
+      contractHourlyRate: 15,
+      awardBaseHourlyRate: 0,
+      shifts: [shift("d", "2026-12-14", "09:00", "16:00")],
+    });
+    assert.equal(res.status, "incomplete_rules");
+    assert.match(res.warnings.join(" "), /minimum rate/i);
+  }
+});
+
+test("missing public holiday data needs a review", () => {
+  const shifts = [shift("d", "2026-12-14", "09:00", "16:00")];
+  assert.equal(interpretAuTimesheet({ ...PERMANENT_30, shifts }).status, "calculation_complete");
+  const res = interpretAuTimesheet({ ...PERMANENT_30, holidaysLoaded: false, shifts });
+  assert.equal(res.status, "needs_review");
+  assert.match(res.warnings.join(" "), /public holidays/i);
+});
+
+const payLine = (over: Record<string, unknown>) => ({
+  lineType: "earnings", payCode: "ORDINARY", payCategory: "Ordinary hours", units: "7.0000", unitType: "hours",
+  baseRate: "30.0000", multiplier: "1.0000", effectiveRate: "30.0000", amount: "210.00", workDate: "2026-12-14",
+  isManualOverride: false, overrideNote: null, ...over,
+});
+const sum = (lines: Array<{ amount: number }>) => Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+
+test("payable lines add up to the payable total, for the invoice and the payroll file alike", () => {
+  const topUp = payLine({ lineType: "top_up", payCode: "NEGOTIATED_TOP_UP", unitType: "fixed", units: "1", effectiveRate: "35", amount: "35.00" });
+  const negotiated = (rate: string, contractPay: string, top: string) => ({
+    rateMode: "negotiated_flat_rate", totalHours: "7.0000", contractPayTotal: contractPay, topUpAmount: top,
+    instrumentCode: "MA000002", assumptions: { contractWageExSuper: Number(rate) },
+  });
+
+  const below = buildPayableLines(negotiated("25", "175.00", "35.00"), [payLine({}), topUp]);
+  assert.equal(sum(below), 210);
+  assert.deepEqual(below.map((l) => l.lineType), ["earnings", "top_up"]);
+  assert.equal(below[0].effectiveRate, 25);
+
+  const above = buildPayableLines(negotiated("40", "280.00", "0.00"), [payLine({})]);
+  assert.equal(sum(above), 280);
+
+  const standard = buildPayableLines({ rateMode: "standard_award" }, [payLine({}), payLine({ payCode: "SATURDAY", amount: "75.00" })]);
+  assert.equal(sum(standard), 285);
+  assert.equal(standard[0].workDate, "2026-12-14");
+});
+
+test("a top-up line added to a standard award timesheet counts in the payable total", () => {
+  const lines = [
+    { lineType: "earnings", unitType: "hours", units: 7, amount: 210 },
+    { lineType: "top_up", unitType: "fixed", units: 1, amount: 50 },
+  ];
+  const standard = computeOverrideTotals({ lines, rateMode: "standard_award", wageExSuper: 30 });
+  assert.equal(standard.payableTotal, 260);
+  assert.equal(standard.interpretedPayTotal, 210);
+
+  const negotiated = computeOverrideTotals({ lines: lines.slice(0, 1), rateMode: "negotiated_flat_rate", wageExSuper: 25 });
+  assert.equal(negotiated.shortfallAmount, 35);
+  assert.equal(negotiated.payableTotal, 210);
+});
+
+test("only a clean calculation can be bulk confirmed", () => {
+  assert.equal(canBulkConfirm({ status: "calculation_complete", hasShortfall: false }), true);
+  assert.equal(canBulkConfirm({ status: "calculation_complete", hasShortfall: true }), false);
+  for (const status of ["needs_review", "incomplete_rules", "failed", "approved"]) {
+    assert.equal(canBulkConfirm({ status, hasShortfall: false }), false);
+  }
 });

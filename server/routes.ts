@@ -36,7 +36,7 @@ import { registerDashboardRoutes } from "./modules/dashboard";
 import { registerBusinessProfileRoutes, checkBusinessProfileForContract, businessesService } from "./modules/businesses";
 import { registerBillingTermsRoutes, checkBillingTermsForCreate, checkBillingTermsForUpdate, recordBillingTermsAcceptance, hardDeleteContract } from "./modules/billingTerms";
 import { registerContractLifecycleRoutes } from "./modules/contractLifecycle";
-import { followRateOnRemunerationLines } from "@shared/contractLifecycle";
+import { followRateOnRemunerationLines, withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { registerQuotesRoutes, quotesService, provisionQuoteWorkerLogin } from "./modules/quotes";
 import { registerBusinessEntitiesRoutes, businessEntitiesService } from "./modules/businessEntities";
 import { registerFxRoutes } from "./modules/fx";
@@ -4616,6 +4616,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.user?.id;
       const userType = req.user?.userType;
       const { name, contactEmail, contactName, address, parentBusinessId } = req.body;
+      // The "Send login details to this host client" checkbox. Anything but `true` means no
+      // login and no email; the contact email is still stored for approval emails.
+      const sendLogin = req.body?.sendLogin === true;
 
       if (!name || !name.trim()) {
         return res.status(400).json({ message: "Host client name is required" });
@@ -4654,10 +4657,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ownerId: userId,
       });
 
-      // If a contact email was supplied, provision a login for the host client and email creds.
+      // Only when asked to: provision a login for the contact email and email the credentials.
       // Failures here must not roll back the host client creation.
       let loginCreated = false;
-      if (contactEmail?.trim()) {
+      let loginEmailSent = false;
+      if (sendLogin && contactEmail?.trim()) {
         try {
           const cleanedEmail = contactEmail.trim().toLowerCase();
           const existing = await storage.getUserByEmail(cleanedEmail);
@@ -4683,15 +4687,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
             } catch (ownerErr: any) {
               console.warn('Could not update host client ownerId to new user:', ownerErr);
             }
-            await emailService.sendHostClientCredentialsEmail(cleanedEmail, firstName, hostClient.name, tempPassword);
             loginCreated = true;
+            loginEmailSent = await emailService.sendHostClientCredentialsEmail(cleanedEmail, firstName, hostClient.name, tempPassword);
           }
         } catch (loginErr: any) {
           console.error('Host client login provisioning failed (host client still created):', loginErr);
         }
       }
 
-      res.status(201).json({ ...hostClient, loginCreated });
+      res.status(201).json({ ...hostClient, loginCreated, loginEmailSent });
     } catch (error: any) {
       console.error("Error creating host client:", error);
       res.status(500).json({ message: "Failed to create host client" });
@@ -5478,7 +5482,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const contractsWithStatus = await addDerivedStatusToContracts(contracts);
         const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus, userType);
         const contractsWithRateLines = await addRateLinesToContracts(contractsWithRemuneration);
-        res.json(contractsWithRateLines);
+        res.json(contractsWithRateLines.map((c: any) => withoutAcknowledgmentNote(c)));
         return;
       }
 
@@ -5504,7 +5508,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Contracts where this business is the host client (read-only view)
       const hostClientContracts = await storage.getContractsByCustomerBusiness(business.id);
       // Tag host-client contracts so the frontend can render them read-only
-      const hostClientTagged = hostClientContracts.map((c: any) => ({ ...c, viewerRole: 'host_client', readOnly: true }));
+      const hostClientTagged = hostClientContracts.map((c: any) => ({ ...withoutAcknowledgmentNote(c), viewerRole: 'host_client', readOnly: true }));
       const ownTagged = ownContracts.map((c: any) => ({ ...c, viewerRole: 'employing_business', readOnly: false }));
 
       // Merge, dedupe by id (in case a business is both employing and host client somehow)
@@ -6415,7 +6419,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         hostClientReference: _hccRef,
         hostClientConfirmationDocumentPath: _hccDoc,
         ...contractForSigning
-      } = contract;
+      } = withoutAcknowledgmentNote(contract) as any;
       void _hccNote; void _hccRef; void _hccDoc;
 
       // Who employs the worker (SDP's entity or the business's own), name only.
@@ -7235,6 +7239,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await storage.updateContract(id, {
         signedAt: null,
         signatureText: null,
+        signedVia: null,
+        signedOnBehalfByUserId: null,
+        signedOnBehalfByName: null,
+        signedOnBehalfDate: null,
+        signedOnBehalfNote: null,
         signingToken: null,
         signingIpAddress: null,
         signingLocation: null,
