@@ -527,7 +527,6 @@ export default function Workforce() {
                             <Badge
                               className={`text-xs ${
                                 worker.contractStatus === 'active' ? 'bg-green-100 text-green-800' :
-                                worker.contractStatus === 'pending_sdp_review' ? 'bg-yellow-100 text-yellow-800' :
                                 'bg-secondary-100 text-secondary-700'
                               }`}
                             >

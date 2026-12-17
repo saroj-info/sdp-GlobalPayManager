@@ -57,6 +57,14 @@ export interface ContractInstance {
   createdAt: Date;
 }
 
+/**
+ * Contracts have no SDP review step (removed 2026-12-17). The enum value stays for rows
+ * saved before that, and every reader treats it as ready to issue.
+ */
+export function normaliseContractStatus<T extends string | null | undefined>(status: T): T | 'ready_to_issue' {
+  return status === 'pending_sdp_review' ? 'ready_to_issue' : status;
+}
+
 export interface DerivedContractStatus {
   signatureStatus: 'signed' | 'pending' | 'expired' | 'declined' | 'draft' | 'ready_to_issue';
   termExpired: boolean;
@@ -91,7 +99,7 @@ export function getDerivedContractStatus(
     }
     
     // For ready_to_issue status, preserve the actual status instead of defaulting to draft
-    if (contract.status === 'ready_to_issue') {
+    if (normaliseContractStatus(contract.status) === 'ready_to_issue') {
       return { signatureStatus: 'ready_to_issue', termExpired };
     }
     
@@ -242,8 +250,7 @@ export function getContractStatusLabel(status: string, signingMode?: string | nu
     'expired': 'Signature Expired',
     'declined': 'Declined',
     'draft': 'Draft',
-    'ready_to_issue': 'Ready to Issue',
-    'pending_sdp_review': 'Pending SDP Review'
+    'ready_to_issue': 'Ready to Issue'
   };
   if (isAcknowledgmentMode(signingMode)) {
     labels.signed = 'Acknowledged';
@@ -251,7 +258,7 @@ export function getContractStatusLabel(status: string, signingMode?: string | nu
     labels.expired = 'Acknowledgment Expired';
   }
 
-  return labels[status] || status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+  return labels[normaliseContractStatus(status)] || status.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
 }
 
 /**
@@ -264,11 +271,10 @@ export function getContractStatusVariant(status: string): 'default' | 'secondary
     'expired': 'destructive',
     'declined': 'destructive',
     'draft': 'outline',
-    'ready_to_issue': 'secondary',
-    'pending_sdp_review': 'secondary'
+    'ready_to_issue': 'secondary'
   };
   
-  return variants[status] || 'outline';
+  return variants[normaliseContractStatus(status)] || 'outline';
 }
 
 /**

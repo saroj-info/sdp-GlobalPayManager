@@ -172,14 +172,14 @@ function getEmailTemplateContent(key: string): string {
     contract_request_notification: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
         <div style="background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%); padding: 30px; text-align: center;">
-          <h1 style="color: white; margin: 0; font-size: 28px;">Contract Request Submitted</h1>
+          <h1 style="color: white; margin: 0; font-size: 28px;">New Contract Created</h1>
         </div>
         
         <div style="padding: 30px; background: #ffffff;">
           <h2 style="color: #f59e0b; margin-bottom: 20px;">SDP Team,</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            A new contract request has been submitted by <strong>{{requestorName}}</strong> from <strong>{{businessName}}</strong> and requires your review.
+            <strong>{{requestorName}}</strong> from <strong>{{businessName}}</strong> has created a new contract. It does not need SDP's approval.
           </p>
           
           <div style="background: #fef3c7; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #f59e0b;">
@@ -196,12 +196,12 @@ function getEmailTemplateContent(key: string): string {
           <div style="text-align: center; margin: 30px 0;">
             <a href="{{contractsUrl}}" 
                style="background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%); color: white; padding: 12px 30px; text-decoration: none; border-radius: 6px; font-weight: bold;">
-              Review Contract Request
+              View Contracts
             </a>
           </div>
           
           <p style="color: #6b7280; font-size: 14px; margin-top: 20px;">
-            Please log into the SDP dashboard to review and process this contract request.
+            Log into the SDP dashboard to see the contract.
           </p>
         </div>
         

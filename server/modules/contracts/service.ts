@@ -48,7 +48,7 @@ export async function listContracts(user: AuthUser, query: ContractListQuery): P
   items = await addDerivedStatusToContracts(items);
   items = await addRenewalLinksToContracts(items);
   items = await addEmployerToContracts(items);
-  items = await addRemunerationLinesToContracts(items, user.userType);
+  items = await addRemunerationLinesToContracts(items);
   items = await addRateLinesToContracts(items);
   if (user.userType === "sdp_internal") {
     items = await addBillingLinesToContracts(items);

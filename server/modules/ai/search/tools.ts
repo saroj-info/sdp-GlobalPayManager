@@ -17,6 +17,7 @@ import { listWorkers } from "../../workforce";
 import { listContracts } from "../../contracts";
 import { listTimesheets } from "../../timesheets";
 import { getPrimer, listPrimersForRole } from "./primerRegistry";
+import { normaliseContractStatus } from "@shared/contractHelpers";
 import { computeCostBreakdown, costItemsFor } from "@shared/countryCosts";
 import { buildCountryEmploymentContext } from "../countryEmploymentContext";
 import type { AuthUser, CallerRole, ToolCallRecord } from "./types";
@@ -322,7 +323,7 @@ function toContractRow(c: any) {
     entity: "contract" as const,
     id: c.id,
     contractName: c.contractName ?? null,
-    status: c.status,
+    status: normaliseContractStatus(c.status),
     derivedStatus: c.derivedStatus ?? null,
     workerName: c.worker ? `${c.worker.firstName ?? ""} ${c.worker.lastName ?? ""}`.trim() : null,
     businessName: c.business?.name ?? null,

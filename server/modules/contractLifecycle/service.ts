@@ -37,7 +37,6 @@ import {
   isEndDateLater,
   recordAcknowledgmentSchema,
   renewContractSchema,
-  resolveRenewalStatus,
   SIGNED_ON_BEHALF,
 } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
@@ -338,11 +337,7 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
       customerBillingRate,
       fixedBillingAmount,
       firstTimesheetStartDate: source.requiresTimesheet ? startDate : null,
-      status: resolveRenewalStatus({
-        callerUserType: user.userType,
-        employmentType: source.employmentType,
-        contractorCompliance: source.contractorCompliance,
-      }),
+      status: 'ready_to_issue',
       // A renewal is unsigned and undocumented until it goes through signing.
       contractDocument: null,
       emailSentAt: null,
@@ -435,9 +430,9 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
       await deps.logContractChanges({ contractId: source.id, before: {}, after: { renewedAs: describeContractForLog(withDocument) }, changedBy: user.id });
     } catch (error) { logError("change log failed", error); }
 
-    if (withDocument.status === 'pending_sdp_review') {
+    if (user.userType !== 'sdp_internal') {
       try { await deps.notifySdpOfContractRequest(withDocument, business, worker, user.id); }
-      catch (error) { logError("contract request email failed", error); }
+      catch (error) { logError("new contract email failed", error); }
     }
     if (withDocument.rateType === 'annual' && user.userType !== 'sdp_internal') {
       try { await deps.notifySalaryContract(withDocument, business, worker); }
@@ -546,7 +541,7 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
     if (!contract) return fail(404, "Contract not found", 'CONTRACT_NOT_FOUND');
     const auth = await authorizeWrite(user, contract);
     if (!auth.ok) return auth;
-    const refusal = getAcknowledgmentRefusal(user, contract);
+    const refusal = getAcknowledgmentRefusal(contract);
     if (refusal) return fail(refusal.status, refusal.message, refusal.code);
 
     const parsed = recordAcknowledgmentSchema.safeParse(body);

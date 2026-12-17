@@ -519,6 +519,7 @@ export const workers = pgTable("workers", {
 
 // Employment and contract types
 export const employmentTypeEnum = pgEnum('employment_type', ['contractor', 'permanent', 'fixed_term', 'casual', 'third_party_worker', 'zero_hours', 'at_will', 'gig_worker', 'on_call', 'seasonal', 'part_time']);
+// 'pending_sdp_review' is no longer written (see normaliseContractStatus); kept for old rows.
 export const contractStatusEnum = pgEnum('contract_status', ['draft', 'pending_sdp_review', 'ready_to_issue', 'pending', 'active', 'completed', 'terminated']);
 export const rateTypeEnum = pgEnum('rate_type', ['annual', 'hourly', 'daily']);
 // Host client confirmation of a Customer Work contract (recorded by the business or SDP).
@@ -2205,6 +2206,10 @@ export const insertContractSchema = createInsertSchema(contracts).omit({
   ),
   sdpEntityId: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>
     val === '' || val === null || val === undefined ? null : val
+  ),
+  // No SDP review step any more: a page loaded before that change may still send the old status.
+  status: z.enum(contractStatusEnum.enumValues).nullish().transform((val) =>
+    val === 'pending_sdp_review' ? 'ready_to_issue' as const : val
   ),
   employerType: z.enum(['sdp', 'business_entity']).optional(),
   // FK to fwc_awards.code (stored upper-case). Missing stays undefined so a PUT keeps the stored code.

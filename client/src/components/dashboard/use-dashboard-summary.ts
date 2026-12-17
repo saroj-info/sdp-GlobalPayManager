@@ -22,7 +22,6 @@ export function useDashboardSummary(enabled = true) {
  */
 export const CONTRACT_STATUS_COLOR: Record<string, string> = {
   draft: "var(--chart-1)",
-  pending_sdp_review: "var(--chart-2)",
   ready_to_issue: "var(--chart-3)",
   pending: "var(--chart-4)",
   active: "var(--chart-6)",
@@ -33,7 +32,6 @@ export const CONTRACT_STATUS_COLOR: Record<string, string> = {
 /** Render order for status charts — lifecycle order, stable across tenants. */
 export const CONTRACT_STATUS_ORDER = [
   "draft",
-  "pending_sdp_review",
   "ready_to_issue",
   "pending",
   "active",

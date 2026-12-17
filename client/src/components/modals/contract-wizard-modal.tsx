@@ -1167,22 +1167,6 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       return;
     }
 
-    // Determine contract status based on engagement type, compliance selection, and user type
-    let contractStatus = 'draft';
-    
-    // For SDP internal users, always set to ready_to_issue
-    if ((user as any)?.userType === 'sdp_internal') {
-      contractStatus = 'ready_to_issue';
-    }
-    // For contractor that opted into compliance review, set to ready_to_issue
-    else if (formData.employmentType === 'contractor' && formData.contractorCompliance === true) {
-      contractStatus = 'ready_to_issue';
-    }
-    // All other engagement types require SDP internal review
-    else {
-      contractStatus = 'pending_sdp_review';
-    }
-
     // Calculate firstTimesheetStartDate using the alignment helper
     let firstTimesheetStartDate: string | undefined = undefined;
     if (formData.requiresTimesheet && formData.startDate && formData.timesheetFrequency) {
@@ -1261,7 +1245,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       templateId: formData.signingMode === 'acknowledgment' ? null : formData.templateId, // Include template ID for contract generation
       // Handle custom role titles properly
       roleTitleId: formData.roleTitleId === 'custom' ? null : formData.roleTitleId,
-      status: contractStatus, // Set the appropriate workflow status
+      status: 'ready_to_issue',
       // SDP billing terms acceptance (only when this save needs one)
       ...(termsNeededNow && billingTermsAcceptance ? { billingTermsAcceptance } : {}),
       // Tier discounts: EDIT always sends the key once hydrated (even [] so
@@ -3169,7 +3153,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                         </div>
                       </div>
                       <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
-                        SDP will review and allocate this across base salary, allowances and statutory deductions. The full pay breakdown will be confirmed before the contract is issued.
+                        SDP allocates this across base salary, allowances and statutory deductions after the contract is saved.
                       </div>
                       {/* Salary + Rate-Based: client billing rate (or SDP → business rate for internal on-behalf work) */}
                       {showBillingRate && (
@@ -4263,7 +4247,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                      (user as any)?.userType === 'sdp_internal' || 
                      (formData.employmentType === 'contractor' && !formData.contractorCompliance)
                        ? (formData.signingMode === 'acknowledgment' ? 'Continue to Review' : 'Continue to Contract Generation')
-                       : 'Submit Contract Request'}
+                       : 'Create Contract'}
                   </Button>
                 </div>
               </div>
@@ -4279,10 +4263,10 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                     <CardContent className="p-4">
                       <h4 className="font-medium text-amber-900 mb-2 flex items-center gap-2">
                         <InfoIcon className="h-5 w-5 text-amber-700" />
-                        Contract Submitted for SDP Review
+                        Salary Contract: Pay Breakdown
                       </h4>
                       <p className="text-sm text-amber-800">
-                        SDP Global Pay will review this contract, confirm the pay breakdown across base salary, allowances, and superannuation/pension, and begin onboarding within 24 hours. You will be notified by email once the contract is ready to issue to the worker.
+                        SDP Global Pay adds the pay breakdown across base salary, allowances, and superannuation/pension after the contract is saved. The contract can be sent to the worker at any time; if the worker should see the breakdown, wait until it has been added.
                       </p>
                     </CardContent>
                   </Card>

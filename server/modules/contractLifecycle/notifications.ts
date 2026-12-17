@@ -1,8 +1,7 @@
 /**
  * Emails after a renewal, mirroring POST /api/contracts in routes.ts: the
- * "contract request" email to every SDP user when the new contract needs SDP
- * review, and the salary-contract notification for annual contracts created
- * by a business. Best effort: the service catches and logs failures. Also the notice
+ * "new contract" email to every SDP user when a business created it, and the
+ * salary-contract notification for annual contracts created by a business. Best effort: the service catches and logs failures. Also the notice
  * to the worker that their acknowledgment was recorded for them.
  */
 import { storage } from "../../storage";

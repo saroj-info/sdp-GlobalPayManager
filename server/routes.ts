@@ -129,7 +129,7 @@ import {
   ObjectNotFoundError,
 } from "./objectStorage";
 import { type ContractInstance, type Contract, type Worker, type Country, type RoleTitle, type Business } from "@shared/schema";
-import { getDerivedContractStatus, getTrackingUnit } from "@shared/contractHelpers";
+import { getDerivedContractStatus, getTrackingUnit, normaliseContractStatus } from "@shared/contractHelpers";
 import { registerEmailTestRoutes } from "./routes/emailTestRoute";
 import { getBusinessInvitationTemplate, getWorkerApprovalRequestTemplate, getEmailBaseUrl } from "./emailService";
 
@@ -4830,7 +4830,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             providedByBusinessId: contract.business.id,
             providedByBusinessName: contract.business.name,
             contractCountry: contract.country.name,
-            contractStatus: contract.status,
+            contractStatus: normaliseContractStatus(contract.status),
           });
         }
       }
@@ -5480,7 +5480,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const contracts = await storage.getContractsByWorker(worker.id);
 
         const contractsWithStatus = await addDerivedStatusToContracts(contracts);
-        const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus, userType);
+        const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
         const contractsWithRateLines = await addRateLinesToContracts(contractsWithRemuneration);
         res.json(contractsWithRateLines.map((c: any) => withoutAcknowledgmentNote(c)));
         return;
@@ -5490,7 +5490,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // SDP internal users can see all contracts including billing lines
         const allContracts = await storage.getAllContracts();
         const contractsWithStatus = await addDerivedStatusToContracts(allContracts);
-        const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus, userType);
+        const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
         const contractsWithBillingLines = await addBillingLinesToContracts(contractsWithRemuneration);
         const contractsWithRateLines = await addRateLinesToContracts(contractsWithBillingLines);
         res.json(contractsWithRateLines);
@@ -5520,7 +5520,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const contractsWithStatus = await addDerivedStatusToContracts(merged);
-      const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus, userType);
+      const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
 
       // Enrich with customer business name for contracts with a host client
       const enriched = await Promise.all(
@@ -5555,7 +5555,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const contracts = await storage.getContractsByBusiness(businessId);
       const contractsWithStatus = await addDerivedStatusToContracts(contracts);
-      const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus, userType);
+      const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
       const contractsWithBillingLines = await addBillingLinesToContracts(contractsWithRemuneration);
       const contractsWithRateLines = await addRateLinesToContracts(contractsWithBillingLines);
       res.json(contractsWithRateLines);
@@ -5599,7 +5599,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       const contractsWithStatus = await addDerivedStatusToContracts(contracts);
-      const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus, userType);
+      const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
       res.json(contractsWithRemuneration);
     } catch (error: any) {
       console.error("Error fetching contracts by worker:", error);
@@ -6026,8 +6026,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Send email notification to SDP users if contract requires review
-      if (contract.status === 'pending_sdp_review') {
+      // Tell SDP users about a contract a business created (information only, nothing waits for SDP)
+      if (userType !== 'sdp_internal') {
         try {
           // Get contract details for email
           const worker = await storage.getWorkerById(contract.workerId);
@@ -6062,7 +6062,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
           }
         } catch (emailError: any) {
-          console.error('Failed to send contract request notification email:', emailError);
+          console.error('Failed to send new contract notification email:', emailError);
           // Don't fail the contract creation if email fails
         }
       }
@@ -9089,7 +9089,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 rateType: c.rateType || '',
                 rate: c.rate || '',
                 currency: c.currency || '',
-                status: c.status || '',
+                status: normaliseContractStatus(c.status) || '',
                 startDate: c.startDate || null,
                 endDate: c.endDate || null,
                 rateStructure: c.rateStructure || 'single',
@@ -9179,7 +9179,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 rateStructure: c.rateStructure || '',
                 billingMode: c.billingMode || '',
                 paymentTerms: c.paymentTerms || '',
-                status: c.status || '',
+                status: normaliseContractStatus(c.status) || '',
                 startDate: c.startDate || null,
                 endDate: c.endDate || null,
                 noticePeriodDays: c.noticePeriodDays ?? null,

@@ -776,7 +776,7 @@ class EmailService {
     <div style="padding: 32px 40px;">
       <div style="background-color: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; padding: 16px; margin-bottom: 24px;">
         <strong style="color: #92400e;">Action Required:</strong>
-        <span style="color: #92400e;"> A new salary contract has been submitted and requires SDP to allocate the pay breakdown into remuneration lines and configure billing lines before the contract can be issued.</span>
+        <span style="color: #92400e;"> A new salary contract has been submitted and needs SDP to allocate the pay breakdown into remuneration lines and configure billing lines. The business can send the contract to the worker at any time, so please do this soon.</span>
       </div>
       <h2 style="color: #1e3a5f; font-size: 18px; margin: 0 0 20px 0;">New Salary Contract Details</h2>
       <table style="width: 100%; border-collapse: collapse;">
@@ -794,7 +794,6 @@ class EmailService {
           <li>Log into the SDP Admin platform and locate this contract.</li>
           <li>Review the total package value and allocate the breakdown across remuneration lines (base salary, allowances, superannuation/pension).</li>
           <li>Configure the SDP billing lines (management fee, employer contributions, etc.).</li>
-          <li>Move the contract from <em>Pending SDP Review</em> to <em>Ready to Issue</em> once complete.</li>
         </ol>
       </div>
     </div>
@@ -1640,18 +1639,18 @@ export function getContractReadyTemplate(workerName: string, businessName: strin
 
 export function getContractRequestTemplate(businessName: string, workerName: string, contractType: string, roleName: string, requestorName: string): EmailTemplate {
   return {
-    subject: 'New Contract Request Submitted',
+    subject: 'New Contract Created',
     html: `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff;">
         <div style="background-color: #f59e0b; padding: 30px; text-align: center;">
-          <h1 style="color: #ffffff !important; margin: 0; font-size: 28px; font-weight: bold;">Contract Request Submitted</h1>
+          <h1 style="color: #ffffff !important; margin: 0; font-size: 28px; font-weight: bold;">New Contract Created</h1>
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
           <h2 style="color: #f59e0b; margin-bottom: 20px; font-weight: bold;">SDP Team,</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            A new contract request has been submitted by <strong>${requestorName}</strong> from <strong>${businessName}</strong> and requires your review.
+            <strong>${requestorName}</strong> from <strong>${businessName}</strong> has created a new contract. It does not need SDP's approval.
           </p>
           
           <div style="background-color: #fef3c7; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #f59e0b;">
@@ -1661,18 +1660,8 @@ export function getContractRequestTemplate(businessName: string, workerName: str
               <li><strong>Business:</strong> ${businessName}</li>
               <li><strong>Role:</strong> ${roleName}</li>
               <li><strong>Employment Type:</strong> ${contractType}</li>
-              <li><strong>Requested by:</strong> ${requestorName}</li>
+              <li><strong>Created by:</strong> ${requestorName}</li>
             </ul>
-          </div>
-          
-          <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
-            <h3 style="color: #f59e0b; margin-top: 0; font-weight: bold;">Required Actions:</h3>
-            <ol style="color: #374151; line-height: 1.6;">
-              <li>Review the contract request details</li>
-              <li>Select appropriate contract template</li>
-              <li>Add SDP Pay structuring if required</li>
-              <li>Generate and issue the contract</li>
-            </ol>
           </div>
           
           <table width="100%" cellpadding="0" cellspacing="0" style="margin: 30px 0;">
@@ -1680,7 +1669,7 @@ export function getContractRequestTemplate(businessName: string, workerName: str
               <td align="center">
                 <a href="${getEmailBaseUrl()}/contracts" 
                    style="display: inline-block; background-color: #f59e0b; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">
-                  Review Contract Requests
+                  View Contracts
                 </a>
               </td>
             </tr>
@@ -1688,7 +1677,7 @@ export function getContractRequestTemplate(businessName: string, workerName: str
         </div>
       </div>
     `,
-    text: `New Contract Request - SDP Team\n\nA contract request from ${businessName} requires your review.\n\nWorker: ${workerName}\nRole: ${roleName}\nType: ${contractType}\nRequested by: ${requestorName}\n\nReview: ${getEmailBaseUrl()}/contracts`
+    text: `New Contract Created - SDP Team\n\n${businessName} has created a new contract. It does not need SDP's approval.\n\nWorker: ${workerName}\nRole: ${roleName}\nType: ${contractType}\nCreated by: ${requestorName}\n\nView: ${getEmailBaseUrl()}/contracts`
   };
 }
 

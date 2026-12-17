@@ -6,6 +6,7 @@
 
 import { resolveDashboardScope } from "./authorize";
 import * as repo from "./repository";
+import { normaliseContractStatus } from "@shared/contractHelpers";
 import type {
   AuthUser,
   SummaryResult,
@@ -87,7 +88,7 @@ function normalizeStatusCounts(
 ): StatusCount[] {
   const merged = new Map<string, number>();
   for (const r of rows) {
-    const s = r.status ?? fallback;
+    const s = normaliseContractStatus(r.status) ?? fallback;
     merged.set(s, (merged.get(s) ?? 0) + r.count);
   }
   return Array.from(merged.entries())
@@ -261,7 +262,7 @@ export async function getDashboardSummary(user: AuthUser): Promise<SummaryResult
       contracts: contractRows.map(c => ({
         id: c.id,
         contractName: c.contractName,
-        status: c.status ?? "draft",
+        status: normaliseContractStatus(c.status) ?? "draft",
         rateType: c.rateType,
         currency: c.currency,
         startDate: c.startDate.toISOString(),

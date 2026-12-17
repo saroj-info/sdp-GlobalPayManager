@@ -149,17 +149,6 @@ export function isEndDateLater(currentEnd: Date | string | null | undefined, nex
   return !current || nextEndDay > current;
 }
 
-/** Same rule as the contract wizard's submit handler. */
-export function resolveRenewalStatus(args: {
-  callerUserType: string;
-  employmentType?: string | null;
-  contractorCompliance?: boolean | null;
-}): "ready_to_issue" | "pending_sdp_review" {
-  if (args.callerUserType === "sdp_internal") return "ready_to_issue";
-  if (args.employmentType === "contractor" && args.contractorCompliance === true) return "ready_to_issue";
-  return "pending_sdp_review";
-}
-
 export interface RemunerationLineLike {
   amount: string | number | null | undefined;
   description?: string | null;
@@ -242,7 +231,6 @@ type AcknowledgmentRefusal = { status: number; code: string; message: string };
 
 /** Why this contract cannot be acknowledged on the worker's behalf, or null. Ownership is checked separately. */
 export function getAcknowledgmentRefusal(
-  user: { userType?: string | null } | null | undefined,
   contract: { signingMode?: string | null; signedAt?: Date | string | null; status?: string | null },
 ): AcknowledgmentRefusal | null {
   if (contract.signingMode !== "acknowledgment") {
@@ -258,14 +246,6 @@ export function getAcknowledgmentRefusal(
   if (contract.status === "terminated") {
     return { status: 409, code: "CONTRACT_TERMINATED", message: "A terminated contract cannot be acknowledged." };
   }
-  // Recording makes the contract active, so a business must not use it to skip SDP's review.
-  if (contract.status === "pending_sdp_review" && user?.userType !== "sdp_internal") {
-    return {
-      status: 409,
-      code: "CONTRACT_PENDING_SDP_REVIEW",
-      message: "SDP is still reviewing this contract. You can record the acknowledgment once the review is done.",
-    };
-  }
   return null;
 }
 
@@ -277,7 +257,7 @@ export function canRecordAcknowledgment(
     | undefined,
 ): boolean {
   if (!contract || !canUseContractActions(user, contract)) return false;
-  return getAcknowledgmentRefusal(user, contract) === null;
+  return getAcknowledgmentRefusal(contract) === null;
 }
 
 /** For any contract row that goes to a worker, a host client or a public page. */

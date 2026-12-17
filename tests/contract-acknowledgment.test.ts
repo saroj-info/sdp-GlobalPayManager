@@ -75,8 +75,8 @@ test("who may record, and on which contracts", () => {
   assert.equal(canRecordAcknowledgment(SDP, { ...baseContract, signingMode: "electronic" }), false);
   assert.equal(canRecordAcknowledgment(SDP, { ...baseContract, signedAt: NOW }), false);
   assert.equal(canRecordAcknowledgment(SDP, { ...baseContract, status: "terminated" }), false);
-  assert.equal(canRecordAcknowledgment(SDP, { ...baseContract, status: "pending_sdp_review" }), true);
-  assert.equal(canRecordAcknowledgment(OWNER, { ...baseContract, status: "pending_sdp_review" }), false);
+  // Contracts saved before the SDP review step was removed are not held back by it.
+  assert.equal(canRecordAcknowledgment(OWNER, { ...baseContract, status: "pending_sdp_review" }), true);
 });
 
 test("the internal note is removed for workers and host clients", () => {
@@ -85,7 +85,7 @@ test("the internal note is removed for workers and host clients", () => {
 });
 
 test("SDP records it: the contract is signed, logged and the worker is told", async () => {
-  const { service, calls } = setup({ status: "pending_sdp_review" });
+  const { service, calls } = setup();
   const result = await service.recordAcknowledgment(SDP, "c1", BODY);
   assert.equal(result.ok, true);
   assert.equal(result.ok && result.data.emailSent, true);
@@ -122,7 +122,6 @@ const refused: Array<[string, any, Record<string, unknown>, any, number, string]
   ["an electronic contract", SDP, { signingMode: "electronic" }, BODY, 400, "ACKNOWLEDGMENT_NOT_APPLICABLE"],
   ["an acknowledged contract", SDP, { signedAt: NOW }, BODY, 409, "CONTRACT_ALREADY_ACKNOWLEDGED"],
   ["a terminated contract", SDP, { status: "terminated" }, BODY, 409, "CONTRACT_TERMINATED"],
-  ["a business while SDP reviews", OWNER, { status: "pending_sdp_review" }, BODY, 409, "CONTRACT_PENDING_SDP_REVIEW"],
   ["a missing note", SDP, {}, { ...BODY, note: "" }, 400, "ACKNOWLEDGMENT_INVALID"],
 ];
 for (const [name, user, overrides, body, status, code] of refused) {

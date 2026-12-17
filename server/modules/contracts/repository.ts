@@ -9,6 +9,7 @@
 import { db } from "../../db";
 import { contracts, workers, businesses, countries, roleTitles } from "@shared/schema";
 import { and, or, eq, ilike, inArray, isNull, isNotNull, sql, asc, desc, type SQL } from "drizzle-orm";
+import { normaliseContractStatus } from "@shared/contractHelpers";
 import type { ContractListQuery, ContractListResult, ContractListScope, SortKey } from "./types";
 
 function orderClause(sortBy: SortKey) {
@@ -53,6 +54,8 @@ function buildWhere(scope: ContractListScope, query: ContractListQuery): SQL | u
         isNull(contracts.signedAt),
       );
       if (pendingClause) conditions.push(pendingClause);
+    } else if (normaliseContractStatus(query.status) === "ready_to_issue") {
+      conditions.push(inArray(contracts.status, ["ready_to_issue", "pending_sdp_review"]));
     } else {
       conditions.push(eq(contracts.status, query.status as any));
     }

@@ -1,5 +1,6 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
+import { getContractStatusLabel } from "@shared/contractHelpers";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import {
@@ -196,7 +197,7 @@ export function PurchaseOrderDetailsModal({ po, open, onOpenChange }: PurchaseOr
                   {contract.startDate && <Row icon={Calendar} label="Start date" value={fmtDate(contract.startDate)} />}
                   {contract.endDate && <Row icon={Calendar} label="End date" value={fmtDate(contract.endDate)} />}
                   {contract.status && (
-                    <Row label="Status" value={<Badge className="text-xs capitalize">{contract.status}</Badge>} />
+                    <Row label="Status" value={<Badge className="text-xs">{getContractStatusLabel(contract.status)}</Badge>} />
                   )}
                 </div>
               </div>

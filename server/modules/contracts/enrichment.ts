@@ -50,11 +50,10 @@ export function normalizeDateFields(obj: Record<string, any>) {
   return normalized;
 }
 
-/** Attach per-contract remuneration line arrays. Suppresses lines on pending
- *  salary contracts for business users so they don't see the SDP-internal split. */
+/** Attach per-contract remuneration line arrays. */
 export async function addRemunerationLinesToContracts<
-  T extends { id: string; rateType?: string | null; status?: string | null },
->(contracts: T[], requesterUserType?: string): Promise<(T & { remunerationLines: any[] })[]> {
+  T extends { id: string },
+>(contracts: T[]): Promise<(T & { remunerationLines: any[] })[]> {
   if (contracts.length === 0) return [];
 
   const contractIds = contracts.map(c => c.id);
@@ -63,15 +62,7 @@ export async function addRemunerationLinesToContracts<
   const byId = new Map<string, any[]>();
   contractIds.forEach((id, i) => byId.set(id, lines[i]));
 
-  const isBusinessUser =
-    requesterUserType && requesterUserType !== "sdp_internal" && requesterUserType !== "sdp_super_admin";
-
-  return contracts.map(contract => {
-    if (isBusinessUser && contract.rateType === "annual" && contract.status === "pending_sdp_review") {
-      return { ...contract, remunerationLines: [] };
-    }
-    return { ...contract, remunerationLines: byId.get(contract.id) || [] };
-  });
+  return contracts.map(contract => ({ ...contract, remunerationLines: byId.get(contract.id) || [] }));
 }
 
 /** Attach per-project rate lines to multi-rate contracts only. */

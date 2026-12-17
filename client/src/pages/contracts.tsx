@@ -1396,7 +1396,7 @@ export default function ContractsPage() {
   // server-side, not values of the contract_status enum.
   const statusFilterToServer: Record<string, string | undefined> = {
     all: undefined,
-    pending_sdp_review: "pending_sdp_review",
+    ready_to_issue: "ready_to_issue",
     active: "active",
     signed: "signed",
     pending_signature: "pending_signature",
@@ -1737,7 +1737,7 @@ export default function ContractsPage() {
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="all">All Contracts</SelectItem>
-                        <SelectItem value="pending_sdp_review">Pending Review</SelectItem>
+                        <SelectItem value="ready_to_issue">Ready to Issue</SelectItem>
                         <SelectItem value="active">Active Contracts</SelectItem>
                         <SelectItem value="signed">Signed / Acknowledged</SelectItem>
                         <SelectItem value="pending_signature">Pending Signature / Acknowledgment</SelectItem>
@@ -2624,16 +2624,6 @@ export default function ContractsPage() {
                 )}
 
               </div>
-
-              {/* Remuneration Lines — Gating for business users viewing pending salary contracts */}
-              {(user as any)?.userType === 'business_user' && selectedContract.rateType === 'annual' && selectedContract.status === 'pending_sdp_review' && (
-                <div className="flex items-start gap-3 p-4 bg-amber-50 border border-amber-200 rounded-lg">
-                  <Info className="h-4 w-4 text-amber-600 mt-0.5 flex-shrink-0" />
-                  <p className="text-sm text-amber-800">
-                    Pay breakdown pending SDP confirmation. You will be notified once the breakdown has been reviewed and the contract is ready to issue.
-                  </p>
-                </div>
-              )}
 
               {/* SDP Remuneration Lines Panel — SDP internal only */}
               {((user as any)?.userType === 'sdp_internal' || (user as any)?.userType === 'sdp_super_admin') && (
