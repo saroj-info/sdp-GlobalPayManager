@@ -17,6 +17,7 @@ export interface TimesheetListQuery {
   pageSize: number;
   status?: string;          // 'draft' | 'submitted' | 'approved' | 'rejected'
   id?: string;              // one timesheet only (deep link `?open=` from the approval email)
+  contractId?: string;      // one contract's timesheets (suggested periods in the create dialog)
   search?: string;          // worker name
   countryId?: string;
   businessId?: string;

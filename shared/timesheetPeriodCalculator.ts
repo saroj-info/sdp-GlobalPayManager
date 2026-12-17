@@ -357,6 +357,7 @@ export interface PeriodScheduleEntry {
 export interface PeriodScheduleInput {
   startDate: string | Date;            // contract start (or first timesheet start)
   endDate?: string | Date | null;      // contract end (optional)
+  until?: Date;                        // go past maxPeriods to reach this day (never past endDate)
   timesheetFrequency?: string | null;  // 'weekly' | 'fortnightly' | 'semi_monthly' | 'monthly'
   timesheetCalculationMethod?: string | null;
   paymentScheduleType?: string | null; // 'days_after' | 'specific_day'
@@ -435,7 +436,8 @@ export function generatePeriodSchedule(
   const periods: PeriodScheduleEntry[] = [];
   let currentPeriodStart = new Date(contractStartDate);
 
-  for (let i = 0; i < cap; i++) {
+  const reachesUntil = () => !!input.until && currentPeriodStart <= input.until;
+  for (let i = 0; i < cap || reachesUntil(); i++) {
     if (contractEndDate && currentPeriodStart > contractEndDate) break;
 
     let periodEnd = new Date(currentPeriodStart);

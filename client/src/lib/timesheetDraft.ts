@@ -41,6 +41,27 @@ export function toDayKey(d: string | Date): string {
   return format(new Date(d), "yyyy-MM-dd");
 }
 
+/** The periods one contract already has a timesheet for. The list holds other contracts' and workers' rows too. */
+export function existingPeriodKeysFor(
+  timesheets: { contractId: string; periodStart: string | Date; periodEnd: string | Date }[],
+  contractId: string,
+): Set<string> {
+  return new Set(
+    timesheets
+      .filter((t) => t.contractId === contractId)
+      .map((t) => periodKeyOf(toDayKey(t.periodStart), toDayKey(t.periodEnd))),
+  );
+}
+
+/**
+ * Suggested periods ending before this day are left out. Null (leave none out) once the contract's
+ * last period is that old, or an ended contract would offer nothing at all.
+ */
+export function suggestedPeriodCutoff(today: Date, lastPeriodEnd: Date | undefined): Date | null {
+  const weekAgo = addDays(today, -7);
+  return lastPeriodEnd && lastPeriodEnd < weekAgo ? null : weekAgo;
+}
+
 /** "8.00" → "8", "0.50" → "0.5" (the daily select's values), "" / null → "". */
 const numStr = (v: unknown): string => {
   if (v === null || v === undefined || v === "") return "";

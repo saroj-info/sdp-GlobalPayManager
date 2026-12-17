@@ -43,7 +43,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
-import { generatePeriodDates, blankEntry, periodKeyOf, toDayKey, entriesFromSaved } from "@/lib/timesheetDraft";
+import { generatePeriodDates, blankEntry, periodKeyOf, toDayKey, entriesFromSaved, existingPeriodKeysFor, suggestedPeriodCutoff } from "@/lib/timesheetDraft";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -447,6 +447,15 @@ export default function Timesheets() {
   const formatPeriod = (p: { startDate: Date | string; endDate: Date | string }) =>
     `${format(new Date(p.startDate), 'MMM d')} – ${format(new Date(p.endDate), 'MMM d, yyyy')}`;
 
+  // The page list holds one page of every contract's timesheets; suggested periods need all of this contract's.
+  const contractTimesheetParams = { contractId: activeTimesheetContract?.id as string | undefined, pageSize: 100 };
+  const { data: contractTimesheets } = useQuery<{ items: any[] }>({
+    queryKey: ['/api/timesheets/list', contractTimesheetParams],
+    queryFn: async () =>
+      (await apiRequest('GET', `/api/timesheets/list?contractId=${contractTimesheetParams.contractId}&pageSize=${contractTimesheetParams.pageSize}`)).json(),
+    enabled: isAuthenticated && showCreateTimesheet && !editingTimesheet && Boolean(contractTimesheetParams.contractId),
+  });
+
   // Suggested periods — computed using the SAME logic as the contract wizard's
   // "Timesheet Periods & Pay Dates Preview" so the user sees consistent dates everywhere.
   // We generate the schedule from contract start, then surface the next few periods that
@@ -459,9 +468,12 @@ export default function Timesheets() {
     if (!start) return [];
 
     // For contracts with an end date, generate every period in the term so the user sees all of them.
-    // For open-ended contracts, cap at 24 periods so the dropdown stays sane.
+    // Long contracts run to the end of the lookahead window, however long ago they started.
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const ahead = addDays(today, c.endDate ? 365 : 90);
     const all = generatePeriodSchedule({
       startDate: start,
+      until: ahead,
       endDate: c.endDate || null,
       timesheetFrequency: c.timesheetFrequency,
       timesheetCalculationMethod: c.timesheetCalculationMethod,
@@ -471,26 +483,20 @@ export default function Timesheets() {
     }, c.endDate ? 200 : 24);
 
     // Drafts included: a period with a draft is continued from the list (Edit), not created twice.
-    const existingPeriodKeys = new Set(
-      (timesheets as any[])
-        .map((t) => `${format(new Date(t.periodStart), 'yyyy-MM-dd')}_${format(new Date(t.periodEnd), 'yyyy-MM-dd')}`)
-    );
-
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    const cutoff = addDays(today, -7); // include periods that ended within the last week
+    const existingPeriodKeys = existingPeriodKeysFor(contractTimesheets?.items ?? timesheets, c.id);
+    const cutoff = suggestedPeriodCutoff(today, all[all.length - 1]?.end);
 
     // Surface every unsubmitted period in the contract term (or up to ~12 ahead for open-ended contracts).
     const out: (PeriodScheduleEntry & { key: string; startDate: Date; endDate: Date; paymentDate: Date | null })[] = [];
-    const ahead = new Date(today); ahead.setDate(ahead.getDate() + (c.endDate ? 365 : 90));
     for (const p of all) {
-      if (p.end < cutoff) continue;       // skip periods that ended >1 week ago
+      if (cutoff && p.end < cutoff) continue; // skip periods that ended >1 week ago
       if (p.start > ahead) break;          // don't show periods more than the lookahead window away
       const key = `${format(p.start, 'yyyy-MM-dd')}_${format(p.end, 'yyyy-MM-dd')}`;
       if (existingPeriodKeys.has(key)) continue;
       out.push({ ...p, key, startDate: p.start, endDate: p.end, paymentDate: p.payDate || null });
     }
     return out;
-  }, [activeTimesheetContract, timesheets]);
+  }, [activeTimesheetContract, contractTimesheets, timesheets]);
 
   // The unit the worker is asked to log on their timesheet AND the unit that drives
   // the auto-invoice customer-billing math. For client work, the host-client's billing
