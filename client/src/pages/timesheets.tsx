@@ -480,6 +480,7 @@ export default function Timesheets() {
       paymentScheduleType: c.paymentScheduleType,
       paymentDay: c.paymentDay,
       paymentDaysAfterPeriod: c.paymentDaysAfterPeriod,
+      payFrequency: c.payFrequency,
     }, c.endDate ? 200 : 24);
 
     // Drafts included: a period with a draft is continued from the list (Edit), not created twice.

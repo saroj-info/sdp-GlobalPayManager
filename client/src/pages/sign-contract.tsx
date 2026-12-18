@@ -488,6 +488,12 @@ export default function SignContract() {
                             <Badge variant="outline" className="mt-1">{titleCase(c.timesheetFrequency)}</Badge>
                           </div>
                         )}
+                        {c.payFrequency && (
+                          <div>
+                            <Label className="text-sm font-medium text-gray-500">Pay Frequency</Label>
+                            <Badge variant="outline" className="mt-1" data-testid="text-signing-pay-frequency">{titleCase(c.payFrequency)}</Badge>
+                          </div>
+                        )}
                         {c.timesheetCalculationMethod && (
                           <div>
                             <Label className="text-sm font-medium text-gray-500">Calculation Method</Label>
@@ -529,6 +535,7 @@ export default function SignContract() {
                           paymentScheduleType: c.paymentScheduleType,
                           paymentDay: c.paymentDay,
                           paymentDaysAfterPeriod: c.paymentDaysAfterPeriod,
+                          payFrequency: c.payFrequency,
                         }, 8);
                         if (schedule.length === 0) return null;
                         const fmt = (d: Date) => d.toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' });

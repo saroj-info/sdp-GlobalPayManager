@@ -25,6 +25,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { getContractStatusLabel, getContractStatusVariant, getSigningVocabulary } from "@shared/contractHelpers";
 import { generatePeriodSchedule } from "@shared/timesheetPeriodCalculator";
+import { payFrequencyLabel } from "@shared/payPeriods";
 import { DataPagination } from "@/components/ui/data-pagination";
 import { ContractActionsMenu } from "@/components/contracts/contract-actions-menu";
 import { NegotiatedRateCheckerPanel } from "@/components/contracts/NegotiatedRateCheckerPanel";
@@ -2288,6 +2289,14 @@ export default function ContractsPage() {
                         </p>
                       </div>
                     )}
+                    {selectedContract.requiresTimesheet && (
+                      <div>
+                        <p className="text-xs text-muted-foreground">Pay Frequency</p>
+                        <p className="font-medium" data-testid="detail-pay-frequency">
+                          {payFrequencyLabel(selectedContract.payFrequency) || 'Not set (one invoice per timesheet)'}
+                        </p>
+                      </div>
+                    )}
                     {(selectedContract as any).timesheetCalculationMethod && (
                       <div>
                         <p className="text-xs text-muted-foreground">Period Calc Method</p>
@@ -2442,6 +2451,7 @@ export default function ContractsPage() {
                         paymentScheduleType: (selectedContract as any).paymentScheduleType,
                         paymentDay: (selectedContract as any).paymentDay,
                         paymentDaysAfterPeriod: (selectedContract as any).paymentDaysAfterPeriod,
+                        payFrequency: selectedContract.payFrequency,
                       },
                       6,
                     );

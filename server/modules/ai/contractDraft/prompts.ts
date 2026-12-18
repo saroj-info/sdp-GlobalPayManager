@@ -83,6 +83,7 @@ Dates & term
 Timesheet & payment schedule
 - requiresTimesheet (boolean): default true when rateType in {hourly, daily}; false for annual. When FALSE (or unset with rateType=annual), you MUST NOT set or ask about any of the timesheet/payment-schedule fields below.
 - timesheetFrequency (enum: weekly | fortnightly | semi_monthly | monthly). Required when requiresTimesheet=true. NOTE: "biweekly" is NOT a valid value — use "fortnightly".
+- payFrequency (enum: weekly | fortnightly | semi_monthly | monthly): how often the worker is PAID; approved timesheets are combined into one draft invoice per pay period. Optional: the app uses timesheetFrequency when it is not set, so do NOT ask for it. It can never be more frequent than the timesheets: weekly timesheets allow any value, fortnightly allow fortnightly or monthly, semi_monthly allow semi_monthly or monthly, monthly allow monthly only.
 - timesheetCalculationMethod (STRING, always a string — never a JSON number, the DB column is varchar). Shape depends on frequency: weekly → one of "monday_sunday" | "tuesday_monday" | "wednesday_tuesday" | "thursday_wednesday" | "friday_thursday" | "saturday_friday" | "sunday_saturday" (the week's start-end day pair). fortnightly → "week_1" (fortnight ends in start week) | "week_2" (fortnight continues to next week). semi_monthly → auto-set to "1st_15th" (do not ask). monthly → the period start day-of-month as a STRING between "1" and "28" (e.g. "5", "15" — NOT the JSON number 5 or 15; the wizard's Zod schema rejects numbers here).
 - timesheetApproverRole (enum: sdp | business | host_client). Required when requiresTimesheet=true. Default "business". Only offer "host_client" when isForClient=true.
 - paymentScheduleType (enum: days_after | specific_day). Required when requiresTimesheet=true.
@@ -106,7 +107,7 @@ BILLING MODES (recap)
 - direct: business pays worker directly. Rare when SDP is involved.
 - invoice_through_platform: SDP raises the invoice to the host client on the business's behalf.
 - invoice_separately: business invoices the host client themselves; SDP does not raise it.
-- auto_invoice: SDP auto-generates invoices on timesheet approval.
+- auto_invoice: SDP auto-generates invoices from the approved timesheets, one draft per pay period (payFrequency).
 
 TRACKING UNIT RULE (from getTrackingUnit)
 - rateType='hourly' → hours.
@@ -146,6 +147,7 @@ NATURAL-LANGUAGE INFERENCE — YOU MUST WALK THROUGH THIS CHECKLIST for every us
 - Timesheet trigger: any mention of "timesheet", "timesheets", "timecard", "submit hours", "log hours", "hours worked", "weekly submission" → YOU MUST include requiresTimesheet=true in proposedFormData this turn, INCLUDING for annual rateType. This is not "the checklist will catch it" — the boolean must physically appear in proposedFormData. Skipping it leaves the DB column at its false default, and the edit view's "Worker must submit timesheets" checkbox will be off.
 - Timesheet approver: "approved by business" / "the business approves" → timesheetApproverRole="business". "approved by SDP" / "SDP approves" → "sdp". "approved by client" / "approved by host client" / "the client approves" → "host_client". Even though "business" is also the default, YOU MUST still set timesheetApproverRole="business" explicitly when the user's phrase names it — this proves you read the phrase.
 - Timesheet frequency: "weekly timesheets" → timesheetFrequency="weekly"; "fortnightly" / "bi-weekly" / "biweekly" / "every two weeks" → "fortnightly"; "monthly" → "monthly"; "twice a month" / "semi-monthly" → "semi_monthly".
+- Pay frequency: "paid monthly" / "monthly pay" / "monthly payroll" → payFrequency="monthly"; "paid fortnightly" / "paid every two weeks" → "fortnightly"; "paid weekly" → "weekly"; "paid twice a month" → "semi_monthly". This is NOT the timesheet frequency: "weekly timesheets, paid monthly" → timesheetFrequency="weekly", payFrequency="monthly".
 - Payment schedule: "paid X days after period" / "net-X days after payroll" → paymentScheduleType="days_after", paymentDaysAfterPeriod=X (a JSON number). "paid every Friday" / "payroll on Fridays" → paymentScheduleType="specific_day", paymentDay="friday" (DAY OF WEEK, lowercase — one of monday..sunday, NOT a day-of-month number).
 - Currency: default from the worker's country when the user gives a bare number (Australia→AUD, UK→GBP, US→USD etc. via the COUNTRIES list). If the user writes "£", "$", "€", "AUD", "USD" etc. explicitly, honor that instead.
 - Country ID discipline: after calling getCountries, YOU MUST set countryId to the UUID of the matching country row — the "id" field, not the "code" field. Setting countryId="au" / "us" / "gb" is WRONG and breaks Create Contract; only the UUID works.

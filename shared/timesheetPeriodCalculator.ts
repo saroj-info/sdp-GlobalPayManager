@@ -5,6 +5,7 @@
  */
 
 import { addDays, addMonths, startOfWeek, endOfWeek, format, differenceInDays, isBefore, isAfter, startOfMonth, endOfMonth, getDay } from 'date-fns';
+import { payPeriodFor, weekStartFromMethod, type PayPeriod, type PayPeriodContract } from './payPeriods';
 
 export interface TimesheetPeriodConfig {
   frequency: 'weekly' | 'fortnightly' | 'semi_monthly' | 'monthly';
@@ -363,19 +364,7 @@ export interface PeriodScheduleInput {
   paymentScheduleType?: string | null; // 'days_after' | 'specific_day'
   paymentDay?: string | null;
   paymentDaysAfterPeriod?: number | null;
-}
-
-function dayOfWeekFromCalcMethod(method: string | null | undefined): number {
-  const map: Record<string, number> = {
-    monday_sunday: 1,
-    tuesday_monday: 2,
-    wednesday_tuesday: 3,
-    thursday_wednesday: 4,
-    friday_thursday: 5,
-    saturday_friday: 6,
-    sunday_saturday: 0,
-  };
-  return method && map[method] !== undefined ? map[method] : 1;
+  payFrequency?: string | null;        // pay dates count from the end of the pay period (shared/payPeriods.ts)
 }
 
 function payDateFor(periodEnd: Date, scheduleType?: string | null, paymentDay?: string | null, daysAfter?: number | null): Date {
@@ -433,6 +422,19 @@ export function generatePeriodSchedule(
   const contractEndDate = input.endDate ? parseLocal(input.endDate) : null;
   const cap = contractEndDate ? Math.max(maxPeriods, 100) : maxPeriods;
 
+  const dayString = (d: Date) =>
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const payContract: PayPeriodContract = {
+    ...input,
+    startDate: dayString(contractStartDate),
+    endDate: contractEndDate ? dayString(contractEndDate) : null,
+  };
+  const payDateOf = (periodEnd: Date): Date => {
+    const payPeriod = payPeriodFor(payContract, dayString(periodEnd));
+    const from = payPeriod ? parseLocal(payPeriod.end)! : periodEnd;
+    return payDateFor(from, input.paymentScheduleType, input.paymentDay, input.paymentDaysAfterPeriod);
+  };
+
   const periods: PeriodScheduleEntry[] = [];
   let currentPeriodStart = new Date(contractStartDate);
 
@@ -444,7 +446,7 @@ export function generatePeriodSchedule(
 
     switch (input.timesheetFrequency) {
       case 'weekly': {
-        const weekStartDay = dayOfWeekFromCalcMethod(input.timesheetCalculationMethod);
+        const weekStartDay = weekStartFromMethod(input.timesheetCalculationMethod);
         const weekEndDay = weekStartDay === 0 ? 6 : weekStartDay - 1;
         let daysToAdd = weekEndDay - currentPeriodStart.getDay();
         if (daysToAdd < 0) daysToAdd += 7;
@@ -504,7 +506,7 @@ export function generatePeriodSchedule(
         number: i + 1,
         start: new Date(currentPeriodStart),
         end: periodEnd,
-        payDate: payDateFor(periodEnd, input.paymentScheduleType, input.paymentDay, input.paymentDaysAfterPeriod),
+        payDate: payDateOf(periodEnd),
       });
       break;
     }
@@ -513,7 +515,7 @@ export function generatePeriodSchedule(
       number: i + 1,
       start: new Date(currentPeriodStart),
       end: periodEnd,
-      payDate: payDateFor(periodEnd, input.paymentScheduleType, input.paymentDay, input.paymentDaysAfterPeriod),
+      payDate: payDateOf(periodEnd),
     });
 
     currentPeriodStart = new Date(periodEnd);
@@ -521,6 +523,27 @@ export function generatePeriodSchedule(
   }
 
   return periods;
+}
+
+/** How many timesheets the contract's schedule puts in a pay period ("3 of 4 timesheets approved"). */
+export function countTimesheetPeriods(contract: PayPeriodContract, payPeriod: PayPeriod): number {
+  // The schedule runs from the contract start, so ask for enough periods to reach this one.
+  const start = new Date(contract.firstTimesheetStartDate || contract.startDate);
+  const weeks = Math.ceil((Date.parse(payPeriod.end) - start.getTime()) / (7 * 86_400_000));
+  const iso = (d: string | Date) => (d instanceof Date ? d.toISOString().slice(0, 10) : d);
+  const schedule = generatePeriodSchedule(
+    {
+      startDate: iso(contract.firstTimesheetStartDate || contract.startDate),
+      endDate: contract.endDate ? iso(contract.endDate) : null,
+      timesheetFrequency: contract.timesheetFrequency,
+      timesheetCalculationMethod: contract.timesheetCalculationMethod,
+    },
+    Math.max(8, weeks + 2),
+  );
+  return schedule.filter((p) => {
+    const end = `${p.end.getFullYear()}-${String(p.end.getMonth() + 1).padStart(2, '0')}-${String(p.end.getDate()).padStart(2, '0')}`;
+    return payPeriodFor(contract, end)?.key === payPeriod.key;
+  }).length;
 }
 
 /**

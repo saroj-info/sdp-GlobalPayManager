@@ -148,6 +148,7 @@ const FIELD_LABEL: Record<string, string> = {
   endDate: "End Date",
   requiresTimesheet: "Worker must submit timesheets",
   timesheetFrequency: "Timesheet Frequency",
+  payFrequency: "Pay Frequency",
   timesheetCalculationMethod: "Period Calculation Method",
   timesheetApproverRole: "Who approves submitted timesheets?",
   paymentScheduleType: "Payment Schedule",
@@ -339,6 +340,7 @@ const STEP_DEFS: StepDef[] = [
       "tierDiscounts",
       "requiresTimesheet",
       "timesheetFrequency",
+      "payFrequency",
       "timesheetCalculationMethod",
       "timesheetApproverRole",
       "paymentScheduleType",
@@ -393,7 +395,7 @@ const STEP_DEFS: StepDef[] = [
         draft.rateType === "hourly" ||
         draft.rateType === "daily";
       if (requiresTimesheet) {
-        list.push("timesheetFrequency", "timesheetApproverRole", "paymentScheduleType");
+        list.push("timesheetFrequency", "payFrequency", "timesheetApproverRole", "paymentScheduleType");
         if (draft.paymentScheduleType === "specific_day") list.push("paymentDay");
         if (draft.paymentScheduleType === "days_after") list.push("paymentDaysAfterPeriod");
       }
@@ -517,6 +519,7 @@ const FIELD_EDITOR: Record<string, { type: EditorType; options?: string[] }> = {
   fixedBillingFrequency: { type: "select", options: ["weekly", "fortnightly", "monthly", "per_project"] },
   paymentTerms: { type: "select", options: ["0", "7", "14", "30", "45", "60", "90"] },
   timesheetFrequency: { type: "select", options: ["weekly", "fortnightly", "semi_monthly", "monthly"] },
+  payFrequency: { type: "select", options: ["weekly", "fortnightly", "semi_monthly", "monthly"] },
   paymentScheduleType: { type: "select", options: ["days_after", "specific_day"] },
   paymentDay: {
     type: "select",
@@ -971,6 +974,7 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
     ]);
     const TIMESHEET_ONLY_FIELDS = new Set([
       "timesheetFrequency",
+      "payFrequency",
       "timesheetCalculationMethod",
       "timesheetApproverRole",
       "paymentScheduleType",
@@ -994,6 +998,10 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
       contractPayload.jobDescription = contractPayload.roleDescription;
     }
     delete contractPayload.roleDescription;
+    // Pay frequency defaults to the timesheet frequency, as in the wizard.
+    if (!timesheetOff && !hasValue(contractPayload.payFrequency) && hasValue(contractPayload.timesheetFrequency)) {
+      contractPayload.payFrequency = contractPayload.timesheetFrequency;
+    }
     // paymentTerms is a varchar column — Zod validates z.string(). The AI
     // sometimes returns a JSON number (7 instead of "7") which slips past
     // the sanitizer's typeof-string enum check. Coerce here so Create
@@ -1694,6 +1702,7 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
       case "customerBillingRateType":
       case "fixedBillingFrequency":
       case "timesheetFrequency":
+      case "payFrequency":
       case "paymentScheduleType":
       case "timesheetApproverRole":
       case "paymentDay":

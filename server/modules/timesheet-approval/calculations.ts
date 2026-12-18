@@ -7,6 +7,7 @@
  */
 
 import { getTrackingUnit } from "@shared/contractHelpers";
+import { formatDayRange } from "@shared/payPeriods";
 import type { InvoiceLineItem } from "./types";
 
 const HOURS_PER_DAY = 8;
@@ -153,8 +154,25 @@ export function computeCustomerBilling(
   entries: TimesheetEntry[],
   rateLines: RateLine[],
   period: { start: any; end: any },
+  /** Contracts with a pay frequency: the billing periods of the fixed price still to be charged
+   *  (may be none). Left out = the older rule, the full price on every timesheet. */
+  fixedPricePeriods?: Array<{ start: string; end: string }>,
 ): { amount: number; lineItems: InvoiceLineItem[] } {
   const clientBillingType = contract.clientBillingType || "rate_based";
+
+  if (clientBillingType === "fixed_price" && fixedPricePeriods) {
+    const price = num(contract.fixedBillingAmount);
+    return {
+      amount: price * fixedPricePeriods.length,
+      lineItems: fixedPricePeriods.map((p, i) => ({
+        description: `Fixed price — ${formatDayRange(p.start, p.end)}`,
+        quantity: "1",
+        unitPrice: price.toFixed(2),
+        amount: price.toFixed(2),
+        sortOrder: i,
+      })),
+    };
+  }
 
   if (clientBillingType === "fixed_price") {
     const amount = num(contract.fixedBillingAmount);
@@ -265,6 +283,28 @@ export function computeCustomerBilling(
 
 // ─── Billing lines (SDP service fees / margin etc.) ─────────────────────────
 
+/** A fee charged as a share of the billed amount; every other line type is a fixed amount. */
+export const isPercentageLine = (bl: { lineType: string }): boolean =>
+  bl.lineType === "percentage_of_pay" || bl.lineType === "fixed_percentage";
+
+/**
+ * What percentage fees are taken of:
+ *   - Contracts for a host client ALWAYS use the customer billing amount — fees scale with what is
+ *     billed out, consistently across hourly / daily / annual.
+ *   - Direct contracts (no host client) use the worker cost.
+ * Falls back to the other when one is zero, so a misconfigured contract does not silently produce
+ * zero fees. Not when the fixed price was already charged on another timesheet of its billing
+ * period: zero is then right, and the fee was taken with the price.
+ */
+export function computePercentageBase(
+  contract: any,
+  amounts: { customerAmount: number; workerCost: number; fixedPriceAlreadyCharged: boolean },
+): number {
+  const { customerAmount, workerCost, fixedPriceAlreadyCharged } = amounts;
+  if (!contract.isForClient) return workerCost > 0 ? workerCost : customerAmount;
+  return customerAmount > 0 || fixedPriceAlreadyCharged ? customerAmount : workerCost;
+}
+
 /**
  * A single billing line's monetary amount. Percentage types multiply against `percentageBase`,
  * which is normally the period's worker cost — but for salary contracts (workerCost = 0 because
@@ -272,7 +312,7 @@ export function computeCustomerBilling(
  * "% of pay" semantically becomes "% of revenue billed this period".
  */
 export function computeBillingLineAmount(bl: BillingLine, percentageBase: number): number {
-  if (bl.lineType === "percentage_of_pay" || bl.lineType === "fixed_percentage") {
+  if (isPercentageLine(bl)) {
     return percentageBase * (num(bl.rate) / 100);
   }
   return num(bl.amount || bl.rate);

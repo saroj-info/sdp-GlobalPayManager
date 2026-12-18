@@ -16,11 +16,16 @@ import { authorizeStatusUpdate } from "./authorize";
 import {
   appendHostClientBillingLines,
   computeCustomerBilling,
+  computePercentageBase,
   computeSdpServicesContent,
   computeTierDiscount,
   computeWorkerCost,
+  isPercentageLine,
   partitionBillingLines,
 } from "./calculations";
+import { formatDayRange, payPeriodFor, toDay, type PayPeriod } from "@shared/payPeriods";
+import { labelLinesForPayPeriod, planPayPeriodCharges, type PayPeriodCharges } from "./payPeriodPlan";
+import { listInvoiceCoverage, withInvoiceLock } from "./payPeriodRepository";
 import {
   createBusinessToClientInvoice,
   createCustomerBillingInvoice,
@@ -152,32 +157,48 @@ export async function runAutoInvoiceForApproval(args: {
     return;
   }
 
-  const snapshot = await buildBillingSnapshot({
-    contract,
-    timesheet,
-    billingMode,
-    rateType,
-    workerCostOverride,
-  });
+  const snapshotArgs = { contract, timesheet, billingMode, rateType, workerCostOverride };
 
+  // Pay frequency set: the timesheet joins the draft invoices of its pay period.
+  const payPeriod = payPeriodFor(contract, timesheet.periodEnd);
+  if (payPeriod) {
+    await withInvoiceLock(async () => {
+      const coverage = await listInvoiceCoverage(contract.id);
+      const charges = planPayPeriodCharges({ contract, timesheet, payPeriod, coverage });
+      const snapshot = await buildBillingSnapshot({ ...snapshotArgs, payPeriod, charges });
+      await routeInvoices({ contract, timesheet, userId, snapshot, existingInvoices: [], payPeriod, coverage });
+    });
+    return;
+  }
+
+  // No pay frequency (older contracts): one set of invoices for this timesheet.
+  const snapshot = await buildBillingSnapshot(snapshotArgs);
   // Pre-fetch invoices once; each factory checks against this list for idempotency.
   const existingInvoices = await storage.getAllSdpInvoices();
-  const ctx: InvoiceContext = { contract, timesheet, userId, snapshot, existingInvoices };
+  await routeInvoices({ contract, timesheet, userId, snapshot, existingInvoices });
+}
+
+async function routeInvoices(ctx: InvoiceContext): Promise<void> {
+  const { contract, snapshot } = ctx;
+  const { billingMode } = snapshot;
+  // On a combined invoice a timesheet with nothing left to bill the business is still linked, so
+  // the invoice's "n of m timesheets" is right.
+  const hasSdpContent = snapshot.sdpBillingLineItems.length > 0 || !!ctx.payPeriod;
 
   // Route by billingMode. The factories themselves bail out silently when there's nothing to bill.
   if (billingMode === "invoice_through_platform") {
     await createCustomerBillingInvoice(ctx);
-    if (snapshot.sdpBillingLineItems.length > 0) {
+    if (hasSdpContent) {
       // Business-payable billing lines need their own SDP→Business invoice.
       await createSdpServicesInvoice(ctx);
     }
   } else if (billingMode === "invoice_separately") {
     await createBusinessToClientInvoice(ctx);
-    if (snapshot.sdpBillingLineItems.length > 0) {
+    if (hasSdpContent) {
       await createSdpServicesInvoice(ctx);
     }
   } else if (billingMode === "auto_invoice") {
-    if (snapshot.sdpBillingLineItems.length > 0) {
+    if (hasSdpContent) {
       await createSdpServicesInvoice(ctx);
     } else {
       console.log(`[invoice] No SDP→Business content for contract ${contract.id} (salary contract with no business billing lines)`);
@@ -194,8 +215,22 @@ async function buildBillingSnapshot(args: {
   billingMode: string;
   rateType: string;
   workerCostOverride?: { workerCost: number; workerCostLineItems: InvoiceLineItem[] };
+  /** Both set when the contract has a pay frequency. */
+  payPeriod?: PayPeriod;
+  charges?: PayPeriodCharges;
 }): Promise<BillingSnapshot> {
-  const { contract, timesheet, billingMode, rateType, workerCostOverride } = args;
+  const { contract, timesheet, billingMode, rateType, workerCostOverride, payPeriod, charges } = args;
+  // On a combined invoice every line names its dates: the timesheet's, or the pay period's for a
+  // fixed fee (charged once per pay period).
+  const labelled = (lines: InvoiceLineItem[]) => (payPeriod ? labelLinesForPayPeriod(lines, timesheet) : lines);
+  const feesToCharge = (lines: any[], chargeFixed: boolean): any[] => {
+    if (!payPeriod) return lines;
+    const timesheetDates = formatDayRange(toDay(timesheet.periodStart)!, toDay(timesheet.periodEnd)!);
+    const payPeriodDates = formatDayRange(payPeriod.start, payPeriod.end);
+    return lines
+      .filter((bl) => chargeFixed || isPercentageLine(bl))
+      .map((bl) => ({ ...bl, description: `${bl.description} — ${isPercentageLine(bl) ? timesheetDates : payPeriodDates}` }));
+  };
   const rateStructure = contract.rateStructure || "single";
   const clientBillingType = contract.clientBillingType || "rate_based";
 
@@ -206,8 +241,9 @@ async function buildBillingSnapshot(args: {
   // Supporting data
   const rateLines = rateStructure === "multiple" ? await storage.getContractRateLines(contract.id) : [];
   const activeBillingLines = (await storage.getContractBillingLines(contract.id)).filter((bl: any) => bl.isActive);
-  const { business: businessBillingLines, hostClient: hostClientBillingLines } =
-    partitionBillingLines(activeBillingLines as any);
+  const partitioned = partitionBillingLines(activeBillingLines as any);
+  const businessBillingLines = feesToCharge(partitioned.business, charges?.chargeBusinessFixedFees ?? true);
+  const hostClientBillingLines = feesToCharge(partitioned.hostClient, charges?.chargeClientFixedFees ?? true);
   const tierDiscountRows = await storage.getContractTierDiscounts(contract.id);
 
   // Worker cost (uses confirmed pay interpretation when provided, otherwise pure calculation)
@@ -217,7 +253,8 @@ async function buildBillingSnapshot(args: {
         lineItems: workerCostOverride.workerCostLineItems,
       }
     : computeWorkerCost(contract, timesheet.entries || [], rateLines as any);
-  const { workerCost, lineItems: workerCostLineItems } = workerCostResult;
+  const { workerCost } = workerCostResult;
+  const workerCostLineItems = labelled(workerCostResult.lineItems);
 
   // Salary contracts may legitimately have workerCost=0 (paid via payroll); only treat
   // zero/negative as an error when the worker is paid per-period.
@@ -229,23 +266,22 @@ async function buildBillingSnapshot(args: {
   const customer = computeCustomerBilling(contract, timesheet.entries || [], rateLines as any, {
     start: timesheet.periodStart,
     end: timesheet.periodEnd,
-  });
+  }, charges?.fixedPricePeriods);
 
-  // Percentage base for % billing lines. Rule:
-  //   - Contracts for a host client (isForClient=true) ALWAYS use the customer billing amount
-  //     as the base — fees scale with what's billed out, consistently across hourly/daily/annual.
-  //   - Direct contracts (no host client) use workerCost.
-  // Falls back the other way if either is zero, so a misconfigured contract doesn't silently
-  // produce zero fees when the other base is non-zero.
-  const percentageBase = contract.isForClient
-    ? (customer.amount > 0 ? customer.amount : workerCost)
-    : (workerCost > 0 ? workerCost : customer.amount);
+  const percentageBase = computePercentageBase(contract, {
+    customerAmount: customer.amount,
+    workerCost,
+    fixedPriceAlreadyCharged:
+      !!charges && clientBillingType === "fixed_price" &&
+      charges.fixedPricePeriods.length === 0 && parseFloat(contract.fixedBillingAmount || "0") > 0,
+  });
 
   // Append host-client-payable billing lines (pure)
   const enriched = appendHostClientBillingLines({
     percentageBase,
     customerBillingAmount: customer.amount,
-    clientLineItems: customer.lineItems,
+    // A fixed price line already names the dates it covers.
+    clientLineItems: clientBillingType === "fixed_price" ? customer.lineItems : labelled(customer.lineItems),
     hostClientBillingLines: hostClientBillingLines as any,
   });
 
@@ -265,7 +301,8 @@ async function buildBillingSnapshot(args: {
     clientLineItems = [
       ...clientLineItems,
       {
-        description: `Tier discount ${tierDiscount.percent}% (after ${tierDiscount.monthsAfterStart} months)`,
+        description: `Tier discount ${tierDiscount.percent}% (after ${tierDiscount.monthsAfterStart} months)` +
+          (payPeriod ? ` — ${formatDayRange(toDay(timesheet.periodStart)!, toDay(timesheet.periodEnd)!)}` : ""),
         quantity: "1",
         unitPrice: (-tierDiscount.amount).toFixed(2),
         amount: (-tierDiscount.amount).toFixed(2),
@@ -286,7 +323,10 @@ async function buildBillingSnapshot(args: {
     ownEntity: contract.employerType === "business_entity",
   });
 
-  const invoiceDate = new Date();
+  // A combined invoice is dated at the end of its pay period, or the last approval when later.
+  const payPeriodEnd = payPeriod ? new Date(`${payPeriod.end}T00:00:00Z`) : null;
+  const now = new Date();
+  const invoiceDate = payPeriodEnd && payPeriodEnd > now ? payPeriodEnd : now;
   const dueDate = new Date(invoiceDate);
   dueDate.setDate(dueDate.getDate() + parseInt(contract.paymentTerms || "30"));
 

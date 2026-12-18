@@ -565,6 +565,9 @@ export const contracts = pgTable("contracts", {
   contractDocument: text("contract_document"), // generated contract content
   requiresTimesheet: boolean("requires_timesheet").default(false),
   timesheetFrequency: timesheetFrequencyEnum("timesheet_frequency"),
+  // How often the worker is paid: approved timesheets are combined into one draft invoice per pay
+  // period (shared/payPeriods.ts). Null (older contracts) = one set of invoices per timesheet.
+  payFrequency: timesheetFrequencyEnum("pay_frequency"),
   firstTimesheetStartDate: timestamp("first_timesheet_start_date"), // First period start date calculated from contract wizard
   
   // Who is responsible for approving timesheets on this contract: 'sdp' | 'business' | 'host_client'. Null = legacy (any may approve).
@@ -1488,6 +1491,9 @@ export const sdpInvoices = pgTable("sdp_invoices", {
   
   // Related entities
   timesheetId: varchar("timesheet_id").references(() => timesheets.id), // If created from timesheet
+  // Set when the invoice collects a pay period's timesheets (PayPeriod.key, shared/payPeriods.ts).
+  // `timesheetId` is then null and the timesheets are in sdp_invoice_timesheets.
+  payPeriodKey: varchar("pay_period_key", { length: 40 }),
   contractId: varchar("contract_id").references(() => contracts.id), // If related to specific contract
   workerId: varchar("worker_id").references(() => workers.id), // If for specific worker services
   
@@ -2258,6 +2264,10 @@ export const insertContractSchema = createInsertSchema(contracts).omit({
   ),
   timesheetFrequency: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>
     val === '' || val === null || val === undefined ? null : val
+  ),
+  // Missing stays undefined so a PUT that does not send it keeps the stored value.
+  payFrequency: z.enum(timesheetFrequencyEnum.enumValues).or(z.literal('')).nullish().transform((val) =>
+    val === '' ? null : val
   ),
   paymentScheduleType: z.union([z.string(), z.null(), z.undefined()]).optional().transform((val) =>
     val === '' || val === null || val === undefined ? null : val

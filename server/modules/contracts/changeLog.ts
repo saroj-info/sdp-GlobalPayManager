@@ -51,6 +51,7 @@ export const TRACKED_CONTRACT_FIELDS: Array<{ key: string; label: string }> = [
   // Timesheets
   { key: "requiresTimesheet",       label: "Requires Timesheet" },
   { key: "timesheetFrequency",      label: "Timesheet Frequency" },
+  { key: "payFrequency",            label: "Pay Frequency" },
   { key: "firstTimesheetStartDate", label: "First Timesheet Start" },
   { key: "timesheetApproverRole",   label: "Timesheet Approver" },
   { key: "timesheetCalculationMethod", label: "Timesheet Calculation Method" },

@@ -7,7 +7,7 @@ import * as OTPAuth from "otpauth";
 import * as twoFactorAuth from "./twoFactorAuth";
 import { storage } from "./storage";
 import { buildContractSummary } from "@shared/contractSummary";
-import { registerTimesheetApprovalRoutes, issueApprovalToken, summarizeForApprover } from "./modules/timesheet-approval";
+import { registerTimesheetApprovalRoutes, issueApprovalToken, loadInvoiceTimesheets, summarizeForApprover } from "./modules/timesheet-approval";
 import { registerWorkforceRoutes, findEmailConflict, describeEmailConflict, normalizeEmail, workerInvitations } from "./modules/workforce";
 import {
   upsertContractAssociation,
@@ -130,6 +130,7 @@ import {
 } from "./objectStorage";
 import { type ContractInstance, type Contract, type Worker, type Country, type RoleTitle, type Business } from "@shared/schema";
 import { getDerivedContractStatus, getTrackingUnit, normaliseContractStatus } from "@shared/contractHelpers";
+import { checkPayFrequency } from "@shared/payPeriods";
 import { registerEmailTestRoutes } from "./routes/emailTestRoute";
 import { getBusinessInvitationTemplate, getWorkerApprovalRequestTemplate, getEmailBaseUrl } from "./emailService";
 
@@ -5866,6 +5867,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(employerBlock.status).json(employerBlock.body);
       }
 
+      const payFrequencyProblem = checkPayFrequency(finalContractData as any);
+      if (payFrequencyProblem) {
+        return res.status(400).json({ message: payFrequencyProblem, code: 'PAY_FREQUENCY_INVALID' });
+      }
+
       const awardBlock = await auAwardsService.checkAwardForContract((finalContractData as any).auAwardCode);
       if (awardBlock) {
         return res.status(awardBlock.status).json(awardBlock.body);
@@ -6212,6 +6218,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       if (employerBlock) {
         return res.status(employerBlock.status).json(employerBlock.body);
+      }
+
+      const payFrequencyProblem = checkPayFrequency({
+        payFrequency: data.payFrequency === undefined ? existingContract.payFrequency : data.payFrequency,
+        timesheetFrequency: data.timesheetFrequency,
+        requiresTimesheet: data.requiresTimesheet,
+      });
+      if (payFrequencyProblem) {
+        return res.status(400).json({ message: payFrequencyProblem, code: 'PAY_FREQUENCY_INVALID' });
       }
 
       const awardBlock = await auAwardsService.checkAwardForContract((data as any).auAwardCode);
@@ -8852,25 +8867,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
           } catch {}
         }
-        let timesheet: any = null;
-        if (inv.timesheetId) {
-          try {
-            const ts: any = await storage.getTimesheetById(inv.timesheetId);
-            if (ts) {
-              const totalHoursNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.hoursWorked || '0') || 0), 0);
-              const totalDaysNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.daysWorked || '0') || 0), 0);
-              timesheet = {
-                id: ts.id,
-                periodStart: ts.periodStart,
-                periodEnd: ts.periodEnd,
-                totalHours: parseFloat(ts.totalHours || '0') > 0 ? ts.totalHours : totalHoursNum.toFixed(2),
-                totalDays: ts.totalDays ?? (totalDaysNum > 0 ? totalDaysNum.toFixed(2) : null),
-                status: ts.status,
-                entryCount: ts.entries?.length || 0,
-              };
-            }
-          } catch {}
-        }
+        const { timesheet } = await loadInvoiceTimesheets(inv);
         return { ...inv, contract, timesheet };
       }));
 
@@ -9103,25 +9100,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
               };
             }
           }
-          let timesheet = null;
-          if (inv.timesheetId) {
-            const ts: any = await storage.getTimesheetById(inv.timesheetId);
-            if (ts) {
-              // Derive totals from entries when the persisted columns are empty
-              const totalHoursNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.hoursWorked || '0') || 0), 0);
-              const totalDaysNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.daysWorked || '0') || 0), 0);
-              timesheet = {
-                id: ts.id,
-                periodStart: ts.periodStart,
-                periodEnd: ts.periodEnd,
-                totalHours: (parseFloat(ts.totalHours || '0') > 0) ? ts.totalHours : totalHoursNum.toFixed(2),
-                totalDays: ts.totalDays ?? (totalDaysNum > 0 ? totalDaysNum.toFixed(2) : null),
-                status: ts.status,
-                workerName: ts.worker ? `${ts.worker.firstName} ${ts.worker.lastName}` : undefined,
-              };
-            }
-          }
-          return { ...inv, lineItems, contract, timesheet };
+          const { timesheet, payPeriod } = await loadInvoiceTimesheets(inv);
+          return { ...inv, lineItems, contract, timesheet, payPeriod };
         })
       );
 
@@ -9188,26 +9168,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               };
             }
           }
-          let timesheet = null;
-          if (inv.timesheetId) {
-            const ts: any = await storage.getTimesheetById(inv.timesheetId);
-            if (ts) {
-              const totalHoursNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.hoursWorked || '0') || 0), 0);
-              const totalDaysNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.daysWorked || '0') || 0), 0);
-              timesheet = {
-                id: ts.id,
-                periodStart: ts.periodStart,
-                periodEnd: ts.periodEnd,
-                totalHours: (parseFloat(ts.totalHours || '0') > 0) ? ts.totalHours : totalHoursNum.toFixed(2),
-                totalDays: ts.totalDays ?? (totalDaysNum > 0 ? totalDaysNum.toFixed(2) : null),
-                status: ts.status,
-                entryCount: ts.entries?.length || 0,
-                submittedAt: ts.submittedAt || null,
-                approvedAt: ts.approvedAt || null,
-                workerName: ts.worker ? `${ts.worker.firstName} ${ts.worker.lastName}` : undefined,
-              };
-            }
-          }
+          const { timesheet, payPeriod } = await loadInvoiceTimesheets(inv);
           let worker = null;
           if (inv.workerId) {
             try {
@@ -9225,7 +9186,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               if (fb) fromBusiness = { id: fb.id, name: fb.name };
             } catch {}
           }
-          return { ...inv, lineItems, contract, timesheet, worker, fromBusiness };
+          return { ...inv, lineItems, contract, timesheet, payPeriod, worker, fromBusiness };
         })
       );
 
@@ -9259,7 +9220,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Enrich with timesheet details if linked
       let timesheetDetails = null;
-      if (invoiceRow.timesheetId) {
+      if (invoiceRow.payPeriodKey) {
+        const { timesheet } = await loadInvoiceTimesheets(invoiceRow);
+        if (timesheet) {
+          timesheetDetails = {
+            periodStart: timesheet.periodStart,
+            periodEnd: timesheet.periodEnd,
+            totalHours: timesheet.totalHours,
+            workerName: timesheet.workerName ?? null,
+            status: timesheet.status,
+          };
+        }
+      } else if (invoiceRow.timesheetId) {
         const ts = await storage.getTimesheetById(invoiceRow.timesheetId);
         if (ts) {
           const worker = ts.workerId ? await storage.getWorkerById(ts.workerId) : null;
@@ -9336,27 +9308,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             }
           } catch {}
         }
-        let timesheet: any = null;
-        if (inv.timesheetId) {
-          try {
-            const ts: any = await storage.getTimesheetById(inv.timesheetId);
-            if (ts) {
-              const totalHoursNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.hoursWorked || '0') || 0), 0);
-              const totalDaysNum = (ts.entries || []).reduce((s: number, e: any) => s + (parseFloat(e.daysWorked || '0') || 0), 0);
-              timesheet = {
-                id: ts.id,
-                periodStart: ts.periodStart,
-                periodEnd: ts.periodEnd,
-                totalHours: (parseFloat(ts.totalHours || '0') > 0) ? ts.totalHours : totalHoursNum.toFixed(2),
-                totalDays: ts.totalDays ?? (totalDaysNum > 0 ? totalDaysNum.toFixed(2) : null),
-                status: ts.status,
-                entryCount: ts.entries?.length || 0,
-                submittedAt: ts.submittedAt || null,
-                approvedAt: ts.approvedAt || null,
-              };
-            }
-          } catch {}
-        }
+        const { timesheet, payPeriod } = await loadInvoiceTimesheets(inv);
         let worker: any = null;
         if (inv.workerId) {
           try {
@@ -9371,7 +9323,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             if (b) toBusiness = { id: b.id, name: b.name, contactEmail: b.contactEmail, contactName: b.contactName };
           } catch {}
         }
-        return { ...inv, lineItems, contract, timesheet, worker, toBusiness };
+        return { ...inv, lineItems, contract, timesheet, payPeriod, worker, toBusiness };
       };
 
       if (userType === 'sdp_internal') {

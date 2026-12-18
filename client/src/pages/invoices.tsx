@@ -17,6 +17,7 @@ import { MarginPaymentDetailsModal } from "@/components/modals/margin-payment-de
 import { useAuth } from "@/hooks/useAuth";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { InvoicePayPeriodNote } from "@/components/invoice-pay-period";
 
 interface Invoice {
   id: string;
@@ -1058,6 +1059,7 @@ export default function Invoices() {
                                       : ((invoice as any).periodStart && (invoice as any).periodEnd
                                           ? `${formatDate((invoice as any).periodStart)} – ${formatDate((invoice as any).periodEnd)}`
                                           : '—')}
+                                    <InvoicePayPeriodNote payPeriod={(invoice as any).payPeriod} status={invoice.status} />
                                   </span>
                                 </div>
                                 <div className="flex justify-between text-sm">
@@ -1159,7 +1161,7 @@ export default function Invoices() {
                                     <Globe className="h-3 w-3 mr-1" />Cross-Border
                                   </Badge>
                                 )}
-                                {(invoice as any).timesheetId && (
+                                {((invoice as any).timesheetId || (invoice as any).payPeriod) && (
                                   <Badge variant="outline" className="text-xs">
                                     <Clock className="h-3 w-3 mr-1" />From Timesheet
                                   </Badge>
@@ -1348,6 +1350,7 @@ export default function Invoices() {
                                             ? `${parseFloat(invoice.timesheet.totalDays).toFixed(1)}d`
                                             : `${parseFloat(invoice.timesheet.totalHours || '0').toFixed(1)}h`}
                                         </div>
+                                        <InvoicePayPeriodNote payPeriod={invoice.payPeriod} status={invoice.status} />
                                       </div>
                                     ) : invoice.periodStart ? `${new Date(invoice.periodStart).toLocaleDateString()} – ${new Date(invoice.periodEnd).toLocaleDateString()}` : '—'}
                                   </TableCell>
@@ -1435,6 +1438,7 @@ export default function Invoices() {
                                     {invoice.timesheet
                                       ? `${formatDate(invoice.timesheet.periodStart)} – ${formatDate(invoice.timesheet.periodEnd)}`
                                       : `${formatDate(invoice.periodStart)} – ${formatDate(invoice.periodEnd)}`}
+                                    <InvoicePayPeriodNote payPeriod={invoice.payPeriod} status={invoice.status} />
                                   </span>
                                 </div>
                               )}
@@ -1492,7 +1496,7 @@ export default function Invoices() {
                             )}
 
                             <div className="flex flex-wrap gap-1.5">
-                              {invoice.timesheetId && (
+                              {(invoice.timesheetId || invoice.payPeriod) && (
                                 <Badge variant="outline" className="text-xs">
                                   <Clock className="h-3 w-3 mr-1" />From Timesheet
                                 </Badge>

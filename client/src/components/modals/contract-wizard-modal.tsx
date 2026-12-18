@@ -16,7 +16,8 @@ import { describeHostClientLogin } from "@/lib/hostClientLogin";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useLocation } from "wouter";
-import { calculatePeriod } from '@shared/timesheetPeriodCalculator';
+import { generatePeriodSchedule } from '@shared/timesheetPeriodCalculator';
+import { PAY_FREQUENCY_LABELS, adjustPayFrequency, allowedPayFrequencies, payFrequencyLabel } from '@shared/payPeriods';
 import type { TimesheetPeriodConfig } from '@shared/timesheetPeriodCalculator';
 import { calculateFirstTimesheetStartDate, getSigningVocabulary } from '@shared/contractHelpers';
 import { CountryIntelPanel } from '@/components/contract-wizard/country-intel-panel';
@@ -217,6 +218,9 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
         // Edit-save writes spurious change-log rows for fields the user never
         // touched (null → 'weekly'/'monthly'/... is diffed as a change).
         timesheetFrequency: existingContract.timesheetFrequency ?? '',
+        // '' = an older contract invoiced per timesheet; it stays so until someone picks a frequency.
+        payFrequency: existingContract.payFrequency
+          ?? (existingContract.requiresTimesheet ? '' : (existingContract.timesheetFrequency || 'weekly')),
         timesheetCalculationMethod: existingContract.timesheetCalculationMethod ?? '',
         paymentScheduleType: existingContract.paymentScheduleType ?? '',
         paymentDay: existingContract.paymentDay ?? '',
@@ -294,6 +298,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       currency: 'USD',
       requiresTimesheet: false,
       timesheetFrequency: 'weekly',
+      payFrequency: 'weekly',
       timesheetCalculationMethod: '',
       paymentScheduleType: 'days_after',
       paymentDay: '',
@@ -1239,6 +1244,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       startDate: formData.startDate,
       endDate: formData.endDate || undefined,
       firstTimesheetStartDate: firstTimesheetStartDate, // Use calculated value
+      payFrequency: formData.requiresTimesheet ? (formData.payFrequency || null) : null,
       jobDescription: formData.roleDescription, // Map roleDescription to jobDescription for backend
       // Signed outside the platform: no template, the worker acknowledges an emailed summary.
       signingMode: formData.signingMode,
@@ -1567,7 +1573,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                       <div className="space-y-2 text-sm">
                         <div><strong>Invoice Separately:</strong> The business invoices the host client itself and manages the customer relationship and billing directly.</div>
                         <div><strong>SDP Global Pay as Billing Agent:</strong> SDP Global Pay is the billing entity to the host client. It handles invoicing, payment collection and worker payments, and transfers the margin when the host client pays.</div>
-                        <div><strong>Auto Invoice upon Approval:</strong> SDP Global Pay invoices the business on each approved timesheet, and the business's invoice to the host client is generated automatically.</div>
+                        <div><strong>Auto Invoice upon Approval:</strong> SDP Global Pay invoices the business from the approved timesheets, one invoice per pay period, and the business's invoice to the host client is generated automatically.</div>
                       </div>
                     </div>
                   </PopoverContent>
@@ -3964,7 +3970,15 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                           <Label htmlFor="timesheetFrequency">Timesheet Frequency</Label>
                           <Select
                             value={formData.timesheetFrequency}
-                            onValueChange={(value) => setFormData({ ...formData, timesheetFrequency: value })}
+                            onValueChange={(value) => setFormData({
+                              ...formData,
+                              timesheetFrequency: value,
+                              payFrequency: adjustPayFrequency({
+                                pay: formData.payFrequency,
+                                previousTimesheet: formData.timesheetFrequency,
+                                nextTimesheet: value,
+                              }),
+                            })}
                           >
                             <SelectTrigger data-testid="select-timesheet-frequency">
                               <SelectValue />
@@ -3976,6 +3990,34 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                               <SelectItem value="monthly">Monthly</SelectItem>
                             </SelectContent>
                           </Select>
+                        </div>
+
+                        <div>
+                          <Label htmlFor="payFrequency">Pay Frequency</Label>
+                          <Select
+                            value={formData.payFrequency || 'per_timesheet'}
+                            onValueChange={(value) => setFormData({ ...formData, payFrequency: value === 'per_timesheet' ? '' : value })}
+                          >
+                            <SelectTrigger id="payFrequency" data-testid="select-pay-frequency">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {/* Only for a contract saved before pay frequency existed. */}
+                              {(!formData.payFrequency || (editMode && existingContract?.requiresTimesheet && !existingContract?.payFrequency)) && (
+                                <SelectItem value="per_timesheet">Not set (one invoice per timesheet)</SelectItem>
+                              )}
+                              {allowedPayFrequencies(formData.timesheetFrequency).map((f) => (
+                                <SelectItem key={f} value={f}>{PAY_FREQUENCY_LABELS[f]}</SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-secondary-600 mt-1" data-testid="text-pay-frequency-help">
+                            {!formData.payFrequency
+                              ? 'Each approved timesheet gets its own invoice, and pay dates count from the end of the timesheet period.'
+                              : formData.isForClient
+                                ? 'How often the worker is paid. Approved timesheets are combined into one draft invoice per pay period. A week that crosses two periods counts in the one it ends in.'
+                                : 'How often the worker is paid. Pay dates count from the end of the pay period.'}
+                          </p>
                         </div>
 
                         <div>
@@ -4071,7 +4113,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                               <div className="flex-1">
                                 <Label htmlFor="days_after" className="cursor-pointer">
                                   <div className="font-medium text-secondary-900">Days After Period End</div>
-                                  <div className="text-sm text-secondary-600 mt-1">Pay is calculated as number of days after the period ends</div>
+                                  <div className="text-sm text-secondary-600 mt-1">Pay is calculated as number of days after the {formData.payFrequency ? 'pay period' : 'period'} ends</div>
                                 </Label>
                                 {formData.paymentScheduleType === 'days_after' && (
                                   <Input
@@ -4091,7 +4133,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                               <div className="flex-1">
                                 <Label htmlFor="specific_day" className="cursor-pointer">
                                   <div className="font-medium text-secondary-900">Specific Payment Day</div>
-                                  <div className="text-sm text-secondary-600 mt-1">Pay on the first occurrence of this day after period end</div>
+                                  <div className="text-sm text-secondary-600 mt-1">Pay on the first occurrence of this day after the {formData.payFrequency ? 'pay period' : 'period'} ends</div>
                                 </Label>
                                 {formData.paymentScheduleType === 'specific_day' && (
                                   <Select
@@ -4529,10 +4571,11 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
           <div className="space-y-4">
             <div className="bg-secondary-100 p-4 rounded-lg space-y-2">
               <div className="grid grid-cols-2 gap-2 text-sm">
-                <div><strong>Frequency:</strong> {formData.timesheetFrequency}</div>
+                <div><strong>Timesheet Frequency:</strong> {payFrequencyLabel(formData.timesheetFrequency)}</div>
+                {formData.payFrequency && <div><strong>Pay Frequency:</strong> {payFrequencyLabel(formData.payFrequency)}</div>}
                 <div><strong>Contract Start Date:</strong> {formData.startDate}</div>
                 <div><strong>Calculation Method:</strong> {formData.timesheetCalculationMethod}</div>
-                <div><strong>Payment Schedule:</strong> {formData.paymentScheduleType === 'days_after' ? `${formData.paymentDaysAfterPeriod} days after period end` : `Every ${formData.paymentDay}`}</div>
+                <div><strong>Payment Schedule:</strong> {formData.paymentScheduleType === 'days_after' ? `${formData.paymentDaysAfterPeriod} days after ${formData.payFrequency ? 'pay period' : 'period'} end` : `Every ${formData.paymentDay}`}</div>
               </div>
             </div>
 
@@ -4548,139 +4591,17 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                 </thead>
                 <tbody>
                   {(() => {
-                    const periods = [];
-                    // Parse dates as local dates to avoid timezone issues
-                    const [startYear, startMonth, startDay] = formData.startDate.split('-').map(Number);
-                    const contractStartDate = new Date(startYear, startMonth - 1, startDay);
-                    const contractEndDate = formData.endDate ? (() => {
-                      const [endYear, endMonth, endDay] = formData.endDate.split('-').map(Number);
-                      return new Date(endYear, endMonth - 1, endDay);
-                    })() : null;
-                    const maxPeriods = contractEndDate ? 100 : 8; // Show 6-8 periods if no end date, or all periods if end date exists
-                    
-                    let currentPeriodStart = new Date(contractStartDate);
-                    
-                    // Helper function to get day of week from calculation method
-                    const getDayOfWeek = (method: string) => {
-                      const dayMap: { [key: string]: number } = {
-                        'monday_sunday': 1, // Monday
-                        'tuesday_monday': 2,
-                        'wednesday_tuesday': 3,
-                        'thursday_wednesday': 4,
-                        'friday_thursday': 5,
-                        'saturday_friday': 6,
-                        'sunday_saturday': 0
-                      };
-                      return dayMap[method] ?? 1;
-                    };
-                    
-                    for (let i = 0; i < maxPeriods; i++) {
-                      // Check if period start is already past contract end date
-                      if (contractEndDate && currentPeriodStart > contractEndDate) {
-                        break;
-                      }
-                      
-                      let periodEnd = new Date(currentPeriodStart);
-                      
-                      // Calculate period end based on frequency
-                      switch (formData.timesheetFrequency) {
-                        case 'weekly': {
-                          // Get the target end day (last day of the week cycle)
-                          const weekStartDay = getDayOfWeek(formData.timesheetCalculationMethod);
-                          const weekEndDay = weekStartDay === 0 ? 6 : weekStartDay - 1; // Day before the start day
-                          
-                          // Find the next occurrence of the week end day
-                          let daysToAdd = weekEndDay - currentPeriodStart.getDay();
-                          if (daysToAdd < 0) daysToAdd += 7;
-                          if (i > 0 && daysToAdd === 0) daysToAdd = 7; // For subsequent periods, ensure full week
-                          
-                          periodEnd.setDate(periodEnd.getDate() + daysToAdd);
-                          break;
-                        }
-                        case 'fortnightly': {
-                          // Calculate based on Week 1 or Week 2
-                          const startDay = currentPeriodStart.getDay();
-                          
-                          if (formData.timesheetCalculationMethod === 'week_1') {
-                            // Week 1: Fortnight ends in the week when contract started
-                            if (i === 0) {
-                              // First period: partial week until end of current week (Sunday)
-                              const daysUntilSunday = 7 - startDay;
-                              periodEnd.setDate(periodEnd.getDate() + daysUntilSunday);
-                            } else {
-                              // Subsequent periods: full 14 days
-                              periodEnd.setDate(periodEnd.getDate() + 13);
-                            }
-                          } else {
-                            // Week 2: Fortnight continues to next week
-                            if (i === 0) {
-                              // First period: goes into next week (to Sunday of next week)
-                              const daysUntilSunday = 7 - startDay;
-                              periodEnd.setDate(periodEnd.getDate() + daysUntilSunday + 7);
-                            } else {
-                              // Subsequent periods: full 14 days
-                              periodEnd.setDate(periodEnd.getDate() + 13);
-                            }
-                          }
-                          break;
-                        }
-                        case 'semi_monthly': {
-                          // Simple: 1st-15th and 16th-end of month
-                          const currentDay = currentPeriodStart.getDate();
-                          const currentMonth = currentPeriodStart.getMonth();
-                          const currentYear = currentPeriodStart.getFullYear();
-                          
-                          if (currentDay <= 15) {
-                            // Period ends on 15th
-                            periodEnd = new Date(currentYear, currentMonth, 15);
-                          } else {
-                            // Period ends on last day of month
-                            periodEnd = new Date(currentYear, currentMonth + 1, 0);
-                          }
-                          break;
-                        }
-                        case 'monthly': {
-                          // Monthly with custom start day
-                          const periodStartDay = parseInt(formData.timesheetCalculationMethod) || 1;
-                          const currentDay = currentPeriodStart.getDate();
-                          const currentMonth = currentPeriodStart.getMonth();
-                          const currentYear = currentPeriodStart.getFullYear();
-                          
-                          if (currentDay < periodStartDay) {
-                            // Period ends day before the start day in same month
-                            periodEnd = new Date(currentYear, currentMonth, periodStartDay - 1);
-                          } else {
-                            // Period ends day before the start day in next month
-                            periodEnd = new Date(currentYear, currentMonth + 1, periodStartDay - 1);
-                          }
-                          break;
-                        }
-                      }
-                      
-                      // Adjust if we've passed the contract end date
-                      if (contractEndDate && periodEnd > contractEndDate) {
-                        periodEnd = new Date(contractEndDate);
-                        periods.push({ 
-                          number: i + 1, 
-                          start: new Date(currentPeriodStart), 
-                          end: periodEnd,
-                          payDate: calculatePayDate(periodEnd, formData.paymentScheduleType, formData.paymentDay, formData.paymentDaysAfterPeriod)
-                        });
-                        break;
-                      }
-                      
-                      periods.push({ 
-                        number: i + 1, 
-                        start: new Date(currentPeriodStart), 
-                        end: periodEnd,
-                        payDate: calculatePayDate(periodEnd, formData.paymentScheduleType, formData.paymentDay, formData.paymentDaysAfterPeriod)
-                      });
-                      
-                      // Set next period start (day after period end)
-                      currentPeriodStart = new Date(periodEnd);
-                      currentPeriodStart.setDate(currentPeriodStart.getDate() + 1);
-                    }
-                    
+                    const periods = generatePeriodSchedule({
+                      startDate: formData.startDate,
+                      endDate: formData.endDate || null,
+                      timesheetFrequency: formData.timesheetFrequency,
+                      timesheetCalculationMethod: formData.timesheetCalculationMethod,
+                      paymentScheduleType: formData.paymentScheduleType,
+                      paymentDay: formData.paymentDay,
+                      paymentDaysAfterPeriod: formData.paymentDaysAfterPeriod,
+                      payFrequency: formData.payFrequency,
+                    });
+
                     return periods.map(period => (
                       <tr key={period.number} className="border-t">
                         <td className="p-3">{period.number}</td>
@@ -4726,31 +4647,4 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
       />
     </Dialog>
   );
-}
-
-// Helper function to calculate pay date based on payment schedule
-function calculatePayDate(periodEnd: Date, scheduleType: string, paymentDay: string, daysAfter: number): Date {
-  const payDate = new Date(periodEnd);
-  
-  if (scheduleType === 'days_after') {
-    payDate.setDate(payDate.getDate() + daysAfter);
-    return payDate;
-  }
-  
-  // For specific day, find the next occurrence of that day
-  const dayMap: { [key: string]: number } = {
-    'sunday': 0, 'monday': 1, 'tuesday': 2, 'wednesday': 3,
-    'thursday': 4, 'friday': 5, 'saturday': 6
-  };
-  
-  const targetDay = dayMap[paymentDay] || 0;
-  const currentDay = payDate.getDay();
-  let daysToAdd = targetDay - currentDay;
-  
-  if (daysToAdd <= 0) {
-    daysToAdd += 7;
-  }
-  
-  payDate.setDate(payDate.getDate() + daysToAdd);
-  return payDate;
 }

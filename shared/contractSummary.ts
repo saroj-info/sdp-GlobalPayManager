@@ -65,6 +65,7 @@ export interface ContractSummarySource {
   totalPackageValue?: string | number | null;
   requiresTimesheet?: boolean | null;
   timesheetFrequency?: string | null;
+  payFrequency?: string | null;
   timesheetCalculationMethod?: string | null;
   timesheetApproverRole?: string | null;
   paymentScheduleType?: string | null;
@@ -187,6 +188,7 @@ export function buildContractSummary(c: ContractSummarySource, ctx: ContractSumm
   add("Timesheet & Payment", "Timesheets Required", c.requiresTimesheet ? "Yes" : "No");
   if (c.requiresTimesheet) {
     add("Timesheet & Payment", "Timesheet Frequency", titleCase(c.timesheetFrequency));
+    add("Timesheet & Payment", "Pay Frequency", titleCase(c.payFrequency));
     add("Timesheet & Payment", "Calculation Method", titleCase(c.timesheetCalculationMethod));
     add("Timesheet & Payment", "Approved By", c.timesheetApproverRole ? APPROVER_LABELS[c.timesheetApproverRole] ?? titleCase(c.timesheetApproverRole) : "");
     add("Timesheet & Payment", "Payment Schedule", paymentScheduleText(c));

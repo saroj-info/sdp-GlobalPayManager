@@ -4037,18 +4037,31 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
     );
   }
 
+  /**
+   * The invoice that already bills this timesheet's worker cost to the business, so it is not put on
+   * a consolidated invoice too. Combined pay period invoices are linked the same way but only count
+   * when they carry the worker cost: SDP's invoice on an "auto_invoice" contract. The others hold
+   * SDP fees or the host client's bill, and the worker cost is still to be invoiced.
+   */
   async getTimesheetSdpInvoiceLink(timesheetId: string): Promise<{ invoiceId: string; invoiceStatus: string } | null> {
     const rows = await db
       .select({
         invoiceId: sdpInvoiceTimesheets.invoiceId,
         invoiceStatus: sdpInvoices.status,
+        payPeriodKey: sdpInvoices.payPeriodKey,
+        category: sdpInvoices.invoiceCategory,
+        billingMode: contracts.billingMode,
       })
       .from(sdpInvoiceTimesheets)
       .leftJoin(sdpInvoices, eq(sdpInvoiceTimesheets.invoiceId, sdpInvoices.id))
-      .where(eq(sdpInvoiceTimesheets.timesheetId, timesheetId))
-      .limit(1);
-    if (rows.length === 0) return null;
-    return { invoiceId: rows[0].invoiceId, invoiceStatus: rows[0].invoiceStatus ?? '' };
+      .leftJoin(contracts, eq(sdpInvoices.contractId, contracts.id))
+      .where(eq(sdpInvoiceTimesheets.timesheetId, timesheetId));
+    const billsWorkerCost = rows.filter((r) =>
+      !r.payPeriodKey || (r.category === 'sdp_services' && r.billingMode === 'auto_invoice'),
+    );
+    // A cancelled invoice frees its timesheets, so an active one wins.
+    const row = billsWorkerCost.find((r) => r.invoiceStatus !== 'cancelled') ?? billsWorkerCost[0];
+    return row ? { invoiceId: row.invoiceId, invoiceStatus: row.invoiceStatus ?? '' } : null;
   }
 
   async deleteSdpInvoiceById(id: string): Promise<void> {

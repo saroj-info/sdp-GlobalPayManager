@@ -23,6 +23,7 @@ import { usePagination } from "@/hooks/usePagination";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { User, Country, Business, Timesheet } from "@shared/schema";
+import { InvoicePayPeriodNote, missingTimesheets, type InvoicePayPeriod } from "@/components/invoice-pay-period";
 
 interface LineItem {
   id?: string;
@@ -97,6 +98,7 @@ interface SdpInvoice {
     status: string;
     workerName?: string;
   } | null;
+  payPeriod?: InvoicePayPeriod | null;
 }
 
 // Older invoices have line-item descriptions like:
@@ -371,6 +373,16 @@ export default function SdpInvoices() {
     updateStatusMutation.mutate({ id: invoiceId, status: newStatus, notes });
   };
 
+  // A combined invoice takes no more timesheets once it is issued, so say what is still missing.
+  const handleIssueInvoice = (invoice: SdpInvoice) => {
+    const missing = missingTimesheets(invoice.payPeriod);
+    if (missing > 0 && !confirm(
+      `${missing} timesheet${missing === 1 ? ' is' : 's are'} not approved yet for this pay period. ` +
+      `If you issue the invoice now, ${missing === 1 ? 'it goes' : 'they go'} on a separate invoice later. Issue it anyway?`,
+    )) return;
+    handleStatusUpdate(invoice.id, 'issued');
+  };
+
   const handleCreateFromTimesheet = (timesheetId: string) => {
     createFromTimesheetMutation.mutate({ 
       timesheetId, 
@@ -420,7 +432,9 @@ export default function SdpInvoices() {
   // Get approved timesheets that haven't been invoiced by SDP yet
   const availableTimesheets = timesheets.filter((ts: any) => 
     ts.status === 'approved' && 
-    !sdpInvoices.some(inv => inv.timesheetId === ts.id)
+    !sdpInvoices.some(inv =>
+      inv.timesheetId === ts.id ||
+      (inv.status !== 'cancelled' && inv.payPeriod?.timesheetIds.includes(ts.id)))
   );
 
   // Category counts for tab badges
@@ -696,6 +710,7 @@ export default function SdpInvoices() {
                               <div className="text-xs text-gray-500">
                                 {formatTimesheetTotal(invoice.timesheet, invoice.contract?.rateType)}
                               </div>
+                              <InvoicePayPeriodNote payPeriod={invoice.payPeriod} status={invoice.status} />
                             </div>
                           ) : '—'}
                         </TableCell>
@@ -901,6 +916,7 @@ export default function SdpInvoices() {
                                   const label = formatTimesheetTotal(invoice.timesheet, invoice.contract?.rateType);
                                   return label ? <span className="text-xs text-gray-500 ml-1">({label})</span> : null;
                                 })()}
+                                <InvoicePayPeriodNote payPeriod={invoice.payPeriod} status={invoice.status} />
                               </>
                             ) : '—'}
                           </span>
@@ -1006,7 +1022,7 @@ export default function SdpInvoices() {
                               </Button>
                               <Button
                                 size="sm"
-                                onClick={() => handleStatusUpdate(invoice.id, 'issued')}
+                                onClick={() => handleIssueInvoice(invoice)}
                                 disabled={updateStatusMutation.isPending}
                                 className="flex-1"
                                 data-testid={`button-issue-invoice-${invoice.id}`}

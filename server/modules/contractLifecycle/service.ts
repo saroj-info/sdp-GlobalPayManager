@@ -117,7 +117,7 @@ const logError = (what: string, error: unknown) =>
 const COPIED_COLUMNS = [
   "businessId", "workerId", "countryId", "roleTitleId", "customRoleTitle", "contractorCompliance",
   "employmentType", "rateType", "currency", "jobDescription",
-  "requiresTimesheet", "timesheetFrequency", "timesheetApproverRole", "timesheetCalculationMethod",
+  "requiresTimesheet", "timesheetFrequency", "payFrequency", "timesheetApproverRole", "timesheetCalculationMethod",
   "paymentScheduleType", "paymentDay", "paymentDaysAfterPeriod", "paymentHolidayRule", "noticePeriodDays",
   "rateStructure", "rateStatutoryBasis", "casualLoadingIncluded",
   "auAwardCode", "auAwardFy", "auClassificationId", "auClassificationFixedId", "auClassificationName",

@@ -70,6 +70,7 @@ const ENUM_ALLOWLIST: Record<string, string[]> = {
   paymentScheduleType: ["days_after", "specific_day"],
   paymentDay: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
   timesheetFrequency: ["weekly", "fortnightly", "semi_monthly", "monthly"],
+  payFrequency: ["weekly", "fortnightly", "semi_monthly", "monthly"],
   timesheetApproverRole: ["sdp", "business", "host_client"],
   fixedBillingFrequency: ["weekly", "fortnightly", "monthly", "per_project"],
   invoicingFrequency: ["weekly", "monthly", "quarterly"],
@@ -350,6 +351,7 @@ const READY_GUARD_FIELD_LABEL: Record<string, string> = {
   rate: "the worker's rate",
   currency: "the currency",
   timesheetFrequency: "how often timesheets are submitted",
+  payFrequency: "how often the worker is paid",
   timesheetApproverRole: "who approves the timesheets (business / SDP / host client)",
   paymentScheduleType: "the payment schedule (days after period, or a specific day)",
   paymentDay: "which day of the week they get paid",
@@ -730,7 +732,7 @@ const STEP_FIELDS: Record<1 | 2 | 3 | 4, string[]> = {
     "startDate", "endDate", "rateType", "rate", "currency", "rateStructure",
     "totalPackageValue", "remunerationLines", "projectRateLines", "purchaseOrderLines",
     "tierDiscounts",
-    "requiresTimesheet", "timesheetFrequency", "timesheetCalculationMethod",
+    "requiresTimesheet", "timesheetFrequency", "payFrequency", "timesheetCalculationMethod",
     "timesheetApproverRole", "paymentScheduleType", "paymentDay",
     "paymentDaysAfterPeriod", "paymentHolidayRule", "noticePeriodDays",
   ],
@@ -741,6 +743,7 @@ const STEP_FIELDS: Record<1 | 2 | 3 | 4, string[]> = {
 // signal. Filtered out of the per-turn "Missing on THIS STEP" list.
 const TIMESHEET_ONLY_STEP4_FIELDS = new Set([
   "timesheetFrequency",
+  "payFrequency",
   "timesheetCalculationMethod",
   "timesheetApproverRole",
   "paymentScheduleType",
@@ -819,7 +822,7 @@ export function formatCurrentStepForModel(
   // field when requiresTimesheet is false / unset with no user signal.
   const step4TimesheetReminder =
     step === 4 && !requiresTimesheet
-      ? `Timesheet branch: OFF (requiresTimesheet=${draft.requiresTimesheet ?? "unset"}). Do NOT ask about timesheetFrequency, timesheetCalculationMethod, timesheetApproverRole, paymentScheduleType, paymentDay, paymentDaysAfterPeriod, or paymentHolidayRule. If the user later says "timesheet" / "hourly", flip requiresTimesheet=true and THEN collect those fields.`
+      ? `Timesheet branch: OFF (requiresTimesheet=${draft.requiresTimesheet ?? "unset"}). Do NOT ask about timesheetFrequency, payFrequency, timesheetCalculationMethod, timesheetApproverRole, paymentScheduleType, paymentDay, paymentDaysAfterPeriod, or paymentHolidayRule. If the user later says "timesheet" / "hourly", flip requiresTimesheet=true and THEN collect those fields.`
       : null;
 
   return [
