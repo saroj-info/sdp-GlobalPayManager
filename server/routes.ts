@@ -16,6 +16,13 @@ import {
 } from "./modules/workforce/associations";
 import { registerContractsRoutes } from "./modules/contracts";
 import { logContractChanges, TRACKED_CONTRACT_FIELDS } from "./modules/contracts/changeLog";
+import {
+  applyHostClientSnapshot,
+  checkClientBillingFields,
+  createContractControlSchema,
+  needsHostClientSnapshot,
+  resolveContractCreateTarget,
+} from "./modules/contracts/createChecks";
 import { normalizeTierDiscounts, findPastEffectiveTier, serializeTiers } from "./modules/contracts/tierDiscounts";
 import {
   logWorkerChanges,
@@ -5614,22 +5621,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userType = req.user?.userType;
       const accessibleBusinessIds = req.user?.accessibleBusinessIds;
       
-      // Validate onBehalf control fields
-      const controlFieldsSchema = z.object({
-        onBehalf: z.boolean().optional(),
-        selectedBusinessId: z.string().min(1).optional(), // Business IDs are not UUIDs in this system
-        workerId: z.string(),
-      }).refine((data) => {
-        // If onBehalf is true, selectedBusinessId must be provided
-        if (data.onBehalf === true && !data.selectedBusinessId) {
-          return false;
-        }
-        return true;
-      }, {
-        message: "selectedBusinessId is required when onBehalf is true",
-      });
-      
-      const parsedControlFields = controlFieldsSchema.parse(req.body);
+      // Validate onBehalf control fields (modules/contracts/createChecks.ts)
+      const parsedControlFields = createContractControlSchema.parse(req.body);
       const { onBehalf, selectedBusinessId, workerId } = parsedControlFields;
       const contractData = { ...req.body };
       delete contractData.onBehalf;
@@ -5643,117 +5636,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
         typeof req.body.sourceQuoteId === 'string' && req.body.sourceQuoteId.trim() ? req.body.sourceQuoteId.trim() : null;
       delete contractData.sourceQuoteId;
       
-      let business;
-      let targetBusinessId;
-      // Hoisted so the post-create association upsert (below `storage.createContract`)
-      // can see which worker was contracted and whether it's a cross-business share.
-      let resolvedWorker: Worker | undefined;
-      let auditFields: { createdByUserId: any; createdOnBehalfOfBusinessId: string | null } = {
-        createdByUserId: userId,
-        createdOnBehalfOfBusinessId: null,
-      };
-
-      // Handle on-behalf creation for SDP internal users
-      if (onBehalf && userType === 'sdp_internal') {
-        if (!selectedBusinessId) {
-          return res.status(400).json({ message: "Selected business ID is required when creating on behalf" });
-        }
-
-        const sdpRole = req.user?.sdpRole;
-
-        // Super admins and admins have global access, agents must be restricted by accessibleBusinessIds
-        if (sdpRole !== 'sdp_super_admin' && sdpRole !== 'sdp_admin') {
-          if (!accessibleBusinessIds || !Array.isArray(accessibleBusinessIds) || accessibleBusinessIds.length === 0) {
-            return res.status(403).json({ message: "Access denied: No accessible businesses configured for your account" });
-          }
-
-          if (!accessibleBusinessIds.includes(selectedBusinessId)) {
-            return res.status(403).json({ message: "Access denied: You don't have permission to create contracts for this business" });
-          }
-        }
-
-        // Get the selected business
-        business = await storage.getBusinessById(selectedBusinessId);
-        if (!business) {
-          return res.status(404).json({ message: "Selected business not found" });
-        }
-
-        // CRITICAL: Verify worker belongs to the target business (prevent cross-tenant linkage)
-        if (!workerId) {
-          return res.status(400).json({ message: "Worker ID is required" });
-        }
-
-        const worker = await storage.getWorkerById(workerId);
-        if (!worker) {
-          return res.status(404).json({ message: "Worker not found" });
-        }
-
-        if (worker.businessId !== selectedBusinessId) {
-          // Allow SDP-direct workers to be contracted into a customer business —
-          // that's the whole "share an SDP employee with a customer" feature.
-          // Everything else (customer_A_worker → customer_B) stays forbidden.
-          const workerBusiness = worker.businessId
-            ? await storage.getBusinessById(worker.businessId)
-            : undefined;
-          if (!(workerBusiness as any)?.isSdpOwned) {
-            return res.status(403).json({ message: "Access denied: Worker does not belong to the selected business" });
-          }
-        }
-
-        resolvedWorker = worker;
-        targetBusinessId = business.id;
-        auditFields.createdOnBehalfOfBusinessId = business.id;
-
-      } else if (userType === 'sdp_internal') {
-        // Standard SDP internal creation - determine business from the selected worker
-        if (!workerId) {
-          return res.status(400).json({ message: "Worker ID is required" });
-        }
-
-        const worker = await storage.getWorkerById(workerId);
-        if (!worker) {
-          return res.status(404).json({ message: "Worker not found" });
-        }
-
-        business = worker.businessId ? await storage.getBusinessById(worker.businessId) : undefined;
-        if (!business) {
-          return res.status(404).json({ message: "Worker's business not found" });
-        }
-        resolvedWorker = worker;
-        targetBusinessId = business.id;
-
-      } else {
-        // For regular business users, get their own business
-        business = await storage.getPrimaryBusinessForUser(userId);
-
-        if (!business) {
-          return res.status(404).json({ message: "Business not found" });
-        }
-
-        // CRITICAL: Verify worker belongs to the user's business (prevent cross-tenant linkage)
-        if (!workerId) {
-          return res.status(400).json({ message: "Worker ID is required" });
-        }
-
-        const worker = await storage.getWorkerById(workerId);
-        if (!worker) {
-          return res.status(404).json({ message: "Worker not found" });
-        }
-
-        if (worker.businessId !== business.id) {
-          // Business_user may create a follow-on contract for a worker who has
-          // been shared into their business (e.g. an SDP-direct worker linked
-          // via an SDP-issued contract). Accept an active association as
-          // equivalent to owning the worker for the purposes of this write.
-          const linked = await isWorkerLinkedToBusiness(worker.id, business.id);
-          if (!linked) {
-            return res.status(403).json({ message: "Access denied: Worker does not belong to your business" });
-          }
-        }
-
-        resolvedWorker = worker;
-        targetBusinessId = business.id;
+      // Who the contract is for: SDP on behalf of a business, SDP with the
+      // worker's own business, or a business user's own business. The rules and
+      // their messages live in modules/contracts/createChecks.ts.
+      const target = await resolveContractCreateTarget(
+        {
+          getBusinessById: (id) => storage.getBusinessById(id),
+          getWorkerById: (id) => storage.getWorkerById(id),
+          getPrimaryBusinessForUser: (id) => storage.getPrimaryBusinessForUser(id),
+          isWorkerLinkedToBusiness,
+        },
+        { id: userId, userType, sdpRole: req.user?.sdpRole, accessibleBusinessIds },
+        { onBehalf, selectedBusinessId, workerId },
+      );
+      if (!target.ok) {
+        return res.status(target.status).json({ message: target.message });
       }
+      const business = target.business;
+      const targetBusinessId = business.id;
+      // Used by the post-create association upsert (below `storage.createContract`)
+      // to see which worker was contracted and whether it's a cross-business share.
+      const resolvedWorker: Worker | undefined = target.worker;
+      const auditFields: { createdByUserId: any; createdOnBehalfOfBusinessId: string | null } = {
+        createdByUserId: userId,
+        createdOnBehalfOfBusinessId: target.createdOnBehalfOfBusinessId,
+      };
 
       // No new contract for a customer business whose profile details
       // (address, country, registration number) are missing — whoever is
@@ -5763,20 +5670,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(profileBlock.status).json(profileBlock.body);
       }
 
-      // Snapshot-fill: when the payload references a host client via
-      // customerBusinessId but the snapshot columns (clientName /
-      // clientContactEmail / clientAddress) are empty, populate them from
-      // the host client row. The wizard's edit view reads these snapshot
-      // columns directly (no join fallback), so leaving them null makes
-      // "Host Client Name" and "Contact Email" render blank on edit.
-      if (contractData.customerBusinessId && (!contractData.clientName || !contractData.clientContactEmail || !contractData.clientAddress)) {
+      // Snapshot-fill: a payload that names a host client but leaves the
+      // snapshot columns (clientName / clientContactEmail / clientAddress)
+      // empty gets them from the host client row (createChecks.ts).
+      if (needsHostClientSnapshot(contractData)) {
         try {
-          const hc = await storage.getBusinessById(contractData.customerBusinessId);
-          if (hc) {
-            if (!contractData.clientName) contractData.clientName = (hc as any).name ?? null;
-            if (!contractData.clientContactEmail) contractData.clientContactEmail = (hc as any).contactEmail ?? null;
-            if (!contractData.clientAddress) contractData.clientAddress = (hc as any).address ?? null;
-          }
+          applyHostClientSnapshot(contractData, await storage.getBusinessById(contractData.customerBusinessId));
         } catch {
           // Best-effort backfill — if the lookup fails, fall through and let
           // the row be inserted with whatever the caller supplied.
@@ -5816,26 +5715,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Validate customer billing fields for all client-work billing modes
       const billingMode = (finalContractData as any).billingMode;
-      const requiresClientBilling = finalContractData.isForClient &&
-        (billingMode === 'invoice_through_platform' || billingMode === 'invoice_separately' || billingMode === 'auto_invoice' || finalContractData.invoiceCustomer);
-
-      if (requiresClientBilling) {
-        if (!finalContractData.customerBusinessId) {
-          return res.status(400).json({ message: "Host client (customer business) is required for client work contracts" });
-        }
-        const clientBillingType = (finalContractData as any).clientBillingType || 'rate_based';
-        if (clientBillingType !== 'fixed_price' && !finalContractData.customerBillingRate) {
-          return res.status(400).json({ message: "Customer billing rate is required for rate-based client billing" });
-        }
-        if (!finalContractData.customerCurrency) {
-          return res.status(400).json({ message: "Customer currency is required for client work contracts" });
-        }
-        if (!finalContractData.invoicingFrequency) {
-          return res.status(400).json({ message: "Invoicing frequency is required for client work contracts" });
-        }
-        if (!finalContractData.paymentTerms) {
-          return res.status(400).json({ message: "Payment terms are required for client work contracts" });
-        }
+      const clientBillingProblem = checkClientBillingFields(finalContractData as any);
+      if (clientBillingProblem) {
+        return res.status(400).json({ message: clientBillingProblem });
       }
 
       // SDP as billing entity (Billing Agent / Auto Invoice) needs the business's

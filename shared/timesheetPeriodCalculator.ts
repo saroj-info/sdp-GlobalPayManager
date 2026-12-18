@@ -353,6 +353,8 @@ export interface PeriodScheduleEntry {
   start: Date;
   end: Date;
   payDate: Date;
+  /** The pay period this timesheet is paid in; null when the contract has no pay frequency. */
+  payPeriod: PayPeriod | null;
 }
 
 export interface PeriodScheduleInput {
@@ -429,10 +431,13 @@ export function generatePeriodSchedule(
     startDate: dayString(contractStartDate),
     endDate: contractEndDate ? dayString(contractEndDate) : null,
   };
-  const payDateOf = (periodEnd: Date): Date => {
+  const payOf = (periodEnd: Date): Pick<PeriodScheduleEntry, 'payDate' | 'payPeriod'> => {
     const payPeriod = payPeriodFor(payContract, dayString(periodEnd));
     const from = payPeriod ? parseLocal(payPeriod.end)! : periodEnd;
-    return payDateFor(from, input.paymentScheduleType, input.paymentDay, input.paymentDaysAfterPeriod);
+    return {
+      payDate: payDateFor(from, input.paymentScheduleType, input.paymentDay, input.paymentDaysAfterPeriod),
+      payPeriod,
+    };
   };
 
   const periods: PeriodScheduleEntry[] = [];
@@ -506,7 +511,7 @@ export function generatePeriodSchedule(
         number: i + 1,
         start: new Date(currentPeriodStart),
         end: periodEnd,
-        payDate: payDateOf(periodEnd),
+        ...payOf(periodEnd),
       });
       break;
     }
@@ -515,7 +520,7 @@ export function generatePeriodSchedule(
       number: i + 1,
       start: new Date(currentPeriodStart),
       end: periodEnd,
-      payDate: payDateOf(periodEnd),
+      ...payOf(periodEnd),
     });
 
     currentPeriodStart = new Date(periodEnd);
@@ -523,6 +528,28 @@ export function generatePeriodSchedule(
   }
 
   return periods;
+}
+
+/** A schedule row with the number of rows its Pay Period and Pay Date cells cover (0 = covered by a row above). */
+export type GroupedPeriodScheduleEntry = PeriodScheduleEntry & { payPeriodRowSpan: number };
+
+/**
+ * Marks the timesheet periods that are paid together, for a table that merges their Pay Period and
+ * Pay Date cells. Only the rows given are counted, so a schedule cut short never spans past its end.
+ */
+export function groupScheduleByPayPeriod(entries: PeriodScheduleEntry[]): GroupedPeriodScheduleEntry[] {
+  const rows = entries.map((entry) => ({ ...entry, payPeriodRowSpan: 1 }));
+  let first = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const key = rows[i].payPeriod?.key;
+    if (key && key === rows[first].payPeriod?.key) {
+      rows[first].payPeriodRowSpan += 1;
+      rows[i].payPeriodRowSpan = 0;
+    } else {
+      first = i;
+    }
+  }
+  return rows;
 }
 
 /** How many timesheets the contract's schedule puts in a pay period ("3 of 4 timesheets approved"). */

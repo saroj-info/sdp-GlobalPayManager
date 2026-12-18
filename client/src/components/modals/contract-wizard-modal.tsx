@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useLocation } from "wouter";
 import { generatePeriodSchedule } from '@shared/timesheetPeriodCalculator';
+import { PeriodScheduleTable } from '@/components/period-schedule-table';
 import { PAY_FREQUENCY_LABELS, adjustPayFrequency, allowedPayFrequencies, payFrequencyLabel } from '@shared/payPeriods';
 import type { TimesheetPeriodConfig } from '@shared/timesheetPeriodCalculator';
 import { calculateFirstTimesheetStartDate, getSigningVocabulary } from '@shared/contractHelpers';
@@ -4580,43 +4581,24 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
             </div>
 
             <div className="border rounded-lg overflow-hidden">
-              <table className="w-full text-sm">
-                <thead className="bg-secondary-100">
-                  <tr>
-                    <th className="p-3 text-left font-semibold">Period #</th>
-                    <th className="p-3 text-left font-semibold">Period Start</th>
-                    <th className="p-3 text-left font-semibold">Period End</th>
-                    <th className="p-3 text-left font-semibold">Pay Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(() => {
-                    const periods = generatePeriodSchedule({
-                      startDate: formData.startDate,
-                      endDate: formData.endDate || null,
-                      timesheetFrequency: formData.timesheetFrequency,
-                      timesheetCalculationMethod: formData.timesheetCalculationMethod,
-                      paymentScheduleType: formData.paymentScheduleType,
-                      paymentDay: formData.paymentDay,
-                      paymentDaysAfterPeriod: formData.paymentDaysAfterPeriod,
-                      payFrequency: formData.payFrequency,
-                    });
-
-                    return periods.map(period => (
-                      <tr key={period.number} className="border-t">
-                        <td className="p-3">{period.number}</td>
-                        <td className="p-3">{period.start.toLocaleDateString()}</td>
-                        <td className="p-3">{period.end.toLocaleDateString()}</td>
-                        <td className="p-3 font-semibold text-accent-600">{period.payDate.toLocaleDateString()}</td>
-                      </tr>
-                    ));
-                  })()}
-                </tbody>
-              </table>
+              <PeriodScheduleTable
+                payDateClassName="text-accent-600"
+                schedule={generatePeriodSchedule({
+                  startDate: formData.startDate,
+                  endDate: formData.endDate || null,
+                  timesheetFrequency: formData.timesheetFrequency,
+                  timesheetCalculationMethod: formData.timesheetCalculationMethod,
+                  paymentScheduleType: formData.paymentScheduleType,
+                  paymentDay: formData.paymentDay,
+                  paymentDaysAfterPeriod: formData.paymentDaysAfterPeriod,
+                  payFrequency: formData.payFrequency,
+                })}
+              />
             </div>
-            
-            <p className="text-sm text-secondary-600">
+
+            <p className="text-sm text-secondary-600" data-testid="text-period-preview-note">
               {formData.endDate ? 'Showing periods until contract end date' : 'Showing first 8 periods (contract has no end date)'}
+              {formData.payFrequency && '. Timesheets in the same pay period are paid together on one date.'}
             </p>
           </div>
         </DialogContent>

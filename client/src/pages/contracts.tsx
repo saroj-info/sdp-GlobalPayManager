@@ -24,7 +24,8 @@ import { useMissingBusinessDetails } from "@/hooks/useBusinessProfile";
 import { useAuth } from "@/hooks/useAuth";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { getContractStatusLabel, getContractStatusVariant, getSigningVocabulary } from "@shared/contractHelpers";
-import { generatePeriodSchedule } from "@shared/timesheetPeriodCalculator";
+import { generatePeriodSchedule, type PeriodScheduleEntry } from "@shared/timesheetPeriodCalculator";
+import { PeriodScheduleTable } from "@/components/period-schedule-table";
 import { payFrequencyLabel } from "@shared/payPeriods";
 import { DataPagination } from "@/components/ui/data-pagination";
 import { ContractActionsMenu } from "@/components/contracts/contract-actions-menu";
@@ -2439,8 +2440,7 @@ export default function ContractsPage() {
 
                 {/* Timesheet Periods & Pay Dates — derived from the contract's frequency + payment schedule */}
                 {selectedContract.requiresTimesheet && selectedContract.timesheetFrequency && selectedContract.startDate && (() => {
-                  const fmt = (d: Date) => new Date(d).toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' });
-                  let schedule: { number: number; start: Date; end: Date; payDate: Date }[] = [];
+                  let schedule: PeriodScheduleEntry[] = [];
                   try {
                     schedule = generatePeriodSchedule(
                       {
@@ -2465,26 +2465,7 @@ export default function ContractsPage() {
                         <p className="text-xs font-semibold uppercase tracking-wide text-secondary-700">Timesheet Periods &amp; Pay Dates</p>
                         <Badge variant="secondary" className="text-[10px]">Next {schedule.length}</Badge>
                       </div>
-                      <table className="w-full text-sm">
-                        <thead className="bg-secondary-50 text-xs text-secondary-600">
-                          <tr>
-                            <th className="px-4 py-2 text-left font-medium">#</th>
-                            <th className="px-4 py-2 text-left font-medium">Period Start</th>
-                            <th className="px-4 py-2 text-left font-medium">Period End</th>
-                            <th className="px-4 py-2 text-left font-medium">Pay Date</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {schedule.map((p) => (
-                            <tr key={p.number} className="border-t">
-                              <td className="px-4 py-2">{p.number}</td>
-                              <td className="px-4 py-2">{fmt(p.start)}</td>
-                              <td className="px-4 py-2">{fmt(p.end)}</td>
-                              <td className="px-4 py-2 font-semibold text-emerald-700">{fmt(p.payDate)}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                      <PeriodScheduleTable schedule={schedule} size="compact" />
                     </div>
                   );
                 })()}

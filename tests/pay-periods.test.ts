@@ -8,7 +8,7 @@ import {
   payPeriodFor,
   type PayPeriodContract,
 } from "../shared/payPeriods";
-import { countTimesheetPeriods, generatePeriodSchedule } from "../shared/timesheetPeriodCalculator";
+import { countTimesheetPeriods, generatePeriodSchedule, groupScheduleByPayPeriod } from "../shared/timesheetPeriodCalculator";
 
 const weekly = (over: Partial<PayPeriodContract> = {}): PayPeriodContract => ({
   payFrequency: "monthly",
@@ -136,6 +136,35 @@ test("pay dates count from the end of the pay period", () => {
     generatePeriodSchedule({ ...c, ...schedule }, 4).map((p) => `${p.payDate.getFullYear()}-${p.payDate.getMonth() + 1}-${p.payDate.getDate()}`);
   assert.deepEqual(pay(weekly()), ["2027-1-3", "2027-1-3", "2027-1-3", "2027-2-3"]);
   assert.deepEqual(pay(weekly({ payFrequency: null })), ["2026-12-16", "2026-12-23", "2026-12-30", "2027-1-6"]);
+});
+
+// ─── Pay period shown beside each timesheet period ──────────────────────────
+
+test("each timesheet period carries the pay period it is paid in", () => {
+  const schedule = generatePeriodSchedule(weekly(), 8);
+  // December is cut to the contract start; the week that ends on 3 Jan is paid with January.
+  assert.deepEqual(schedule.map((p) => span(p.payPeriod)), [
+    ...Array(3).fill("2026-12-07..2026-12-31"),
+    ...Array(5).fill("2027-01-01..2027-01-31"),
+  ]);
+  assert.deepEqual(groupScheduleByPayPeriod(schedule).map((p) => p.payPeriodRowSpan), [3, 0, 0, 5, 0, 0, 0, 0]);
+});
+
+test("a schedule cut short spans only the rows it shows", () => {
+  const rows = groupScheduleByPayPeriod(generatePeriodSchedule(weekly(), 5));
+  assert.deepEqual(rows.map((p) => p.payPeriodRowSpan), [3, 0, 0, 2, 0]);
+});
+
+test("without a pay frequency every timesheet period stands alone", () => {
+  const rows = groupScheduleByPayPeriod(generatePeriodSchedule(weekly({ payFrequency: null }), 4));
+  assert.deepEqual(rows.map((p) => p.payPeriod), [null, null, null, null]);
+  assert.deepEqual(rows.map((p) => p.payPeriodRowSpan), [1, 1, 1, 1]);
+});
+
+test("same frequency for both: one row per pay period", () => {
+  const rows = groupScheduleByPayPeriod(generatePeriodSchedule(weekly({ payFrequency: "weekly" }), 4));
+  assert.deepEqual(rows.map((p) => p.payPeriodRowSpan), [1, 1, 1, 1]);
+  assert.equal(span(rows[1].payPeriod), "2026-12-14..2026-12-20");
 });
 
 // ─── Fixed client price ─────────────────────────────────────────────────────
