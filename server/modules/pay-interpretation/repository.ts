@@ -17,6 +17,7 @@ import {
 } from "../../../shared/schema";
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import type { NormalizedPayLine, PayInterpretationEngineResult } from "../../../shared/payInterpretationEngine";
+import { fitInterpretationLine } from "../../../shared/payInterpretation";
 import type { InvoicingGateStatus, PayrollHandoffStatus } from "../../../shared/payInterpretation";
 
 /** `business_id IN (…)`; an empty list matches nothing. */
@@ -187,7 +188,7 @@ export const payInterpretationRepository = {
 
       const lines =
         lineValues.length > 0
-          ? await tx.insert(timesheetInterpretationLines).values(lineValues).returning()
+          ? await tx.insert(timesheetInterpretationLines).values(lineValues.map(fitInterpretationLine)).returning()
           : [];
 
       return { interpretation, lines };
@@ -453,7 +454,7 @@ export const payInterpretationRepository = {
       const insertedLines = await tx
         .insert(timesheetInterpretationLines)
         .values(
-          args.lines.map((l, idx) => ({
+          args.lines.map(fitInterpretationLine).map((l, idx) => ({
             interpretationId: args.interpretationId,
             timesheetEntryId: l.timesheetEntryId ?? null,
             workDate: l.workDate ?? null,

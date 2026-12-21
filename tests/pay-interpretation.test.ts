@@ -10,7 +10,7 @@ import {
 } from "../server/modules/pay-interpretation/registry";
 import { auPayInterpreterPlugin } from "../server/modules/pay-interpretation/auPlugin";
 import { buildPayableLines, computeOverrideTotals } from "../server/modules/pay-interpretation/payable";
-import { canBulkConfirm } from "../shared/payInterpretation";
+import { canBulkConfirm, fitInterpretationLine, INTERPRETATION_LINE_LIMITS } from "../shared/payInterpretation";
 
 // Representative MA000002 synced FWC penalty rows (matching actual DB values)
 const MA000002_PENALTIES = [
@@ -383,4 +383,23 @@ test("only a clean calculation can be bulk confirmed", () => {
   for (const status of ["needs_review", "incomplete_rules", "failed", "approved"]) {
     assert.equal(canBulkConfirm({ status, hasShortfall: false }), false);
   }
+});
+
+test("a pay line is made to fit its columns, and a long clause is kept in the explanation", () => {
+  const short = { payCode: "ORD", payCategory: "Ordinary hours", clauseReference: "Clause 25.2", ruleExplanation: "Base rate" };
+  assert.deepEqual(fitInterpretationLine(short), short);
+
+  const notes = "Admin rule notes. ".repeat(40); // 720 characters, as typed into the rules panel
+  const fitted = fitInterpretationLine({ ...short, clauseReference: notes });
+  assert.equal(fitted.clauseReference!.length, INTERPRETATION_LINE_LIMITS.clauseReference);
+  assert.ok(fitted.clauseReference!.endsWith("…"));
+  assert.ok(fitted.ruleExplanation!.startsWith("Base rate\n"));
+  assert.ok(fitted.ruleExplanation!.includes(notes), "the full text is not lost");
+
+  const noExplanation = fitInterpretationLine({ ...short, ruleExplanation: null, clauseReference: notes });
+  assert.ok(noExplanation.ruleExplanation!.startsWith("Clause reference in full: "));
+
+  const none = fitInterpretationLine({ ...short, clauseReference: null });
+  assert.equal(none.clauseReference, null);
+  assert.equal(fitInterpretationLine({ ...short, payCategory: "x".repeat(300) }).payCategory.length, 120);
 });

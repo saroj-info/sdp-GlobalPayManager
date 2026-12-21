@@ -2,12 +2,15 @@
  * Authorization for timesheet status updates.
  *
  * Enforces the contract's `timesheetApproverRole` (sdp | business | host_client).
+ * One exception: an SDP super admin or admin may decide a timesheet approved by the host
+ * client or the employing business (`sdpOverride`); the service then emails that approver.
  * Falls back to the legacy "any of {SDP, employing business, host client}" rule when
  * no role is set, so contracts created before the field existed keep working.
  */
 
 import { storage } from "../../storage";
 import { effectiveRole } from "../../jwtAuth";
+import { canSdpOverrideApproval } from "@shared/timesheetApproval";
 import type { AuthUser, AuthorizeResult } from "./types";
 
 const ROLE_LABELS: Record<string, string> = {
@@ -42,6 +45,8 @@ export async function authorizeStatusUpdate(input: {
   const approverRole: string | null = contract.timesheetApproverRole || null;
 
   if (role === "sdp_internal") {
+    // SDP super admin / admin may decide in place of the usual approver (shared/timesheetApproval.ts).
+    if (canSdpOverrideApproval(user.sdpRole, approverRole)) return { allowed: true, sdpOverride: true };
     if (approverRole && approverRole !== "sdp") return deny(approverRole);
     return { allowed: true };
   }

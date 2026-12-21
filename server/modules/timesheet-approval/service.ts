@@ -6,6 +6,7 @@
  *   2. Authorize — by role for a signed-in user, or by consuming the single-use email token
  *   3. Persist new status (+ how it was decided)
  *   4. If status === 'approved' → build a billing snapshot and route invoices
+ *   5. If an SDP admin decided in place of the host client / employing business → email that approver
  *
  * Anything that's NOT this orchestrator (math, auth, DB writes) lives in its own
  * file so it can be tested / reused / replaced in isolation.
@@ -33,6 +34,7 @@ import {
   type InvoiceContext,
 } from "./invoices";
 import { consumeApprovalToken, releaseApprovalToken } from "./tokens";
+import { notifyApproverOfSdpDecision } from "./notifications";
 import type { ApprovalActor, AuthUser, BillingSnapshot, InvoiceLineItem, StatusUpdateResult } from "./types";
 import {
   doesContractRequireInterpretation,
@@ -63,10 +65,13 @@ export async function processStatusUpdate(args: {
   let approvedBy: string | undefined;
   let invoiceUserId: string | null;
   let decision: { approvedVia: string; approvedByEmail: string | null };
+  // An SDP admin deciding in place of the host client or the employing business: that approver is emailed.
+  let notifyApprover = false;
 
   if (actor.kind === "user") {
     const authz = await authorizeStatusUpdate({ contract, user: actor.user });
     if (!authz.allowed) return { ok: false, status: authz.status, message: authz.message };
+    notifyApprover = authz.sdpOverride === true && (status === "approved" || status === "rejected");
     approvedBy = actor.user.id;
     invoiceUserId = actor.user.id;
     decision = { approvedVia: "app", approvedByEmail: null };
@@ -119,6 +124,17 @@ export async function processStatusUpdate(args: {
       console.error("[invoice] FAILED post-approval hook on timesheet approval:", err?.message);
       console.error("[invoice] stack:", err?.stack);
     }
+  }
+
+  // 5. Tell the usual approver when SDP decided in their place (best effort, never blocks).
+  if (notifyApprover) {
+    const approverNotified = await notifyApproverOfSdpDecision({
+      timesheet,
+      contract,
+      decision: status as "approved" | "rejected",
+      rejectionReason,
+    });
+    return { ok: true, approverNotified, approverRole: contract.timesheetApproverRole ?? undefined };
   }
 
   return { ok: true };

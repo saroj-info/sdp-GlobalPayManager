@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existingPeriodKeysFor, suggestedPeriodCutoff } from "../client/src/lib/timesheetDraft";
+import { breakProblem, calcHours, existingPeriodKeysFor, suggestedPeriodCutoff } from "../client/src/lib/timesheetDraft";
 import { generatePeriodSchedule } from "../shared/timesheetPeriodCalculator";
 
 test("an open-ended contract still gets periods long after it started", () => {
@@ -67,4 +67,22 @@ test("a long contract with an end date still reaches today", () => {
     200,
   );
   assert.ok(schedule[schedule.length - 1].end >= new Date(2026, 11, 17));
+});
+
+test("hours are the shift less the break, and the break is in hours", () => {
+  assert.equal(calcHours("09:00", "17:00", ""), 8);
+  assert.equal(calcHours("09:00", "17:00", "1"), 7);
+  assert.equal(calcHours("09:00", "17:00", "0.5"), 7.5);
+  assert.equal(calcHours("22:00", "06:00", "0.5"), 7.5, "a night shift ends the next day");
+  assert.equal(calcHours("09:00", "", "1"), 0, "no end time yet");
+  assert.equal(calcHours("09:00", "17:00", "30"), 0, "minutes typed as hours leave nothing");
+});
+
+test("a break as long as the shift is reported, not silently turned into zero hours", () => {
+  assert.equal(breakProblem("09:00", "17:00", "1"), null);
+  assert.equal(breakProblem("09:00", "17:00", ""), null);
+  assert.equal(breakProblem("09:00", "", "30"), null, "nothing to compare with yet");
+  assert.match(breakProblem("09:00", "17:00", "30") ?? "", /0\.5 = 30 minutes/);
+  assert.match(breakProblem("09:00", "17:00", "8") ?? "", /longer than the shift/);
+  assert.equal(breakProblem("22:00", "06:00", "7.5"), null, "night shift of 8 hours");
 });

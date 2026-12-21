@@ -163,6 +163,33 @@ export const timesheetInterpretationLines = pgTable(
   ],
 );
 
+/** Sizes of the `timesheet_interpretation_lines` text columns that have a limit. */
+export const INTERPRETATION_LINE_LIMITS = { payCode: 48, payCategory: 120, clauseReference: 200 } as const;
+
+const cutTo = (value: string, max: number): string =>
+  value.length <= max ? value : `${value.slice(0, max - 1).trimEnd()}…`;
+
+/**
+ * Makes a pay line fit its columns before it is stored. A clause reference can be an admin
+ * rule's free-text notes (up to 2000 characters): it is cut to the column size and the full
+ * text is kept at the end of `ruleExplanation`, which has no limit.
+ */
+export function fitInterpretationLine<
+  T extends { payCode: string; payCategory: string; clauseReference?: string | null; ruleExplanation?: string | null },
+>(line: T): T {
+  const clause = line.clauseReference ?? null;
+  const clauseTooLong = clause !== null && clause.length > INTERPRETATION_LINE_LIMITS.clauseReference;
+  return {
+    ...line,
+    payCode: cutTo(line.payCode, INTERPRETATION_LINE_LIMITS.payCode),
+    payCategory: cutTo(line.payCategory, INTERPRETATION_LINE_LIMITS.payCategory),
+    clauseReference: clause === null ? clause : cutTo(clause, INTERPRETATION_LINE_LIMITS.clauseReference),
+    ruleExplanation: clauseTooLong
+      ? [line.ruleExplanation, `Clause reference in full: ${clause}`].filter(Boolean).join("\n")
+      : line.ruleExplanation,
+  };
+}
+
 export const updateInterpretationLinesSchema = z.object({
   overrideReason: z.string().trim().min(1, "Please provide a brief reason for this change").max(1000),
   topUpAmount: z.coerce.number().min(0).optional(),

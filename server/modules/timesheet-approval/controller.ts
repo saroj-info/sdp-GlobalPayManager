@@ -45,11 +45,23 @@ export function registerTimesheetApprovalRoutes(
           timesheetId: id,
           status,
           rejectionReason,
-          user: { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles },
+          user: {
+            id: userId,
+            userType,
+            activeRole: req.user?.activeRole,
+            availableRoles: req.user?.availableRoles,
+            sdpRole: req.user?.sdpRole ?? null,
+          },
         });
 
         if (!result.ok) return res.status(result.status).json({ message: result.message, code: result.code });
-        return res.json({ message: "Timesheet status updated successfully" });
+        return res.json({
+          message: "Timesheet status updated successfully",
+          // Present only when an SDP admin decided in place of the usual approver.
+          ...(result.approverNotified === undefined
+            ? {}
+            : { approverNotified: result.approverNotified, approverRole: result.approverRole }),
+        });
       } catch (error: any) {
         console.error("Error updating timesheet status:", error);
         return res.status(400).json({ message: "Failed to update timesheet status" });

@@ -1529,6 +1529,7 @@ export default function ContractsPage() {
             onConfirmClient={(c) => openQuickAction(c, 'confirm')}
             onRenew={(c) => openQuickAction(c, 'renew')}
             onExtend={(c) => openQuickAction(c, 'extend')}
+            onRecordAcknowledgment={(c) => setAcknowledgeTarget(c)}
             onDelete={(c) => setDeleteTarget(c)}
           />
         )}

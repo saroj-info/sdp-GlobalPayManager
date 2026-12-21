@@ -61,6 +61,17 @@ import {
   type PeriodScheduleEntry,
 } from '../../../shared/timesheetPeriodCalculator';
 import { getTrackingUnit } from '../../../shared/contractHelpers';
+import { approverLabel, canDecideTimesheetInApp, canSdpOverrideApproval, describeTimesheetDecision } from '@shared/timesheetApproval';
+
+// Contract dropdown options: a light highlight, so the grey second line stays readable
+// (the default highlight is solid blue). Plain greys, because only some brand shades render.
+const CONTRACT_OPTION_CLASS = "py-2 focus:bg-gray-100 focus:text-gray-900";
+
+/** The one line the closed contract dropdown shows: the contract's name, else its role. */
+function contractOptionLabel(c: any): string {
+  if (!c) return 'Choose a contract...';
+  return c.contractName || c.customRoleTitle || c.roleTitle?.name || c.roleTitle?.title || c.employmentType || 'Contract';
+}
 
 // Returns a unit-aware summary string for a timesheet ("8h" or "5d") based on
 // the underlying contract's tracking unit. Daily/annual contracts may have
@@ -639,9 +650,9 @@ export default function Timesheets() {
       const res = await apiRequest('PATCH', `/api/timesheets/${id}/status`, { status: 'approved' });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       invalidateTimesheetAndInvoiceQueries();
-      toast({ title: "Approved", description: "Timesheet approved." });
+      toast({ title: "Approved", description: describeTimesheetDecision('approved', res?.approverNotified, res?.approverRole) });
     },
     onError: (error: any) => {
       toast({ title: "Error", description: error.message, variant: "destructive" });
@@ -655,9 +666,9 @@ export default function Timesheets() {
       const res = await apiRequest('PATCH', `/api/timesheets/${id}/status`, { status: 'rejected', rejectionReason: reason });
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (res: any) => {
       invalidateTimesheetAndInvoiceQueries();
-      toast({ title: "Rejected", description: "Timesheet rejected." });
+      toast({ title: "Rejected", description: describeTimesheetDecision('rejected', res?.approverNotified, res?.approverRole) });
     },
     onError: (error: any) => {
       if (error.message !== 'Rejection reason required') {
@@ -909,6 +920,66 @@ export default function Timesheets() {
   // render, which forces React to unmount/remount the entire form on every keystroke
   // and steals focus from the inputs.
 
+  // Suggested periods, shared by both dialogs. A plain function called as {renderSuggestedPeriods()},
+  // not a component (see the note above). A few periods are buttons; a long list is a dropdown.
+  const SUGGESTED_PERIOD_BUTTONS = 3;
+  const renderSuggestedPeriods = () => {
+    if (isEditing || suggestedPeriods.length === 0) return null;
+    const selectedKey = periodStart && periodEnd ? periodKeyOf(periodStart, periodEnd) : '';
+    const selected = suggestedPeriods.find((p) => p.key === selectedKey);
+    const payLabel = (p: { paymentDate: Date | null }) => (p.paymentDate ? `Pay ${format(p.paymentDate, 'd MMM yyyy')}` : null);
+    return (
+      <div className="space-y-2 mb-4" data-testid="section-suggested-periods">
+        <p className="text-xs font-semibold text-secondary-600 uppercase tracking-wide">
+          Suggested Periods <span className="font-normal normal-case">({suggestedPeriods.length})</span>
+        </p>
+        {suggestedPeriods.length <= SUGGESTED_PERIOD_BUTTONS ? (
+          <div className="flex flex-wrap gap-2">
+            {suggestedPeriods.map((period) => (
+              <button
+                key={period.key}
+                type="button"
+                onClick={() => usePeriod(period)}
+                className={`rounded-lg border px-3 py-2 text-left transition-colors hover:border-primary/60 ${period.key === selectedKey ? 'border-primary bg-primary/5' : 'border-border bg-white'}`}
+                data-testid={`button-suggested-period-${period.key}`}
+              >
+                <span className="flex items-center gap-1.5 text-sm font-medium text-secondary-900">
+                  <CalendarDays className="h-3.5 w-3.5 text-primary" />{formatPeriod(period)}
+                </span>
+                {payLabel(period) && <span className="block text-xs text-green-700 mt-0.5">{payLabel(period)}</span>}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <Select
+            value={selected ? selected.key : ''}
+            onValueChange={(key) => {
+              const period = suggestedPeriods.find((p) => p.key === key);
+              if (period) usePeriod(period);
+            }}
+          >
+            <SelectTrigger className="h-9 w-full sm:w-[340px]" data-testid="select-suggested-period">
+              <SelectValue placeholder="Choose a period...">{selected ? formatPeriod(selected) : undefined}</SelectValue>
+            </SelectTrigger>
+            <SelectContent className="max-h-72">
+              {suggestedPeriods.map((period) => (
+                <SelectItem key={period.key} value={period.key} className="py-1.5 focus:bg-gray-100 focus:text-gray-900">
+                  <span className="flex flex-col">
+                    <span className="font-medium">{formatPeriod(period)}</span>
+                    {payLabel(period) && <span className="text-xs text-green-700">{payLabel(period)}</span>}
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        <p className="text-xs text-secondary-600">
+          Picking a period fills in the days below. Periods that already have a timesheet (drafts included) are not listed.
+        </p>
+      </div>
+    );
+  };
+
   const createFormContent = (
     <Form {...form}>
       <form
@@ -929,21 +1000,27 @@ export default function Timesheets() {
           </div>
         )}
         {/* Period */}
-        <div className="grid grid-cols-2 gap-4">
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-2" data-testid="section-timesheet-period">
           <FormField control={form.control} name="periodStart" render={({ field }) => (
-            <FormItem>
-              <FormLabel>Period Start</FormLabel>
-              <FormControl><Input type="date" {...field} /></FormControl>
+            <FormItem className="space-y-1">
+              <FormLabel className="text-xs text-secondary-600">Period Start</FormLabel>
+              <FormControl><Input type="date" {...field} className="h-9 w-[160px]" /></FormControl>
               <FormMessage />
             </FormItem>
           )} />
           <FormField control={form.control} name="periodEnd" render={({ field }) => (
-            <FormItem>
-              <FormLabel>Period End</FormLabel>
-              <FormControl><Input type="date" {...field} /></FormControl>
+            <FormItem className="space-y-1">
+              <FormLabel className="text-xs text-secondary-600">Period End</FormLabel>
+              <FormControl><Input type="date" {...field} className="h-9 w-[160px]" /></FormControl>
               <FormMessage />
             </FormItem>
           )} />
+          {periodDates.length > 0 && (
+            <p className="pb-2 text-sm text-secondary-600" data-testid="text-period-summary">
+              <span className="font-semibold text-secondary-900">{periodDates.length} day{periodDates.length === 1 ? '' : 's'}</span>
+              {' · '}{format(periodDates[0], 'EEE d MMM')} – {format(periodDates[periodDates.length - 1], 'EEE d MMM yyyy')}
+            </p>
+          )}
         </div>
 
         {/* Entry Table */}
@@ -1190,17 +1267,13 @@ export default function Timesheets() {
 
     // Per-contract timesheet approver gating
     const approverRole: string | null = timesheet.timesheetApproverRole || null;
-    const canApproveByRole = (() => {
-      if (isWorker) return false;
-      if (!approverRole) {
-        // Legacy contracts (no approver chosen): preserve previous behaviour
-        return isSDP || !provided || provided;
-      }
-      if (approverRole === 'sdp') return isSDP;
-      if (approverRole === 'business') return !isSDP && !provided;
-      if (approverRole === 'host_client') return !isSDP && provided;
-      return false;
-    })();
+    // One rule for the card and the list row (shared/timesheetApproval.ts). An SDP super admin /
+    // admin may decide in place of the host client or the employing business, who is then emailed.
+    const sdpOverride = isSDP && !provided && canSdpOverrideApproval((user as any)?.sdpRole, approverRole);
+    const canApproveByRole = canDecideTimesheetInApp(
+      { userType: (user as any)?.userType, sdpRole: (user as any)?.sdpRole, provided },
+      approverRole,
+    );
 
     const initials = isWorker
       ? `T${(timesheet.entries?.length || 0)}`.slice(0, 2)
@@ -1452,6 +1525,11 @@ export default function Timesheets() {
                   </Button>
                 </>
               )}
+              {s === 'submitted' && sdpOverride && (
+                <span className="basis-full text-xs text-secondary-600" data-testid={`text-sdp-override-${timesheet.id}`}>
+                  The {approverLabel(approverRole)} normally approves this timesheet. If you approve or reject it, they are emailed.
+                </span>
+              )}
               {!isWorker && s === 'submitted' && !canApproveByRole && approverRole && (
                 <span className="text-xs text-muted-foreground self-center">
                   Awaiting approval by {approverRole === 'sdp' ? 'SDP' : approverRole === 'business' ? 'Employing Business' : 'Host Client'}
@@ -1534,7 +1612,10 @@ export default function Timesheets() {
               {s === 'rejected' ? 'Resubmit' : 'Submit'}
             </Button>
           )}
-          {!isWorker && s === 'submitted' && (
+          {s === 'submitted' && canDecideTimesheetInApp(
+            { userType: (user as any)?.userType, sdpRole: (user as any)?.sdpRole, provided: !!timesheet.isProvided },
+            timesheet.timesheetApproverRole || null,
+          ) && (
             <>
               <Button size="sm" variant="ghost" className="h-7 text-xs text-green-600" onClick={() => approveTimesheetMutation.mutate(timesheet.id)} disabled={approveTimesheetMutation.isPending}>Approve</Button>
               <Button size="sm" variant="ghost" className="h-7 text-xs text-red-600" onClick={() => rejectTimesheetMutation.mutate(timesheet.id)} disabled={rejectTimesheetMutation.isPending}>Reject</Button>
@@ -1570,8 +1651,10 @@ export default function Timesheets() {
             </div>
             <div className="flex-1 md:max-w-md">
               <Select value={workerSelectedContractId} onValueChange={setWorkerSelectedContractId}>
-                <SelectTrigger className="bg-white max-w-full">
-                  <SelectValue placeholder="Choose a contract..." className="truncate" />
+                <SelectTrigger className="bg-white max-w-full" data-testid="select-worker-active-contract">
+                  <SelectValue placeholder="Choose a contract...">
+                    {workerSelectedContractId ? <span className="truncate">{contractOptionLabel(workerTimesheetContracts.find((c: any) => c.id === workerSelectedContractId))}</span> : undefined}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent className="max-w-[min(90vw,32rem)]">
                   {workerTimesheetContracts.map((c: any) => {
@@ -1581,14 +1664,14 @@ export default function Timesheets() {
                     const end = c.endDate ? format(new Date(c.endDate), 'MMM yyyy') : 'Ongoing';
                     const meta = `${role} · ${country} · ${c.rateType} · ${start} – ${end}`;
                     return (
-                      <SelectItem key={c.id} value={c.id} className="py-2">
+                      <SelectItem key={c.id} value={c.id} className={CONTRACT_OPTION_CLASS}>
                         <div className="flex flex-col min-w-0 max-w-full">
                           {c.contractName && (
-                            <span className="font-medium truncate" title={c.contractName}>
+                            <span className="font-medium text-gray-900 truncate" title={c.contractName}>
                               {c.contractName}
                             </span>
                           )}
-                          <span className={`text-xs truncate ${c.contractName ? 'opacity-70' : 'font-medium'}`} title={meta}>
+                          <span className={`truncate ${c.contractName ? 'text-xs text-gray-600' : 'text-sm font-medium text-gray-900'}`} title={meta}>
                             {meta}
                           </span>
                         </div>
@@ -1821,32 +1904,7 @@ export default function Timesheets() {
 
                 <ContractSummaryPanel contract={activeTimesheetContract} />
 
-                {!isEditing && suggestedPeriods.length > 0 && (
-                  <div className="space-y-2 mb-4">
-                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Suggested Periods</p>
-                    <div className="grid gap-2">
-                      {suggestedPeriods.map((period, i) => (
-                        <div key={i} className="flex items-center justify-between p-3 border rounded-lg hover:border-primary/50 transition-colors">
-                          <div>
-                            <div className="flex items-center gap-2 text-sm font-medium">
-                              <CalendarDays className="h-4 w-4 text-primary" />
-                              {formatPeriod(period)}
-                            </div>
-                            {period.paymentDate && (
-                              <div className="text-xs text-green-600 flex items-center gap-1 mt-0.5">
-                                <DollarSign className="h-3 w-3" />Payment: {formatPaymentDate(period.paymentDate)}
-                              </div>
-                            )}
-                          </div>
-                          <Button type="button" size="sm" variant="outline" onClick={() => usePeriod(period)}>Use This Period</Button>
-                        </div>
-                      ))}
-                    </div>
-                    {timesheets.length > 0 && (
-                      <p className="text-xs text-muted-foreground">Periods that already have a timesheet (drafts included) are hidden. Open a draft from the list to continue it.</p>
-                    )}
-                  </div>
-                )}
+                {renderSuggestedPeriods()}
 
                 {createFormContent}
               </DialogContent>
@@ -1898,7 +1956,11 @@ export default function Timesheets() {
                     <div className="space-y-1.5">
                       <label className="text-sm font-medium">Contract</label>
                       <Select value={selectedContractId} onValueChange={setSelectedContractId}>
-                        <SelectTrigger className="max-w-full"><SelectValue placeholder="Choose a contract..." className="truncate" /></SelectTrigger>
+                        <SelectTrigger className="max-w-full" data-testid="select-timesheet-contract">
+                          <SelectValue placeholder="Choose a contract...">
+                            {selectedContractId ? <span className="truncate">{contractOptionLabel(selectedWorkerContracts.find((c: any) => c.id === selectedContractId))}</span> : undefined}
+                          </SelectValue>
+                        </SelectTrigger>
                         <SelectContent className="max-w-[min(90vw,32rem)]">
                           {selectedWorkerContracts.filter((c: any) => c.requiresTimesheet && isContractSigned(c)).map((c: any) => {
                             const role = c.customRoleTitle || c.roleTitle?.name || c.roleTitle?.title || c.employmentType;
@@ -1906,14 +1968,14 @@ export default function Timesheets() {
                             const end = c.endDate ? format(new Date(c.endDate), 'MMM yyyy') : 'Ongoing';
                             const meta = `${role} · ${c.country?.name} · ${c.rateType} · ${start} – ${end}`;
                             return (
-                              <SelectItem key={c.id} value={c.id} className="py-2">
+                              <SelectItem key={c.id} value={c.id} className={CONTRACT_OPTION_CLASS}>
                                 <div className="flex flex-col min-w-0 max-w-full">
                                   {c.contractName && (
-                                    <span className="font-medium truncate" title={c.contractName}>
+                                    <span className="font-medium text-gray-900 truncate" title={c.contractName}>
                                       {c.contractName}
                                     </span>
                                   )}
-                                  <span className={`text-xs text-muted-foreground truncate ${c.contractName ? '' : 'font-medium text-foreground'}`} title={meta}>
+                                  <span className={`truncate ${c.contractName ? 'text-xs text-gray-600' : 'text-sm font-medium text-gray-900'}`} title={meta}>
                                     {meta}
                                   </span>
                                 </div>
@@ -1930,29 +1992,7 @@ export default function Timesheets() {
                 {activeTimesheetContract && (isEditing || (selectedWorkerId && selectedContractId)) && (
                   <>
                     <ContractSummaryPanel contract={activeTimesheetContract} />
-                    {!isEditing && suggestedPeriods.length > 0 && (
-                      <div className="space-y-2 mb-4">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Suggested Periods</p>
-                        <div className="grid gap-2">
-                          {suggestedPeriods.map((period, i) => (
-                            <div key={i} className="flex items-center justify-between p-3 border rounded-lg hover:border-primary/50 transition-colors">
-                              <div>
-                                <div className="flex items-center gap-2 text-sm font-medium">
-                                  <CalendarDays className="h-4 w-4 text-primary" />
-                                  {formatPeriod(period)}
-                                </div>
-                                {period.paymentDate && (
-                                  <div className="text-xs text-green-600 flex items-center gap-1 mt-0.5">
-                                    <DollarSign className="h-3 w-3" />Payment: {formatPaymentDate(period.paymentDate)}
-                                  </div>
-                                )}
-                              </div>
-                              <Button type="button" size="sm" variant="outline" onClick={() => usePeriod(period)}>Use This Period</Button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {renderSuggestedPeriods()}
                     {createFormContent}
                   </>
                 )}

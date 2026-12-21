@@ -12,6 +12,7 @@ export interface AuthUser {
   id: string;
   userType: string;
   activeRole?: string;        // Dual-role: the role this session is acting as (defaults to userType)
+  sdpRole?: string | null;    // sdp_super_admin | sdp_admin | sdp_agent (SDP users only)
   availableRoles?: string[];
 }
 
@@ -68,12 +69,14 @@ export interface InvoiceLineItem {
  * never knows what an HTTP status is.
  */
 export type AuthorizeResult =
-  | { allowed: true }
+  /** `sdpOverride`: an SDP admin deciding in place of the usual approver, who is then told by email. */
+  | { allowed: true; sdpOverride?: boolean }
   | { allowed: false; status: number; message: string };
 
 /** Top-level service result. Same convention as `AuthorizeResult`. */
 export type StatusUpdateResult =
-  | { ok: true }
+  /** `approverNotified` / `approverRole` are set only when an SDP admin decided in place of the usual approver. */
+  | { ok: true; approverNotified?: boolean; approverRole?: string }
   | { ok: false; status: number; message: string; code?: string };
 
 /**

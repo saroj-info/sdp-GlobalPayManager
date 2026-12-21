@@ -33,6 +33,44 @@ export function blankEntry(date: Date): TimesheetEntryValue {
   };
 }
 
+/** "09:00" → minutes since midnight, or null when it is not a time. */
+const minutesOf = (time: string | undefined | null): number | null => {
+  if (!time) return null;
+  const [h, m] = time.split(":").map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+};
+
+/** Length of a shift in minutes; an end before the start is the next day. Null without both times. */
+function shiftMinutes(start: string | undefined | null, end: string | undefined | null): number | null {
+  const s = minutesOf(start);
+  const e = minutesOf(end);
+  if (s === null || e === null) return null;
+  const diff = e - s;
+  return diff < 0 ? diff + 1440 : diff;
+}
+
+/** Hours worked from start, end and a break given in HOURS (0.5 = 30 minutes), to two decimals. */
+export function calcHours(start: string, end: string, breakHours: string): number {
+  const shift = shiftMinutes(start, end);
+  if (shift === null) return 0;
+  const worked = shift - (parseFloat(breakHours || "0") || 0) * 60;
+  return Math.max(0, Math.round((worked / 60) * 100) / 100);
+}
+
+/**
+ * Why the break on a row cannot be right, or null. The usual cause is minutes typed into the
+ * hours field (30 instead of 0.5), which would otherwise only show as empty hours.
+ */
+export function breakProblem(start: string | undefined, end: string | undefined, breakHours: string | undefined): string | null {
+  const brk = parseFloat(breakHours || "0") || 0;
+  if (brk <= 0) return null;
+  const shift = shiftMinutes(start, end);
+  if (shift === null || shift === 0) return null;
+  return brk * 60 >= shift
+    ? "Break is longer than the shift. Enter the break in hours (0.5 = 30 minutes)."
+    : null;
+}
+
 export function periodKeyOf(start: string, end: string): string {
   return `${start}_${end}`;
 }
