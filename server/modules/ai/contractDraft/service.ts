@@ -700,7 +700,7 @@ export function formatChecklistForModel(checklist: ChecklistState): string {
 }
 
 // Step titles verbatim from the manual wizard's stepper (see
-// contract-wizard-modal.tsx:956-990). Model uses these when phrasing the
+// contract-wizard/WizardProgress.tsx). Model uses these when phrasing the
 // "You are on Step N" annotation, so its questions match the labels the
 // user sees in the draft preview.
 const STEP_TITLES: Record<1 | 2 | 3 | 4, string> = {
@@ -713,7 +713,7 @@ const STEP_TITLES: Record<1 | 2 | 3 | 4, string> = {
 // Server-side canonical mirror of the client STEP_DEFS fields[] map.
 // Used to compute per-step "missing on THIS STEP" lists that bound the AI's
 // next-question decision. Keep in lockstep with STEP_DEFS in
-// client/src/features/contracts/components/ai-contract-chat-modal.tsx.
+// client/src/features/contracts/lib/aiContractChatFields.ts.
 const STEP_FIELDS: Record<1 | 2 | 3 | 4, string[]> = {
   1: [
     "workerId", "selectedBusinessId", "onBehalf", "countryId", "employmentType",

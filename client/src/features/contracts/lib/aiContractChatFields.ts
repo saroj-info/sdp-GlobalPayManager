@@ -370,7 +370,7 @@ export const FIELD_EDITOR: Record<string, { type: EditorType; options?: string[]
   paymentHolidayRule: { type: "checkbox" },
   employmentType: {
     type: "select",
-    // Wizard's engagementType list (contract-wizard-modal.tsx:732-821). "employee"
+    // Wizard's engagementType list (shared/engagementTypes.ts). "employee"
     // is NOT a valid backend enum — use "permanent" for salaried employees.
     options: [
       "contractor",
@@ -407,7 +407,7 @@ export const FIELD_EDITOR: Record<string, { type: EditorType; options?: string[]
   paymentDay: {
     type: "select",
     // DAY OF WEEK, mirroring the wizard's "Specific Payment Day" select
-    // (contract-wizard-modal.tsx:2738-2757). Not a day-of-month number.
+    // (contract-wizard/TimesheetRequirementsCard.tsx). Not a day-of-month number.
     options: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"],
   },
   timesheetApproverRole: { type: "select", options: ["sdp", "business", "host_client"] },

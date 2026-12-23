@@ -309,7 +309,7 @@ export function useAiContractChat({ open, onOpenChange }: AiContractChatModalPro
     // If this is a client-facing contract and the host client hasn't been
     // resolved yet (AI only had a name, not a UUID), create the host client
     // first — mirroring the wizard's create-then-attach pattern in
-    // contract-wizard-modal.tsx:96-128. Keeps the "no writes from the AI"
+    // useContractWizard.ts. Keeps the "no writes from the AI"
     // invariant intact — the write happens under a real user click.
     const needsHostClient =
       draft.isForClient === true &&
@@ -403,7 +403,7 @@ export function useAiContractChat({ open, onOpenChange }: AiContractChatModalPro
     }
     // Field-name parity with the wizard: the DB column is `jobDescription`,
     // but the AI drafts under `roleDescription`. The wizard maps at submit
-    // (contract-wizard-modal.tsx:695); mirror that here so the description
+    // (useContractWizard.ts); mirror that here so the description
     // actually persists to contracts.jobDescription AND flows into the
     // server's role_titles.description on upsert.
     if (hasValue(contractPayload.roleDescription) && !hasValue(contractPayload.jobDescription)) {
@@ -480,7 +480,7 @@ export function useAiContractChat({ open, onOpenChange }: AiContractChatModalPro
   }
 
   // Build the request body the /api/contracts/universal/preview endpoint
-  // expects. Matches the wizard's shape at contract-wizard-modal.tsx:486-500.
+  // expects. Matches the wizard's shape at useContractWizard.ts.
   function buildPreviewRequest(
     contractPayload: Record<string, any>,
     businessId: string,
