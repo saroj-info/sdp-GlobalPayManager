@@ -1,4 +1,5 @@
-export { registerQuotesRoutes, parseListQuery } from "./controller";
+export { parseListQuery } from "./controller";
+export { registerQuotesRoutes } from "./routes";
 export { quotesService, createQuotesService, toPublicQuote } from "./service";
 export type { QuotesService, QuotesDeps } from "./service";
 export type { QuoteEmailArgs, QuoteResponseEmailArgs } from "./types";

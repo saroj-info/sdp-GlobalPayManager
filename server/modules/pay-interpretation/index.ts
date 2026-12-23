@@ -5,7 +5,7 @@ import { auPayInterpreterPlugin } from "./auPlugin";
 // Additional countries (e.g. NZ, UK, US) register here without changing the UI or invoicing/payroll pipeline.
 registerPayInterpreter(auPayInterpreterPlugin);
 
-export { registerPayInterpretationRoutes } from "./controller";
+export { registerPayInterpretationRoutes } from "./routes";
 export { payInterpretationService } from "./service";
 export { payInterpretationRepository } from "./repository";
 export {

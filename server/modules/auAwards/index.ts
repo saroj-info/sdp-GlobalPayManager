@@ -1,4 +1,4 @@
-export { registerAuAwardsRoutes } from "./controller";
+export { registerAuAwardsRoutes } from "./routes";
 export { auAwardsService } from "./service";
 export { auAwardsRepository } from "./repository";
 export {

@@ -1,4 +1,4 @@
-export { registerBusinessEntitiesRoutes } from "./controller";
+export { registerBusinessEntitiesRoutes } from "./routes";
 export { businessEntitiesService, type EntityView } from "./service";
 export { resolveEntityBusiness, canEditEntitiesAsSdp } from "./authorize";
 export { businessEntitiesRepository } from "./repository";

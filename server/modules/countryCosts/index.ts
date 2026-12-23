@@ -1,4 +1,4 @@
-export { registerCountryCostsRoutes } from "./controller";
+export { registerCountryCostsRoutes } from "./routes";
 export { countryCostsService, createCountryCostsService } from "./service";
 export type { CountryCostsService, CountryCostsDeps } from "./service";
 export { repository as countryCostsRepository, toCostItem } from "./repository";

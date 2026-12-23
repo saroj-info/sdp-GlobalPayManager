@@ -1,4 +1,4 @@
-export { registerBillingTermsRoutes } from "./controller";
+export { registerBillingTermsRoutes } from "./routes";
 export {
   billingTermsService,
   createBillingTermsService,

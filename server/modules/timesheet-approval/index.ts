@@ -6,7 +6,7 @@
  * coupling other code can take on.
  */
 
-export { registerTimesheetApprovalRoutes } from "./controller";
+export { registerTimesheetApprovalRoutes } from "./routes";
 export { processStatusUpdate } from "./service";
 export { loadInvoiceTimesheets } from "./invoiceTimesheets";
 export { issueApprovalToken, summarizeForApprover, TIMESHEET_APPROVAL_TTL_MS } from "./tokens";

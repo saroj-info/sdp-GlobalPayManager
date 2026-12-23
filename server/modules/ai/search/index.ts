@@ -2,7 +2,7 @@
  * Public surface of the AI search module.
  */
 
-export { registerAiSearchRoutes } from "./controller";
+export { registerAiSearchRoutes } from "./routes";
 export { runSearch } from "./service";
 export { isAiSearchEnabled } from "../openaiClient";
 export type {
