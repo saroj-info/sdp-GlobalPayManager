@@ -1,4 +1,4 @@
-import { markPromptedForBusinessProfile } from "@/lib/businessProfilePrompt";
+import { markPromptedForBusinessProfile } from "@/features/businesses/lib/businessProfilePrompt";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { User, Settings, LogOut, Building2, Key, ChevronDown, Shield, Eye, EyeOff, Search, Globe } from "lucide-react";
-import { CountryIntelModal } from "@/components/modals/country-intel-modal";
+import { CountryIntelModal } from "@/features/countries/components/country-intel-modal";
 import sampleUserPhoto from "@assets/generated_images/Professional_business_headshot_8ca64f96.png";
 import { useAuth } from "@/hooks/useAuth";
 import { useLocation } from "wouter";

@@ -6,7 +6,7 @@ import { Header } from "./header";
 import { BusinessProfileReminder } from "./BusinessProfileReminder";
 import { AuthenticatedLayoutProvider, useAuthenticatedLayout } from "@/contexts/AuthenticatedLayoutContext";
 import { useAuth } from "@/hooks/useAuth";
-import { AiSearchModal } from "@/components/modals/ai-search-modal";
+import { AiSearchModal } from "@/features/ai/components/ai-search-modal";
 
 interface Country {
   id: number;

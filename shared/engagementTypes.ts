@@ -1,8 +1,8 @@
 /**
  * Engagement types ("Permanent", "Casual Employee", "Gig Worker", …) per country
  * and worker type. One list shared by the Create Contract wizard
- * (client/src/components/modals/contract-wizard-modal.tsx) and the Quotes editor
- * (client/src/components/quotes/engagement-card.tsx), so a quote carries the same
+ * (client/src/features/contracts/components/contract-wizard-modal.tsx) and the Quotes editor
+ * (client/src/features/quotes/components/engagement-card.tsx), so a quote carries the same
  * `employmentType` value a contract will later store.
  *
  * Country ids are the `countries.id` values ('au', 'nz', 'us', 'uk', …). The

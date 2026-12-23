@@ -6,9 +6,9 @@ import {
 } from "../shared/quotes";
 import { computeCostBreakdown, saveCountryCostItemsSchema, type CountryCostItem } from "../shared/countryCosts";
 import { evaluateCostDependencies, validateCostDependencies } from "../shared/costBasis";
-import { quotePresentationDivisor, quoteMoneyInBasis } from "../client/src/components/quotes/quotePresentation";
-import { draftToPayload, draftProblem, emptyDraft, quoteRowToDraft } from "../client/src/components/quotes/quote-draft";
-import { buildQuotePdf } from "../client/src/lib/generateQuotePdf";
+import { quotePresentationDivisor, quoteMoneyInBasis } from "../client/src/features/quotes/lib/quotePresentation";
+import { draftToPayload, draftProblem, emptyDraft, quoteRowToDraft } from "../client/src/features/quotes/lib/quote-draft";
+import { buildQuotePdf } from "../client/src/features/quotes/lib/generateQuotePdf";
 
 const cost = (id: string, value: number, basisCostIds: string[] = []): QuoteCostLine => ({
   id, name: id, calcType: "percent", value, basisCostIds, applies: true, sortOrder: 0, source: "custom",

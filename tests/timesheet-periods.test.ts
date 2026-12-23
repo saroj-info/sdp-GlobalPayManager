@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { breakProblem, calcHours, existingPeriodKeysFor, suggestedPeriodCutoff } from "../client/src/lib/timesheetDraft";
+import { breakProblem, calcHours, existingPeriodKeysFor, suggestedPeriodCutoff } from "../client/src/features/timesheets/lib/timesheetDraft";
 import { generatePeriodSchedule } from "../shared/timesheetPeriodCalculator";
 
 test("an open-ended contract still gets periods long after it started", () => {

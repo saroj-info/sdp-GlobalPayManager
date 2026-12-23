@@ -1,7 +1,7 @@
 import { useLocation } from "wouter";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { useMissingBusinessDetails } from "@/hooks/useBusinessProfile";
+import { useMissingBusinessDetails } from "@/features/businesses/hooks/useBusinessProfile";
 
 /**
  * Reminder bar for a business user whose business details are missing. Sits at

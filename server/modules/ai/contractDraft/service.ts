@@ -49,7 +49,7 @@ const DEFAULT_ASSISTANT_FALLBACK = "Here's what I have so far. Anything to add?"
 // Known enum values we sanity-check on the way out. If the model hallucinates
 // something outside these sets, we drop it into pendingQuestions instead of
 // letting a bad enum flow to the wizard. Values MUST match the manual wizard
-// (client/src/components/modals/contract-wizard-modal.tsx) — the wizard is
+// (client/src/features/contracts/components/contract-wizard-modal.tsx) — the wizard is
 // the ground-truth DB-accepted set.
 // Free-form string columns where the AI is prone to emitting a JSON number
 // (e.g. timesheetCalculationMethod for monthly frequency: model sees 15 in
@@ -713,7 +713,7 @@ const STEP_TITLES: Record<1 | 2 | 3 | 4, string> = {
 // Server-side canonical mirror of the client STEP_DEFS fields[] map.
 // Used to compute per-step "missing on THIS STEP" lists that bound the AI's
 // next-question decision. Keep in lockstep with STEP_DEFS in
-// client/src/components/modals/ai-contract-chat-modal.tsx.
+// client/src/features/contracts/components/ai-contract-chat-modal.tsx.
 const STEP_FIELDS: Record<1 | 2 | 3 | 4, string[]> = {
   1: [
     "workerId", "selectedBusinessId", "onBehalf", "countryId", "employmentType",

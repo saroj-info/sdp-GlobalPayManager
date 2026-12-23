@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
-import { sanitizeRedirect } from "../client/src/lib/safeRedirect";
+import { sanitizeRedirect } from "../client/src/features/auth/lib/safeRedirect";
 import { clientErrorMessage, pgErrorCode } from "../server/lib/dbError";
 import { isOriginAllowed } from "../server/lib/httpSecurity";
 import { containsPattern } from "../server/lib/like";
