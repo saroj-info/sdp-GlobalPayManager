@@ -3,7 +3,7 @@
  * Never cached by the browser; the server memoises for a day (service.ts).
  */
 import type { Express, RequestHandler } from "express";
-import { apiRateLimiter } from "../../rateLimitMiddleware";
+import { apiRateLimiter } from "../../middleware/rateLimit";
 import { fxService } from "./service";
 
 export function registerFxRoutes(app: Express, authMiddleware: RequestHandler, requireSdp: RequestHandler): void {

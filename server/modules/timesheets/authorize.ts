@@ -1,7 +1,7 @@
 /** Resolves which timesheets the caller may enumerate, and who may act on one timesheet. */
 
 import { storage } from "../../storage";
-import { effectiveRole } from "../../jwtAuth";
+import { effectiveRole } from "../../middleware/jwtAuth";
 import { sdpBusinessIds, sdpCanAccessAny } from "../../lib/agentScope";
 import type { AuthUser, TimesheetListScope } from "./types";
 

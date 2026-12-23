@@ -107,7 +107,7 @@ function recordLoginAttempt(key: string, success: boolean) {
 import Stripe from "stripe";
 import { emailService } from "./emailService";
 import { escapeHtml } from "@shared/escapeHtml";
-import { apiRateLimiter } from "./rateLimitMiddleware";
+import { apiRateLimiter } from "./middleware/rateLimit";
 import { 
   insertBusinessSchema,
   insertWorkerSchema,
@@ -237,10 +237,7 @@ const contactFormSchema = z.object({
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Initialize countries on startup
-  await storage.initializeCountries();
-
-  const { jwtAuthMiddleware, requireSdpRole } = await import('./jwtAuth');
+  const { jwtAuthMiddleware, requireSdpRole } = await import('./middleware/jwtAuth');
 
   // Use JWT middleware as default auth middleware
   const authMiddleware = jwtAuthMiddleware;
@@ -350,7 +347,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // Try JWT auth first
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.replace('Bearer ', '');
-      const { getUserFromToken } = await import('./jwtAuth');
+      const { getUserFromToken } = await import('./middleware/jwtAuth');
       const userData = await getUserFromToken(token);
       
       if (userData) {
@@ -390,7 +387,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   } = await import('./twoFactorAuth');
 
   // Import rate limiting middleware
-  const { twoFARateLimiter, clearRateLimit } = await import('./rateLimitMiddleware');
+  const { twoFARateLimiter, clearRateLimit } = await import('./middleware/rateLimit');
 
   // Check if user has 2FA enabled
   app.get('/api/2fa/status', authMiddleware, async (req: any, res) => {
@@ -538,7 +535,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // SECURITY FIX: Verify pending session exists and is valid
-      const { getPending2FASession, createAuthToken, tokenFieldsFor } = await import('./jwtAuth');
+      const { getPending2FASession, createAuthToken, tokenFieldsFor } = await import('./middleware/jwtAuth');
       
       // The password step comes first: no pending token, no code check.
       const pendingSession = typeof pendingToken === 'string' ? getPending2FASession(pendingToken) : null;
@@ -1478,7 +1475,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!trusted) {
           // User has 2FA enabled and this device is NOT trusted — create pending
           // session and require 2FA verification.
-          const { createPending2FASession, tokenFieldsFor } = await import('./jwtAuth');
+          const { createPending2FASession, tokenFieldsFor } = await import('./middleware/jwtAuth');
           const pendingToken = createPending2FASession(tokenFieldsFor(user));
 
           return res.json({
@@ -1492,7 +1489,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // No 2FA - create auth token (JWT-based)
-      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./middleware/jwtAuth');
       const { token, userData } = createAuthToken(tokenFieldsFor(user, undefined));
 
       // Return user info with token
@@ -1551,7 +1548,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: 'SDP users cannot switch roles' });
       }
 
-      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./middleware/jwtAuth');
       const available = computeAvailableRoles(dbUser);
       if (!available.includes(role)) {
         return res.status(403).json({ message: 'Requested role is not available for this account' });
@@ -1637,7 +1634,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updatedUser = await storage.updateSdpUser(dbUser.id, { addedRole: 'business_user' });
 
       // Re-issue the token defaulting the active view to the NEW role.
-      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./middleware/jwtAuth');
       const available = computeAvailableRoles(updatedUser);
       const { token } = createAuthToken(tokenFieldsFor(updatedUser!, 'business_user'));
 
@@ -1711,7 +1708,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const updatedUser = await storage.updateSdpUser(dbUser.id, { addedRole: 'worker' });
 
-      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./middleware/jwtAuth');
       const available = computeAvailableRoles(updatedUser);
       const { token } = createAuthToken(tokenFieldsFor(updatedUser!, 'worker'));
 
@@ -1852,7 +1849,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const newHash = await bcrypt.hash(newPassword, 10);
       // Ends every session, so this one gets a new token.
       const updated = await storage.updatePasswordHash(userId, newHash);
-      const { createAuthToken, tokenFieldsFor } = await import('./jwtAuth');
+      const { createAuthToken, tokenFieldsFor } = await import('./middleware/jwtAuth');
       const { token } = createAuthToken(tokenFieldsFor(updated, req.user.activeRole));
       res.json({ message: 'Password updated successfully', token });
     } catch (error: any) {
@@ -2024,7 +2021,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           })
           .where(drizzleEq(workersTable.userId, user.id));
 
-        const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
+        const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./middleware/jwtAuth');
         const availableRoles = computeAvailableRoles(updatedUser as any);
         const { token } = createAuthToken(tokenFieldsFor(updatedUser!, (user as any).activeRole ?? updatedUser!.userType ?? undefined));
         reissuedToken = token;

@@ -18,7 +18,7 @@
 import { getEmailBaseUrl } from "../../emailService";
 import express, { type Express, type RequestHandler } from "express";
 import { QUOTE_STATUSES, sendQuoteSchema, type QuoteStatus } from "@shared/quotes";
-import { apiRateLimiter } from "../../rateLimitMiddleware";
+import { apiRateLimiter } from "../../middleware/rateLimit";
 import { quotesService as defaultService, type QuotesService } from "./service";
 import { ensureQuoteWorker } from "./quoteWorker";
 import type { QuoteListQuery, QuoteSortBy, Result } from "./types";

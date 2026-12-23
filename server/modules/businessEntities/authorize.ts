@@ -13,7 +13,7 @@
 
 import type { Business } from "@shared/schema";
 import { requiresBusinessProfile } from "@shared/businessProfile";
-import { canAccessBusiness } from "../../jwtAuth";
+import { canAccessBusiness } from "../../middleware/jwtAuth";
 import { storage } from "../../storage";
 import type { AuthUser, EntityAccessMode } from "./types";
 

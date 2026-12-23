@@ -16,7 +16,7 @@
  */
 
 import type { Express, RequestHandler } from "express";
-import { apiRateLimiter } from "../../rateLimitMiddleware";
+import { apiRateLimiter } from "../../middleware/rateLimit";
 import { processStatusUpdate } from "./service";
 import { lookupApprovalToken, summarizeForApprover } from "./tokens";
 

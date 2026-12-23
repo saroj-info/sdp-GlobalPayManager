@@ -1,8 +1,9 @@
 import jwt from 'jsonwebtoken';
 import { RequestHandler } from 'express';
 import type { User } from '@shared/schema';
-import { sdpCanAccessAny } from './lib/agentScope';
-import { getSessionState, isSessionCurrent } from './lib/sessionState';
+import { sdpCanAccessAny } from '../lib/agentScope';
+import { named } from './named';
+import { getSessionState, isSessionCurrent } from '../lib/sessionState';
 
 // JWT secret from environment or default for development
 if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
@@ -246,7 +247,7 @@ export function computeAvailableRoles(user: { userType?: string | null; addedRol
 // Role-based middleware for SDP internal users
 export const requireSdpRole = (allowedRoles: string | string[]): RequestHandler => {
   const roles = Array.isArray(allowedRoles) ? allowedRoles : [allowedRoles];
-  return (req: any, res, next) => {
+  return named(`requireSdpRole(${roles.join('|')})`, (req: any, res, next) => {
     const user = req.user;
 
     if (!user) {
@@ -262,7 +263,7 @@ export const requireSdpRole = (allowedRoles: string | string[]): RequestHandler 
     }
 
     next();
-  };
+  });
 };
 
 // Utility functions for scope checking

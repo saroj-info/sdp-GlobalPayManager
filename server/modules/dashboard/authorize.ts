@@ -5,7 +5,7 @@
  */
 
 import { storage } from "../../storage";
-import { effectiveRole } from "../../jwtAuth";
+import { effectiveRole } from "../../middleware/jwtAuth";
 import { sdpBusinessIds } from "../../lib/agentScope";
 import type { AuthUser, DashboardScope } from "./types";
 

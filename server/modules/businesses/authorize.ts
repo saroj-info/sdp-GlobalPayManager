@@ -11,7 +11,7 @@
 
 import type { Business } from "@shared/schema";
 import { requiresBusinessProfile } from "@shared/businessProfile";
-import { canAccessBusiness } from "../../jwtAuth";
+import { canAccessBusiness } from "../../middleware/jwtAuth";
 import type { AuthUser, BusinessesDeps, BusinessTarget } from "./types";
 
 export const BUSINESS_EDIT_SDP_ROLES = ["sdp_super_admin", "sdp_admin"];

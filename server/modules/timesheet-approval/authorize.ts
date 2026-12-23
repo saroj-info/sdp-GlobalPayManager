@@ -9,7 +9,7 @@
  */
 
 import { storage } from "../../storage";
-import { effectiveRole } from "../../jwtAuth";
+import { effectiveRole } from "../../middleware/jwtAuth";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { canSdpOverrideApproval } from "@shared/timesheetApproval";
 import type { AuthUser, AuthorizeResult } from "./types";

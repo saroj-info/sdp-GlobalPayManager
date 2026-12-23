@@ -1,4 +1,5 @@
 import { RequestHandler } from "express";
+import { named } from "./named";
 
 // In-memory store for rate limiting (use Redis in production for distributed systems)
 interface RateLimitEntry {
@@ -29,7 +30,7 @@ export function twoFARateLimiter(
   maxAttempts: number = 5,
   windowMs: number = 30000
 ): RequestHandler {
-  return (req: any, res, next) => {
+  return named(`twoFARateLimiter(${maxAttempts}, ${windowMs})`, (req: any, res, next) => {
     const ip = req.ip || req.connection.remoteAddress || 'unknown';
     const userId = req.body?.userId || req.user?.userId || '';
     
@@ -71,7 +72,7 @@ export function twoFARateLimiter(
     entry.count += 1;
     rateLimitStore.set(key, entry);
     next();
-  };
+  });
 }
 
 /**
@@ -84,7 +85,7 @@ export function apiRateLimiter(
   maxRequests: number = 100,
   windowMs: number = 60000
 ): RequestHandler {
-  return (req: any, res, next) => {
+  return named(`apiRateLimiter(${maxRequests}, ${windowMs})`, (req: any, res, next) => {
     const ip = req.ip || req.connection.remoteAddress || 'unknown';
     const key = `api:${ip}`;
     const now = Date.now();
@@ -119,7 +120,7 @@ export function apiRateLimiter(
     entry.count += 1;
     rateLimitStore.set(key, entry);
     next();
-  };
+  });
 }
 
 /**

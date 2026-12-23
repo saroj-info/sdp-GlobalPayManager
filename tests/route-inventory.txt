@@ -1,0 +1,347 @@
+POST  /api/test-email  jwtAuthMiddleware  requireSdpRole(sdp_super_admin)
+GET  /api/test-email-connection  jwtAuthMiddleware  requireSdpRole(sdp_super_admin)
+GET  /api/email-config  jwtAuthMiddleware  requireSdpRole(sdp_super_admin)
+GET  /api/email-last-audit  jwtAuthMiddleware  requireSdpRole(sdp_super_admin)
+GET  /api/auth/user
+GET  /api/2fa/status  jwtAuthMiddleware
+POST  /api/2fa/enroll  jwtAuthMiddleware
+POST  /api/2fa/verify-enrollment  jwtAuthMiddleware  twoFARateLimiter(5, 30000)
+POST  /api/2fa/verify-login  twoFARateLimiter(5, 30000)
+POST  /api/2fa/regenerate-backup-codes  jwtAuthMiddleware
+POST  /api/2fa/disable  jwtAuthMiddleware  twoFARateLimiter(5, 30000)
+GET  /api/2fa/audit-logs  jwtAuthMiddleware
+GET  /api/admin/email-template-definitions  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/email-template-definitions/:key  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/email-templates  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/email-templates/definition/:definitionId  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/email-templates/:key/published  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/email-templates  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/email-templates/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/email-templates/:id/publish  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/email-templates/:id/versions  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/email-templates/:id/versions  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/email-settings  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+PUT  /api/admin/email-settings  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/email-templates/:key/render  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/email-templates/:key/test-send  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/worker-invite/:token
+POST  /api/signup
+GET  /api/confirm-email-change/:token
+GET  /api/verify-email/:token
+POST  /api/resend-verification
+POST  /api/login
+POST  /api/logout
+POST  /api/auth/switch-role  jwtAuthMiddleware
+POST  /api/auth/setup-business  jwtAuthMiddleware
+POST  /api/auth/setup-worker  jwtAuthMiddleware
+POST  /api/password-reset/request
+POST  /api/password-reset/reset
+POST  /api/account/change-password  jwtAuthMiddleware
+GET  /api/profile  jwtAuthMiddleware
+PUT  /api/profile  jwtAuthMiddleware
+GET  /api/profile/upload-url  jwtAuthMiddleware
+DELETE  /api/profile/delete-picture  jwtAuthMiddleware
+POST  /api/profile/upload-picture  jwtAuthMiddleware
+POST  /api/sdp-users/invite  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/sdp-users/invite/:token
+POST  /api/sdp-users/accept
+GET  /api/sdp-users  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/sdp-users/invites/pending  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/sdp-users/invites/:id/resend  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PATCH  /api/sdp-users/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/business-users  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/business-users-overview  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/countries  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/countries  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/countries/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+PUT  /api/admin/countries/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/countries/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/countries/:id/activate  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/countries/:id/entities  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/countries/:countryId/parties  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/countries/:countryId/parties  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/parties/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+PUT  /api/admin/parties/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/parties/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/parties/:partyId/contacts  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/parties/:partyId/contacts  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/contacts/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/contacts/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/parties/:partyId/fees  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/parties/:partyId/fees  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/fees/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/fees/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/countries/:countryId/documents  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/countries/:countryId/documents  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/documents/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/countries/:id/notes  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/business-users/invite  jwtAuthMiddleware
+GET  /api/business-users/invite/:token
+POST  /api/business-users/accept
+POST  /api/business-users/accept-existing  jwtAuthMiddleware
+GET  /api/business-users/invites  jwtAuthMiddleware
+DELETE  /api/business-users/invites/:id  jwtAuthMiddleware
+GET  /api/business-users/members  jwtAuthMiddleware
+DELETE  /api/business-users/members/:userId  jwtAuthMiddleware
+POST  /api/business-invitations  jwtAuthMiddleware
+GET  /api/business-invitations  jwtAuthMiddleware
+GET  /api/business-invitations/:token
+POST  /api/business-invitations/:token/register
+POST  /api/worker-approval/:token
+POST  /api/contact  apiRateLimiter(5, 600000)
+GET  /favicon.png
+GET  /attached-assets/:filename
+GET  /api/placeholder-video-poster.jpg
+GET  /api/contract-templates  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/contract-templates/country/:countryId  jwtAuthMiddleware
+POST  /api/contract-templates  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/contract-templates/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/contract-templates/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/contracts/universal-template  jwtAuthMiddleware
+POST  /api/contracts/universal/preview  jwtAuthMiddleware
+GET  /api/contract-instances  jwtAuthMiddleware
+POST  /api/businesses  jwtAuthMiddleware
+GET  /api/businesses  jwtAuthMiddleware
+GET  /api/businesses/host-clients  jwtAuthMiddleware
+POST  /api/businesses/host-clients  jwtAuthMiddleware
+GET  /api/businesses/me  jwtAuthMiddleware
+GET  /api/countries
+GET  /api/workers  jwtAuthMiddleware
+GET  /api/workers/provided  jwtAuthMiddleware
+POST  /api/workers  jwtAuthMiddleware
+GET  /api/workers/profile  jwtAuthMiddleware
+PATCH  /api/workers/profile  jwtAuthMiddleware
+PATCH  /api/workers/:id  jwtAuthMiddleware
+GET  /api/workers/:id/lock-status  jwtAuthMiddleware
+GET  /api/workers/:id/change-log  jwtAuthMiddleware
+POST  /api/workers/:id/unlink-business  jwtAuthMiddleware
+POST  /api/workers/:id/resend-invitation  jwtAuthMiddleware
+GET  /api/contracts  jwtAuthMiddleware
+GET  /api/contracts/business/:businessId  jwtAuthMiddleware
+GET  /api/contracts/worker/:workerId  jwtAuthMiddleware
+POST  /api/contracts  jwtAuthMiddleware
+PUT  /api/contracts/:id  jwtAuthMiddleware  guardContract(write)
+GET  /api/contracts/sign/:token
+POST  /api/contracts/:id/viewed
+POST  /api/contracts/:id/sign
+GET  /api/contracts/pending-signatures  jwtAuthMiddleware
+POST  /api/contracts/:id/signing-link  jwtAuthMiddleware
+POST  /api/contracts/:id/send-for-signing  jwtAuthMiddleware  guardContract(write)
+POST  /api/contracts/:id/refresh-document  jwtAuthMiddleware  guardContract(write)
+GET  /api/contracts/:id/change-log  jwtAuthMiddleware
+GET  /api/contracts/:id/rate-lines  jwtAuthMiddleware  guardContract(read)
+GET  /api/contracts/:id/tier-discounts  jwtAuthMiddleware  guardContract(read_internal)
+POST  /api/contracts/:id/rate-lines  jwtAuthMiddleware  guardContract(write)
+POST  /api/contracts/:id/rate-lines/replace  jwtAuthMiddleware  guardContract(write)
+PATCH  /api/contracts/:id/rate-lines/:lineId  jwtAuthMiddleware  guardContract(write)
+DELETE  /api/contracts/:id/rate-lines/:lineId  jwtAuthMiddleware  guardContract(write)
+GET  /api/contracts/:id/billing-lines  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+POST  /api/contracts/:id/billing-lines  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+PUT  /api/contracts/:id/billing-lines  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+PATCH  /api/contracts/:id/billing-lines/:lineId  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+DELETE  /api/contracts/:id/billing-lines/:lineId  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+GET  /api/contracts/:id/remuneration-lines  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+POST  /api/contracts/:id/remuneration-lines  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+PATCH  /api/contracts/:id/remuneration-lines/:lineId  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+DELETE  /api/contracts/:id/remuneration-lines/:lineId  jwtAuthMiddleware  sdpOnlyMiddleware  guardContract(sdp)
+GET  /api/pay-items  jwtAuthMiddleware
+POST  /api/pay-items  jwtAuthMiddleware
+PATCH  /api/pay-items/:id  jwtAuthMiddleware
+DELETE  /api/pay-items/:id  jwtAuthMiddleware
+POST  /api/contracts/:id/recall  jwtAuthMiddleware  guardContract(write)
+POST  /api/contracts/:id/renegotiate  jwtAuthMiddleware  guardContract(sdp)
+GET  /api/purchase-orders  jwtAuthMiddleware
+POST  /api/purchase-orders  jwtAuthMiddleware
+PATCH  /api/purchase-orders/:id  jwtAuthMiddleware
+DELETE  /api/purchase-orders/:id  jwtAuthMiddleware
+GET  /api/role-titles  jwtAuthMiddleware
+POST  /api/role-titles  jwtAuthMiddleware
+GET  /api/timesheets  jwtAuthMiddleware
+POST  /api/timesheets  jwtAuthMiddleware
+PATCH  /api/timesheets/:id/status  jwtAuthMiddleware
+GET  /api/timesheet-approval/:token  apiRateLimiter(30, 60000)
+POST  /api/timesheet-approval/:token  apiRateLimiter(30, 60000)
+GET  /api/workers/list  jwtAuthMiddleware
+GET  /api/contracts/list  jwtAuthMiddleware
+GET  /api/timesheets/list  jwtAuthMiddleware
+GET  /api/dashboard/summary  jwtAuthMiddleware
+POST  /api/ai/contract-draft  jwtAuthMiddleware
+POST  /api/ai/resolve-worker-by-email  jwtAuthMiddleware
+POST  /api/ai/search  jwtAuthMiddleware
+GET  /api/ai/search/primers  jwtAuthMiddleware
+GET  /api/ai/search/sessions  jwtAuthMiddleware
+POST  /api/ai/search/sessions  jwtAuthMiddleware
+GET  /api/ai/search/sessions/:id  jwtAuthMiddleware
+PATCH  /api/ai/search/sessions/:id  jwtAuthMiddleware
+DELETE  /api/ai/search/sessions/:id  jwtAuthMiddleware
+GET  /api/ai/search/primers/:slug  jwtAuthMiddleware
+POST  /api/ai/country-intel  jwtAuthMiddleware
+GET  /api/ai/country-intel/sessions  jwtAuthMiddleware
+GET  /api/ai/country-intel/sessions/:id  jwtAuthMiddleware
+DELETE  /api/ai/country-intel/sessions/:id  jwtAuthMiddleware
+POST  /api/ai/suggest-role-description  jwtAuthMiddleware
+GET  /api/ai/admin/settings  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/ai/admin/settings  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/ai/admin/usage  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PATCH  /api/businesses/me  jwtAuthMiddleware
+PATCH  /api/businesses/:id/profile  jwtAuthMiddleware
+PUT  /api/businesses/:id/logo  jwtAuthMiddleware  rawImageBody
+DELETE  /api/businesses/:id/logo  jwtAuthMiddleware
+GET  /api/businesses/:id/logo
+GET  /api/billing-terms/current  jwtAuthMiddleware
+PUT  /api/billing-terms/signed-document  jwtAuthMiddleware
+GET  /api/contracts/:id/billing-terms-acceptance  jwtAuthMiddleware
+POST  /api/contracts/:id/billing-terms-acceptance  jwtAuthMiddleware
+GET  /api/contracts/:id/billing-terms-acceptance/document-url  jwtAuthMiddleware
+GET  /api/admin/billing-terms  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/billing-terms/versions  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/billing-terms/preview  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/billing-terms  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/billing-terms/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/billing-terms/:id/publish  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/contracts/:id/renew  jwtAuthMiddleware
+POST  /api/contracts/:id/extend  jwtAuthMiddleware
+PUT  /api/contracts/:id/host-client-confirmation  jwtAuthMiddleware
+POST  /api/contracts/:id/acknowledgment  jwtAuthMiddleware
+GET  /api/contracts/:id/deletion-check  jwtAuthMiddleware
+DELETE  /api/contracts/:id  jwtAuthMiddleware
+PUT  /api/contracts/host-client-confirmation/document  jwtAuthMiddleware
+GET  /api/contracts/:id/host-client-confirmation/document-url  jwtAuthMiddleware
+GET  /api/country-costs
+GET  /api/country-costs/:countryId
+GET  /api/admin/country-costs/:countryId  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+PUT  /api/admin/country-costs/:countryId  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/country-costs/:countryId/restore-defaults  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/au-awards/summary  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/au-awards  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/admin/au-awards/:code/details  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/au-awards/sync-catalog  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/au-awards/:code/sync  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/au-awards/refresh-synced  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PATCH  /api/admin/au-awards/:code/verify  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/au-awards/eba  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/au-awards/eba/:code  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/au-awards/eba/:code  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/au-awards/eba/:code/classifications  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/au-awards/eba/:code/classifications/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/au-awards/eba/:code/penalties  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/au-awards/eba/:code/penalties/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/au-awards/eba/:code/allowances  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/au-awards/eba/:code/allowances/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/admin/public-holidays  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/admin/public-holidays  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/public-holidays/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+DELETE  /api/admin/public-holidays/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+POST  /api/admin/public-holidays/seed-au  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PATCH  /api/admin/public-holidays/verify-bulk  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/au-awards  jwtAuthMiddleware
+GET  /api/au-awards/:code/details  jwtAuthMiddleware
+GET  /api/public-holidays  jwtAuthMiddleware
+GET  /api/contracts/:contractId/negotiated-rate-assessment  jwtAuthMiddleware
+PUT  /api/contracts/:contractId/negotiated-rate-assessment  jwtAuthMiddleware
+PATCH  /api/contracts/:contractId/negotiated-rate-assessment/review  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/au-awards/roster-presets  jwtAuthMiddleware
+POST  /api/au-awards/roster-presets  jwtAuthMiddleware
+POST  /api/au-awards/roster-presets/:id/use  jwtAuthMiddleware
+GET  /api/pay-interpretations/engines  jwtAuthMiddleware
+GET  /api/pay-interpretations  jwtAuthMiddleware
+GET  /api/pay-interpretations/export/payroll-csv  jwtAuthMiddleware
+POST  /api/pay-interpretations/preview-scenario  jwtAuthMiddleware
+GET  /api/pay-interpretations/timesheet/:timesheetId  jwtAuthMiddleware
+POST  /api/pay-interpretations/timesheet/:timesheetId/run  jwtAuthMiddleware
+POST  /api/pay-interpretations/bulk-confirm  jwtAuthMiddleware
+GET  /api/pay-interpretations/:id  jwtAuthMiddleware
+PUT  /api/pay-interpretations/:id/lines  jwtAuthMiddleware
+POST  /api/pay-interpretations/:id/reset  jwtAuthMiddleware
+POST  /api/pay-interpretations/:id/confirm  jwtAuthMiddleware
+GET  /api/pay-interpretation-rules  jwtAuthMiddleware
+PUT  /api/pay-interpretation-rules  jwtAuthMiddleware
+DELETE  /api/pay-interpretation-rules/:id  jwtAuthMiddleware
+GET  /api/fx/rates  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  apiRateLimiter(60, 60000)
+GET  /api/quotes/defaults  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/quotes  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/quotes  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/quotes/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+PUT  /api/quotes/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+DELETE  /api/quotes/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/quotes/:id/duplicate  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/quotes/:id/send  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  rawPdfBody
+POST  /api/quotes/:id/worker  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/quote-response/:token  apiRateLimiter(30, 60000)
+POST  /api/quote-response/:token  apiRateLimiter(30, 60000)
+POST  /api/quote-response/:token/feedback  apiRateLimiter(30, 60000)
+GET  /api/admin/quote-fee-defaults  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+PUT  /api/admin/quote-fee-defaults  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin)
+GET  /api/business-entity  jwtAuthMiddleware
+PUT  /api/business-entity  jwtAuthMiddleware
+PUT  /api/business-entity/documents  jwtAuthMiddleware
+GET  /api/business-entity/:id/document-url  jwtAuthMiddleware
+POST  /api/business-entity/:id/review  jwtAuthMiddleware
+POST  /api/business-entity/:id/revoke  jwtAuthMiddleware
+PATCH  /api/business-entity/:id  jwtAuthMiddleware
+GET  /api/business-entities/usable  jwtAuthMiddleware
+GET  /api/admin/employing-entities  jwtAuthMiddleware
+PATCH  /api/timesheets/:id/submit  jwtAuthMiddleware
+PATCH  /api/timesheets/:id  jwtAuthMiddleware
+DELETE  /api/timesheets/:id  jwtAuthMiddleware
+POST  /api/timesheets/:id/attachments  jwtAuthMiddleware
+GET  /api/timesheets/:id/attachments  jwtAuthMiddleware
+DELETE  /api/timesheets/:timesheetId/attachments/:attachmentId  jwtAuthMiddleware
+GET  /api/timesheets/:id/expenses  jwtAuthMiddleware
+POST  /api/timesheets/:id/expenses  jwtAuthMiddleware
+PATCH  /api/timesheets/:id/expenses/:expenseId  jwtAuthMiddleware
+DELETE  /api/timesheets/:id/expenses/:expenseId  jwtAuthMiddleware
+GET  /api/leave-requests  jwtAuthMiddleware
+POST  /api/leave-requests  jwtAuthMiddleware
+PATCH  /api/leave-requests/:id/status  jwtAuthMiddleware
+PATCH  /api/leave-requests/:id  jwtAuthMiddleware
+GET  /api/payslips  jwtAuthMiddleware
+GET  /api/payslips/business/:businessId  jwtAuthMiddleware
+GET  /api/payslips/worker/:workerId  jwtAuthMiddleware
+GET  /api/payslips/:id/download-url  jwtAuthMiddleware
+POST  /api/payslips  jwtAuthMiddleware
+PATCH  /api/payslips/:id  jwtAuthMiddleware
+DELETE  /api/payslips/:id  jwtAuthMiddleware
+GET  /api/invoices  jwtAuthMiddleware
+POST  /api/invoices  jwtAuthMiddleware
+POST  /api/invoices/from-timesheet/:timesheetId  jwtAuthMiddleware
+PATCH  /api/invoices/:id/status  jwtAuthMiddleware
+GET  /api/sdp-invoices  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/business/sdp-invoices  jwtAuthMiddleware
+GET  /api/invoice/view/:token
+GET  /api/client-invoices  jwtAuthMiddleware
+POST  /api/client-invoices  jwtAuthMiddleware
+POST  /api/sdp-invoices  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/sdp-invoices/from-timesheet/:timesheetId  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/sdp-invoices/consolidated  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/sdp-invoices/:id/timesheets  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/retract  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+DELETE  /api/sdp-invoices/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+PATCH  /api/sdp-invoices/:id/status  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+GET  /api/sdp-invoices/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/create-payment-intent  jwtAuthMiddleware
+POST  /api/sdp-invoices/:id/confirm-payment  jwtAuthMiddleware
+PATCH  /api/sdp-invoices/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/send  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/mark-paid  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/mark-unpaid  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/resend  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+POST  /api/sdp-invoices/:id/revise  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)  guardSdpInvoice
+GET  /api/margin-payments  jwtAuthMiddleware
+POST  /api/margin-payments  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+PATCH  /api/margin-payments/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+DELETE  /api/margin-payments/:id  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/reports/sdp-invoices  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/reports/timesheets  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+GET  /api/reports/payslips  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/reports/email  jwtAuthMiddleware  requireSdpRole(sdp_super_admin|sdp_admin|sdp_agent)
+POST  /api/objects/upload  jwtAuthMiddleware
+GET  /objects/:objectPath(*)  optionalAuthMiddleware
+PUT  /api/payslip-documents  jwtAuthMiddleware
+GET  /api/countries/:countryId/documents/upload-url  jwtAuthMiddleware  requireSdpRole(sdp_admin|sdp_super_admin)
+PUT  /api/countries/:countryId/documents  jwtAuthMiddleware  requireSdpRole(sdp_admin|sdp_super_admin)
+GET  /api/countries/:countryId/documents  jwtAuthMiddleware  requireSdpRole(sdp_admin|sdp_super_admin)
+GET  /api/countries/:countryId/documents/:documentId  jwtAuthMiddleware  requireSdpRole(sdp_admin|sdp_super_admin)
+POST  /api/countries/:countryId/send-entity-info  jwtAuthMiddleware  requireSdpRole(sdp_admin|sdp_super_admin)
+GET  /api/benefits/package  jwtAuthMiddleware
+USE  /api

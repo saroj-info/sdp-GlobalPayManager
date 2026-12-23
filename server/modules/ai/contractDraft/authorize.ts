@@ -16,7 +16,7 @@
  */
 
 import { storage } from "../../../storage";
-import { effectiveRole } from "../../../jwtAuth";
+import { effectiveRole } from "../../../middleware/jwtAuth";
 import { sdpCanAccessAny } from "../../../lib/agentScope";
 import type { AuthUser, DraftScope } from "./types";
 

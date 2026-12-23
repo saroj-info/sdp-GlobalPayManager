@@ -37,6 +37,8 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  await storage.initializeCountries();
+
   const server = await registerRoutes(app);
 
   app.use(errorHandler);

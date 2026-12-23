@@ -10,7 +10,7 @@
  */
 
 import { storage } from "../../../storage";
-import { effectiveRole } from "../../../jwtAuth";
+import { effectiveRole } from "../../../middleware/jwtAuth";
 import type { AuthUser, SearchScope, CallerRole } from "./types";
 
 export async function resolveSearchScope(user: AuthUser): Promise<SearchScope> {

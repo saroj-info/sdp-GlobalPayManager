@@ -3,6 +3,7 @@
  * in server/routes.ts. The decisions are pure (tested without a database); the
  * guards at the bottom load the row and answer 404 / 403 before the handler.
  */
+import { named } from "../middleware/named";
 import type { RequestHandler } from "express";
 import { filterBusinessesForSdp, sdpBusinessIds, sdpCanAccessAny, type ScopedUser } from "./agentScope";
 
@@ -147,7 +148,7 @@ export async function canAccessWorker(
 
 /** Loads `:id`, checks access and leaves `req.contract` and `req.contractViewer` for the handler. */
 export function guardContract(access: ContractAccess): RequestHandler {
-  return async (req: any, res, next) => {
+  return named(`guardContract(${access})`, async (req: any, res, next) => {
     try {
       const contract = await (await db()).getContractById(req.params.id);
       if (!contract) return res.status(404).json({ message: "Contract not found" });
@@ -162,7 +163,7 @@ export function guardContract(access: ContractAccess): RequestHandler {
       console.error("[access] contract check failed:", error?.message ?? String(error));
       res.status(500).json({ message: "Failed to check access" });
     }
-  };
+  });
 }
 
 /**

@@ -1,7 +1,7 @@
 /** Who may see and act on pay interpretations. */
 
 import { storage } from "../../storage";
-import { effectiveRole } from "../../jwtAuth";
+import { effectiveRole } from "../../middleware/jwtAuth";
 import { sdpBusinessIds } from "../../lib/agentScope";
 
 export interface InterpretationAccess {
