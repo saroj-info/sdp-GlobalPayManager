@@ -1,50 +1,23 @@
 /** Documents of a country's entity. */
 import type { Request, Response } from "express";
-import { insertCountryDocumentSchema } from "@shared/schema";
+import { sendResult } from "../../../lib/result";
 import { ObjectNotFoundError, ObjectStorageService } from "../../../objectStorage";
 import { storage } from "../../../storage";
 import { claimUploadedObject, DOCUMENT_LIMITS, UPLOAD_CODE } from "../../../uploadClaims";
+import * as service from "./service";
 
-// Country Documents Routes
-// Get documents for a country
 export async function listCountryDocuments(req: any, res: Response) {
   try {
-    const { countryId } = req.params;
-    const { category } = req.query;
-    
-    let documents;
-    if (category) {
-      documents = await storage.getCountryDocumentsByCategory(countryId, category as string);
-    } else {
-      documents = await storage.getCountryDocuments(countryId);
-    }
-    
-    res.json(documents);
+    return sendResult(res, await service.listCountryDocuments({ params: req.params, query: req.query }));
   } catch (error: any) {
     console.error("Error fetching country documents:", error);
     res.status(500).json({ message: "Failed to fetch country documents" });
   }
 }
 
-// Create new country document
 export async function createCountryDocument(req: any, res: Response) {
   try {
-    const { countryId } = req.params;
-    const user = req.user;
-    
-    const data = insertCountryDocumentSchema.parse({
-      ...req.body,
-      countryId,
-    });
-    const claimed = await claimUploadedObject(user.id, data.objectKey, DOCUMENT_LIMITS);
-    if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
-    
-    const document = await storage.createCountryDocument({
-      ...data,
-      objectKey: claimed.data.objectPath,
-      uploadedByUserId: user.id,
-    } as any);
-    res.status(201).json(document);
+    return sendResult(res, await service.createCountryDocument({ params: req.params, actor: req.user, body: req.body }));
   } catch (error: any) {
     console.error("Error creating country document:", error);
     if (error.name === 'ZodError') {
@@ -54,12 +27,9 @@ export async function createCountryDocument(req: any, res: Response) {
   }
 }
 
-// Delete country document
 export async function deleteCountryDocument(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    await storage.deleteCountryDocument(id);
-    res.status(204).send();
+    return sendResult(res, await service.deleteCountryDocument({ params: req.params }));
   } catch (error: any) {
     console.error("Error deleting country document:", error);
     res.status(500).json({ message: "Failed to delete country document" });

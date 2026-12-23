@@ -4,13 +4,13 @@ import { storage } from "../../storage";
 
 // Keeps the SDP invoices an agent may see: billed to an assigned business or
 // its host client, or raised by an assigned business. Admins: all.
-export const filterSdpInvoices = async <T extends { toBusinessId: string; fromBusinessId?: string | null }>(req: any, rows: T[]): Promise<T[]> => {
-  const billable = await sdpBillableBusinessIds(req.user);
+export const filterSdpInvoices = async <T extends { toBusinessId: string; fromBusinessId?: string | null }>(actor: any, rows: T[]): Promise<T[]> => {
+  const billable = await sdpBillableBusinessIds(actor);
   return billable ? rows.filter((r) => billable.has(r.toBusinessId) || (!!r.fromBusinessId && billable.has(r.fromBusinessId))) : rows;
 };
 
-export const canBillBusiness = async (req: any, businessId: string): Promise<boolean> => {
-  const billable = await sdpBillableBusinessIds(req.user);
+export const canBillBusiness = async (actor: any, businessId: string): Promise<boolean> => {
+  const billable = await sdpBillableBusinessIds(actor);
   return !billable || billable.has(businessId);
 };
 

@@ -2,11 +2,11 @@
 import { pick, RATE_LINE_FIELDS } from "../../../lib/fields";
 
 // On internal work the client rate holds what SDP charges the business: SDP only.
-export const hidesSdpCharge = (req: any, contract: any) => req.user?.userType !== 'sdp_internal' && !contract?.isForClient;
+export const hidesSdpCharge = (actor: any, contract: any) => actor?.userType !== 'sdp_internal' && !contract?.isForClient;
 
-export const rateLineBody = (req: any, contract: any) => {
-  const body: any = pick(req.body, RATE_LINE_FIELDS);
+export const rateLineBody = (actor: any, input: any, contract: any) => {
+  const body: any = pick(input, RATE_LINE_FIELDS);
   for (const key of ['startDate', 'endDate']) if (key in body) body[key] = body[key] ? new Date(body[key]) : null;
-  if (hidesSdpCharge(req, contract)) delete body.clientRate;
+  if (hidesSdpCharge(actor, contract)) delete body.clientRate;
   return body;
 };

@@ -1,44 +1,20 @@
 /** Shareholders, directors and tax advisors of a country's entity, their contacts and fees. */
 import type { Response } from "express";
-import {
-  insertCountryAdvisorFeeSchema,
-  insertCountryPartyContactSchema,
-  insertCountryPartySchema,
-} from "@shared/schema";
-import { storage } from "../../../storage";
+import { sendResult } from "../../../lib/result";
+import * as service from "./service";
 
-// Country Parties Routes
-// Get all parties for a country
 export async function listParties(req: any, res: Response) {
   try {
-    const { countryId } = req.params;
-    const { type } = req.query;
-    
-    let parties;
-    if (type && ['shareholder', 'director', 'tax_advisor'].includes(type)) {
-      parties = await storage.getCountryPartiesByType(countryId, type as 'shareholder' | 'director' | 'tax_advisor');
-    } else {
-      parties = await storage.getCountryParties(countryId);
-    }
-    
-    res.json(parties);
+    return sendResult(res, await service.listParties({ params: req.params, query: req.query }));
   } catch (error: any) {
     console.error("Error fetching country parties:", error);
     res.status(500).json({ message: "Failed to fetch country parties" });
   }
 }
 
-// Create new country party
 export async function createParty(req: any, res: Response) {
   try {
-    const { countryId } = req.params;
-    const data = insertCountryPartySchema.parse({
-      ...req.body,
-      countryId
-    });
-    
-    const party = await storage.createCountryParty(data);
-    res.status(201).json(party);
+    return sendResult(res, await service.createParty({ params: req.params, body: req.body }));
   } catch (error: any) {
     console.error("Error creating country party:", error);
     if (error.name === 'ZodError') {
@@ -48,31 +24,18 @@ export async function createParty(req: any, res: Response) {
   }
 }
 
-// Get specific country party
 export async function getParty(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    const party = await storage.getCountryPartyById(id);
-    
-    if (!party) {
-      return res.status(404).json({ message: "Country party not found" });
-    }
-    
-    res.json(party);
+    return sendResult(res, await service.getParty({ params: req.params }));
   } catch (error: any) {
     console.error("Error fetching country party:", error);
     res.status(500).json({ message: "Failed to fetch country party" });
   }
 }
 
-// Update country party
 export async function updateParty(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    const updates = insertCountryPartySchema.partial().parse(req.body);
-    
-    const party = await storage.updateCountryParty(id, updates);
-    res.json(party);
+    return sendResult(res, await service.updateParty({ params: req.params, body: req.body }));
   } catch (error: any) {
     console.error("Error updating country party:", error);
     if (error.name === 'ZodError') {
@@ -85,42 +48,27 @@ export async function updateParty(req: any, res: Response) {
   }
 }
 
-// Delete country party
 export async function deleteParty(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    await storage.deleteCountryParty(id);
-    res.status(204).send();
+    return sendResult(res, await service.deleteParty({ params: req.params }));
   } catch (error: any) {
     console.error("Error deleting country party:", error);
     res.status(500).json({ message: "Failed to delete country party" });
   }
 }
 
-// Country Party Contacts Routes
-// Get contacts for a party
 export async function listContacts(req: any, res: Response) {
   try {
-    const { partyId } = req.params;
-    const contacts = await storage.getCountryPartyContacts(partyId);
-    res.json(contacts);
+    return sendResult(res, await service.listContacts({ params: req.params }));
   } catch (error: any) {
     console.error("Error fetching party contacts:", error);
     res.status(500).json({ message: "Failed to fetch party contacts" });
   }
 }
 
-// Create new party contact
 export async function createContact(req: any, res: Response) {
   try {
-    const { partyId } = req.params;
-    const data = insertCountryPartyContactSchema.parse({
-      ...req.body,
-      partyId
-    });
-    
-    const contact = await storage.createCountryPartyContact(data);
-    res.status(201).json(contact);
+    return sendResult(res, await service.createContact({ params: req.params, body: req.body }));
   } catch (error: any) {
     console.error("Error creating party contact:", error);
     if (error.name === 'ZodError') {
@@ -130,14 +78,9 @@ export async function createContact(req: any, res: Response) {
   }
 }
 
-// Update party contact
 export async function updateContact(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    const updates = insertCountryPartyContactSchema.partial().parse(req.body);
-    
-    const contact = await storage.updateCountryPartyContact(id, updates);
-    res.json(contact);
+    return sendResult(res, await service.updateContact({ params: req.params, body: req.body }));
   } catch (error: any) {
     console.error("Error updating party contact:", error);
     if (error.name === 'ZodError') {
@@ -150,42 +93,27 @@ export async function updateContact(req: any, res: Response) {
   }
 }
 
-// Delete party contact
 export async function deleteContact(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    await storage.deleteCountryPartyContact(id);
-    res.status(204).send();
+    return sendResult(res, await service.deleteContact({ params: req.params }));
   } catch (error: any) {
     console.error("Error deleting party contact:", error);
     res.status(500).json({ message: "Failed to delete party contact" });
   }
 }
 
-// Country Advisor Fees Routes (for tax advisors only)
-// Get fees for a tax advisor party
 export async function listFees(req: any, res: Response) {
   try {
-    const { partyId } = req.params;
-    const fees = await storage.getCountryAdvisorFees(partyId);
-    res.json(fees);
+    return sendResult(res, await service.listFees({ params: req.params }));
   } catch (error: any) {
     console.error("Error fetching advisor fees:", error);
     res.status(500).json({ message: "Failed to fetch advisor fees" });
   }
 }
 
-// Create new advisor fee
 export async function createFee(req: any, res: Response) {
   try {
-    const { partyId } = req.params;
-    const data = insertCountryAdvisorFeeSchema.parse({
-      ...req.body,
-      partyId
-    });
-    
-    const fee = await storage.createCountryAdvisorFee(data);
-    res.status(201).json(fee);
+    return sendResult(res, await service.createFee({ params: req.params, body: req.body }));
   } catch (error: any) {
     console.error("Error creating advisor fee:", error);
     if (error.name === 'ZodError') {
@@ -195,14 +123,9 @@ export async function createFee(req: any, res: Response) {
   }
 }
 
-// Update advisor fee
 export async function updateFee(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    const updates = insertCountryAdvisorFeeSchema.partial().parse(req.body);
-    
-    const fee = await storage.updateCountryAdvisorFee(id, updates);
-    res.json(fee);
+    return sendResult(res, await service.updateFee({ params: req.params, body: req.body }));
   } catch (error: any) {
     console.error("Error updating advisor fee:", error);
     if (error.name === 'ZodError') {
@@ -215,12 +138,9 @@ export async function updateFee(req: any, res: Response) {
   }
 }
 
-// Delete advisor fee
 export async function deleteFee(req: any, res: Response) {
   try {
-    const { id } = req.params;
-    await storage.deleteCountryAdvisorFee(id);
-    res.status(204).send();
+    return sendResult(res, await service.deleteFee({ params: req.params }));
   } catch (error: any) {
     console.error("Error deleting advisor fee:", error);
     res.status(500).json({ message: "Failed to delete advisor fee" });
