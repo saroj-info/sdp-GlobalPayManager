@@ -1,3 +1,4 @@
+import { escapeHtml } from "@shared/escapeHtml";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -950,7 +951,6 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
           return typeof first === 'string' && first.startsWith('/api/contracts');
         },
       });
-      queryClient.invalidateQueries({ queryKey: ['/api/contract-instances'] });
       queryClient.invalidateQueries({ queryKey: ['/api/purchase-orders'] });
       // Invalidate role titles to show newly created custom role titles immediately
       queryClient.invalidateQueries({ queryKey: ['/api/role-titles'] });
@@ -4449,7 +4449,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                           newWindow.document.write(`
                             <html>
                               <head>
-                                <title>Contract Preview - ${result.templateName || 'Contract'}</title>
+                                <title>Contract Preview - ${escapeHtml(result.templateName || 'Contract')}</title>
                                 <style>
                                   body {
                                     font-family: 'Times New Roman', Times, serif;
@@ -4476,10 +4476,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                                   <h1>CONTRACT PREVIEW</h1>
                                   <p><em>This is a preview of the fully merged contract template</em></p>
                                 </div>
-                                <div class="contract-body">${result.content || 'No content available'}</div>
-                                <script>
-                                  console.log('Contract preview loaded');
-                                </script>
+                                <div class="contract-body">${escapeHtml(result.content || 'No content available')}</div>
                               </body>
                             </html>
                           `);
@@ -4499,7 +4496,7 @@ export function ContractWizardModal({ open, onOpenChange, workers: workersProp, 
                               <head><title>Contract Preview</title></head>
                               <body style="font-family: Arial; max-width: 800px; margin: 20px auto; padding: 20px;">
                                 <h1>Contract Preview</h1>
-                                <pre style="white-space: pre-wrap; word-wrap: break-word;">${result.content || 'No content available'}</pre>
+                                <pre style="white-space: pre-wrap; word-wrap: break-word;">${escapeHtml(result.content || 'No content available')}</pre>
                               </body>
                             </html>
                           `], { type: 'text/html' });

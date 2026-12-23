@@ -22,6 +22,7 @@
  *   GET    /api/au-awards/:code/details
  *   GET    /api/public-holidays
  */
+import { clientErrorMessage } from "../../lib/dbError";
 import type { Express, RequestHandler } from "express";
 import { ZodError } from "zod";
 import { auAwardsService, AwardInUseError } from "./service";
@@ -33,6 +34,7 @@ function authUser(req: any) {
     id: String(req.user?.id ?? ""),
     userType: String(req.user?.userType ?? ""),
     sdpRole: req.user?.sdpRole ?? null,
+    accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [],
   };
 }
 
@@ -54,11 +56,11 @@ function handleRouteError(res: any, label: string, err: any) {
   if (err instanceof AwardInUseError) {
     return res.status(409).json({ message: err.message, code: err.code });
   }
-  const msg = err?.message ?? String(err);
+  const msg = clientErrorMessage(err, "Something went wrong. Please try again.");
   const status =
     /not found/i.test(msg) ? 404 : /invalid|expected format|required/i.test(msg) ? 400 : 500;
   if (status === 500) {
-    console.error(`[au-awards] ${label} failed:`, msg);
+    console.error(`[au-awards] ${label} failed:`, err?.message ?? String(err));
   }
   return res.status(status).json({ message: msg });
 }

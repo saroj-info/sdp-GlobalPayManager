@@ -5,6 +5,7 @@
 
 import { storage } from "../../storage";
 import { effectiveRole } from "../../jwtAuth";
+import { sdpBusinessIds } from "../../lib/agentScope";
 import type { AuthUser, ContractListScope } from "./types";
 
 export async function resolveContractListScope(user: AuthUser): Promise<ContractListScope> {
@@ -12,7 +13,8 @@ export async function resolveContractListScope(user: AuthUser): Promise<Contract
   const role = effectiveRole(user);
 
   if (role === "sdp_internal") {
-    return { kind: "all" };
+    const businessIds = sdpBusinessIds(user);
+    return businessIds === null ? { kind: "all" } : { kind: "businesses", businessIds };
   }
 
   if (role === "worker") {

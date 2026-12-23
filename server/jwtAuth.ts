@@ -1,10 +1,24 @@
 import jwt from 'jsonwebtoken';
 import { RequestHandler } from 'express';
+import type { User } from '@shared/schema';
+import { sdpCanAccessAny } from './lib/agentScope';
+import { getSessionState, isSessionCurrent } from './lib/sessionState';
 
 // JWT secret from environment or default for development
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  throw new Error('CRITICAL SECURITY ERROR: JWT_SECRET must be set in production.');
+}
 const JWT_SECRET = process.env.JWT_SECRET || 'development-jwt-secret-change-in-production';
 const JWT_EXPIRY = '24h'; // Tokens expire in 24 hours
 const PENDING_2FA_EXPIRY = '5m'; // Pending 2FA tokens expire in 5 minutes
+
+declare global {
+  namespace Express {
+    interface Request {
+      user?: any; // set by jwtAuthMiddleware
+    }
+  }
+}
 
 export interface JWTPayload {
   id: string;
@@ -16,7 +30,24 @@ export interface JWTPayload {
   accessibleBusinessIds?: string[];
   activeRole?: string;        // Dual-role: the role the session is currently acting as. Defaults to userType.
   availableRoles?: string[];  // Dual-role: roles this user may switch between ([userType] plus addedRole when set).
+  tokenVersion: number;       // users.tokenVersion when issued; an older value is refused
   type: 'auth' | 'pending_2fa'; // Distinguish between full auth and pending 2FA
+}
+
+/** The token fields of a `users` row, for createAuthToken / createPending2FASession. */
+export function tokenFieldsFor(user: User, activeRole?: string | null) {
+  return {
+    id: user.id,
+    email: user.email ?? '',
+    userType: user.userType ?? '',
+    name: `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim(),
+    sdpRole: user.sdpRole,
+    accessibleCountries: user.accessibleCountries ?? undefined,
+    accessibleBusinessIds: user.accessibleBusinessIds ?? undefined,
+    activeRole: activeRole ?? user.userType ?? undefined,
+    availableRoles: computeAvailableRoles(user),
+    tokenVersion: user.tokenVersion,
+  };
 }
 
 /**
@@ -32,6 +63,7 @@ export function createAuthToken(userData: {
   accessibleBusinessIds?: string[];
   activeRole?: string;
   availableRoles?: string[];
+  tokenVersion: number;
 }): { token: string; userData: JWTPayload } {
   const payload: JWTPayload = {
     ...userData,
@@ -42,7 +74,6 @@ export function createAuthToken(userData: {
     expiresIn: JWT_EXPIRY,
   });
 
-  console.log('JWT auth token created for user:', userData.name);
   return { token, userData: payload };
 }
 
@@ -59,6 +90,7 @@ export function createPending2FASession(userData: {
   accessibleBusinessIds?: string[];
   activeRole?: string;
   availableRoles?: string[];
+  tokenVersion: number;
 }): string {
   const payload: JWTPayload = {
     ...userData,
@@ -69,7 +101,6 @@ export function createPending2FASession(userData: {
     expiresIn: PENDING_2FA_EXPIRY,
   });
 
-  console.log('Pending 2FA token created for user:', userData.name);
   return token;
 }
 
@@ -78,7 +109,7 @@ export function createPending2FASession(userData: {
  */
 export function verifyToken(token: string): JWTPayload | null {
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as JWTPayload;
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JWTPayload;
     return payload;
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {
@@ -108,7 +139,7 @@ export function getPending2FASession(pendingToken: string): JWTPayload | null {
 /**
  * Middleware to verify JWT authentication
  */
-export const jwtAuthMiddleware: RequestHandler = (req, res, next) => {
+export const jwtAuthMiddleware: RequestHandler = async (req, res, next) => {
   const authHeader = req.headers.authorization;
   
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -120,6 +151,15 @@ export const jwtAuthMiddleware: RequestHandler = (req, res, next) => {
 
   if (!payload || payload.type !== 'auth') {
     return res.status(401).json({ message: 'Unauthorized - Invalid token' });
+  }
+
+  try {
+    if (!isSessionCurrent(payload.tokenVersion, await getSessionState(payload.id))) {
+      return res.status(401).json({ message: 'Unauthorized - Session ended' });
+    }
+  } catch (error: any) {
+    console.error('Session check failed:', error?.message || error);
+    return res.status(503).json({ message: 'Service temporarily unavailable. Please try again.' });
   }
 
   // Attach user to request (matching expected format with userId field).
@@ -153,12 +193,13 @@ export const jwtAuthMiddleware: RequestHandler = (req, res, next) => {
 /**
  * Get authenticated user from JWT token
  */
-export function getUserFromToken(token: string): any | null {
+export async function getUserFromToken(token: string): Promise<any | null> {
   const payload = verifyToken(token);
   
   if (!payload || payload.type !== 'auth') {
     return null;
   }
+  if (!isSessionCurrent(payload.tokenVersion, await getSessionState(payload.id))) return null;
 
   return {
     id: payload.id,
@@ -233,6 +274,5 @@ export const canAccessCountry = (user: any, countryId: string): boolean => {
 
 export const canAccessBusiness = (user: any, businessId: string): boolean => {
   if (user.userType !== 'sdp_internal') return false;
-  if (!user.accessibleBusinessIds || user.accessibleBusinessIds.length === 0) return true; // Empty means all
-  return user.accessibleBusinessIds.includes(businessId);
+  return sdpCanAccessAny(user, businessId); // admins: all; agents: only assigned businesses
 };

@@ -12,6 +12,7 @@
 
 import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
+import { contractForViewer } from "../../lib/access";
 import { resolveContractListScope } from "./authorize";
 import { fetchContractList } from "./repository";
 import {
@@ -78,6 +79,10 @@ export async function listContracts(user: AuthUser, query: ContractListQuery): P
   items = items.map((c: any) =>
     user.userType === "worker" || c.readOnly ? withoutAcknowledgmentNote(c) : c,
   );
+  // Billing figures each kind of viewer may see (lib/access.ts).
+  const viewer = (c: any) =>
+    user.userType === "sdp_internal" ? "sdp" : user.userType === "worker" ? "worker" : c.readOnly ? "host_client" : "employer";
+  items = items.map((c: any) => contractForViewer(c, viewer(c)));
 
   return { ok: true, data: { ...raw, items } };
 }

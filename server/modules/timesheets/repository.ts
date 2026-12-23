@@ -9,6 +9,7 @@
  */
 
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import { timesheets, timesheetEntries, workers, businesses, contracts, countries } from "@shared/schema";
 import { and, or, eq, ne, ilike, inArray, sql, asc, desc, type SQL } from "drizzle-orm";
 import type { SortKey, TimesheetListQuery, TimesheetListResult, TimesheetListScope } from "./types";
@@ -39,6 +40,9 @@ function buildScopeAndFilters(
   if (scope.kind === "by_worker") {
     conditions.push(eq(timesheets.workerId, scope.workerId));
   }
+  if (scope.kind === "businesses") {
+    conditions.push(inArray(timesheets.businessId, scope.businessIds)); // [] renders as false
+  }
   if (scope.kind === "business") {
     // Business sees timesheets where they're the employing business OR the host
     // client on the contract. A host client never sees drafts: they are private
@@ -56,10 +60,10 @@ function buildScopeAndFilters(
   if (query.businessId)  conditions.push(eq(timesheets.businessId, query.businessId));
   if (query.countryId)   conditions.push(eq(contracts.countryId, query.countryId));
   if (query.hostClientName) {
-    conditions.push(ilike(sql`COALESCE((SELECT name FROM businesses b WHERE b.id = ${contracts.customerBusinessId}), '')`, `%${query.hostClientName}%`));
+    conditions.push(ilike(sql`COALESCE((SELECT name FROM businesses b WHERE b.id = ${contracts.customerBusinessId}), '')`, containsPattern(query.hostClientName)));
   }
   if (query.search) {
-    const term = `%${query.search}%`;
+    const term = containsPattern(query.search);
     const searchClause = or(
       ilike(workers.firstName, term),
       ilike(workers.lastName, term),

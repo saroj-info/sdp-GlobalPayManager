@@ -116,7 +116,6 @@ export default function UserManagement() {
     accessibleBusinessIds: invite.accessibleBusinessIds,
     isActive: true,
     isPending: true,
-    inviteToken: invite.token,
     expiresAt: invite.expiresAt,
   }));
   

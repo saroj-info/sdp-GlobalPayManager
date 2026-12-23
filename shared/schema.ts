@@ -89,6 +89,15 @@ export const users = pgTable("users", {
   passwordResetToken: varchar("password_reset_token"), // Token for password reset
   passwordResetExpiresAt: timestamp("password_reset_expires_at"), // Token expiry (1 hour)
   passwordResetRequestedAt: timestamp("password_reset_requested_at"), // When reset was requested
+
+  // Goes up when the password, login email, role, scope or status changes; a JWT carrying
+  // an older value is refused (server/lib/sessionState.ts).
+  tokenVersion: integer("token_version").default(0).notNull(),
+
+  // Login email change waiting for the new address to confirm it
+  pendingEmail: varchar("pending_email"),
+  pendingEmailTokenHash: varchar("pending_email_token_hash"), // sha256 of the emailed token
+  pendingEmailExpiresAt: timestamp("pending_email_expires_at"),
   
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -647,7 +656,8 @@ export const contracts = pgTable("contracts", {
   signingIpAddress: varchar("signing_ip_address"),
   signingLocation: text("signing_location"), // JSON string with location data
   signingUserAgent: text("signing_user_agent"),
-  signingToken: varchar("signing_token"), // Unique token for the signing link
+  signingToken: varchar("signing_token"), // `sha256:<hash>` of the signing link's token (server/lib/signingToken.ts)
+  signingTokenExpiresAt: timestamp("signing_token_expires_at"), // Null on links sent before expiry existed
   signatureText: varchar("signature_text"), // The typed signature
   // An acknowledgment recorded by SDP or the business instead of the worker
   // (modules/contractLifecycle). Null `signedVia` = the worker used the emailed link.
@@ -1888,7 +1898,8 @@ export const userTwoFactorAuth = pgTable("user_two_factor_auth", {
 export const trustedDevices = pgTable("trusted_devices", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  deviceFingerprint: varchar("device_fingerprint").notNull(),
+  deviceFingerprint: varchar("device_fingerprint").notNull(), // sha256 of the random device cookie
+  expiresAt: timestamp("expires_at"), // Null = trusted under the old IP + browser rule, no longer accepted
   deviceName: varchar("device_name"),
   ipAddress: varchar("ip_address"),
   userAgent: text("user_agent"),

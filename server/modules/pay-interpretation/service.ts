@@ -1,3 +1,4 @@
+import { clientErrorMessage } from "../../lib/dbError";
 import { storage } from "../../storage";
 import { findAwardClassification, round2 } from "../../../shared/auRateCalculation";
 import {
@@ -418,7 +419,7 @@ export const payInterpretationService = {
         await this.confirmAndRelease(id, access);
         confirmed.push(id);
       } catch (err: any) {
-        skipped.push({ id, reason: err?.message || "Failed to confirm" });
+        skipped.push({ id, reason: clientErrorMessage(err, "Failed to confirm") });
       }
     }
 

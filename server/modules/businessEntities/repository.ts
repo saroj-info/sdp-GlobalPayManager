@@ -2,6 +2,7 @@
 
 import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import {
   businessEntities,
   businesses,
@@ -84,7 +85,7 @@ export const businessEntitiesRepository = {
     const conds: any[] = [];
     if (opts.statuses && opts.statuses.length) conds.push(inArray(businessEntities.status, opts.statuses as any));
     if (opts.search) {
-      const q = `%${opts.search.toLowerCase()}%`;
+      const q = containsPattern(opts.search.toLowerCase());
       conds.push(or(sql`lower(${businesses.name}) like ${q}`, sql`lower(${businessEntities.legalName}) like ${q}`));
     }
     const rows = await db

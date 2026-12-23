@@ -5,6 +5,7 @@
  */
 import { and, asc, desc, eq, ilike, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import {
   quotes,
   quoteFeeDefaults,
@@ -40,15 +41,11 @@ export interface QuotesRepository {
   replaceFeeDefaults(rows: NewFeeDefaultRow[]): Promise<QuoteFeeDefault[]>;
 }
 
-function escapeLike(s: string): string {
-  return s.replace(/[\\%_]/g, (m) => `\\${m}`);
-}
-
 export const repository: QuotesRepository = {
   async list(q) {
     const conds = [];
     if (q.search) {
-      const pattern = `%${escapeLike(q.search)}%`;
+      const pattern = containsPattern(q.search);
       conds.push(or(ilike(quotes.quoteNumber, pattern), ilike(quotes.title, pattern), ilike(quotes.clientName, pattern)));
     }
     if (q.status) conds.push(eq(quotes.status, q.status));

@@ -1,3 +1,7 @@
+import { forgetSessionState } from "./lib/sessionState";
+import { SIGNING_LINK_TTL_MS, isSigningLinkLive, isSigningTokenShape, storedSigningToken } from "./lib/signingToken";
+import { escapeHtml } from "@shared/escapeHtml";
+import { toPublicUser, toUserRef } from "./lib/publicUser";
 import {
   businessEntities,
   users,
@@ -40,6 +44,7 @@ import {
   countryAdvisorFees,
   countryDocuments,
   userTwoFactorAuth,
+  trustedDevices,
   type User,
   type UpsertUser,
   type Business,
@@ -408,9 +413,9 @@ export interface IStorage {
   getAllSdpInvoices(): Promise<(SelectSdpInvoiceType & { fromCountry: Country; toBusiness: Business; createdByUser: User; fromBusiness: Business | null })[]>;
   
   // Report operations
-  getSdpInvoiceReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; }): Promise<any[]>;
-  getTimesheetReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; }): Promise<any[]>;
-  getPayslipReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; }): Promise<any[]>;
+  getSdpInvoiceReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; businessIds?: string[]; }): Promise<any[]>;
+  getTimesheetReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; businessIds?: string[]; }): Promise<any[]>;
+  getPayslipReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; businessIds?: string[]; }): Promise<any[]>;
   createSdpInvoice(invoice: InsertSdpInvoiceType): Promise<SelectSdpInvoiceType>;
   updateSdpInvoiceStatus(id: string, status: string, notes?: string): Promise<void>;
   createSdpInvoiceFromTimesheet(timesheetId: string, invoiceData: Partial<InsertSdpInvoiceType>): Promise<SelectSdpInvoiceType>;
@@ -854,13 +859,13 @@ export class DatabaseStorage implements IStorage {
     const result = await query;
     
     return result.map(row => ({
-      ...row.user,
+      ...toPublicUser(row.user),
       country: (row.country || undefined) as any,
       business: row.business || undefined
     })) as any;
   }
 
-  async getBusinessUsersOverview(countryId?: string): Promise<any[]> {
+  async getBusinessUsersOverview(countryId?: string, businessIds: string[] | null = null): Promise<any[]> {
     // `users.country` is a free-text varchar (signup field), NOT a foreign key.
     // Trying `eq(users.country, countries.id)` returned null for ~every user
     // and made every row group under "Unknown Country". Real country info
@@ -909,11 +914,15 @@ export class DatabaseStorage implements IStorage {
       .where(whereClause)
       .orderBy(users.firstName, users.lastName);
 
+    // An agent sees only users of its assigned businesses (`null` = no limit).
+    const inScope = (row: any) => !businessIds || [row.business?.id, row.business?.parentBusinessId, row.worker?.businessId,
+      ...(row.user.userType === 'business_user' ? row.user.accessibleBusinessIds ?? [] : [])].some((id) => !!id && businessIds.includes(id));
+
     // Resolve country + the user's effective business. Business picks the
     // owned-business first; for worker users (no owned business) we fall
     // back to the worker's employing business via `workers.businessId`.
     const countryIdSet = new Set<string>();
-    const enriched = rows.map((row: any) => {
+    const enriched = rows.filter(inScope).map((row: any) => {
       const effectiveBusiness = row.business || row.workerBusiness || null;
       const resolvedCountryId: string | null =
         row.worker?.countryId ||
@@ -948,7 +957,7 @@ export class DatabaseStorage implements IStorage {
       }
 
       groupedByCountry[cid].users.push({
-        ...row.user,
+        ...toPublicUser(row.user),
         // Surface the worker.workerType (employee / contractor / third_party_worker)
         // so the UI can render a precise role label. For business owners this
         // stays null and the UI falls back to the userType label ("Owner").
@@ -1424,26 +1433,26 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Contract signing methods
+  /** Undefined for an unknown, replaced or expired link. Never log the token. */
   async getContractBySigningToken(token: string): Promise<Contract | undefined> {
+    if (!isSigningTokenShape(token)) return undefined;
     const [contract] = await db
       .select()
       .from(contracts)
-      .where(eq(contracts.signingToken, token));
-
-      console.log('getContractBySigningToken - token:', token, 'contract:', contract);
-    
-    return contract;
+      .where(inArray(contracts.signingToken, [storedSigningToken(token), token]));
+    return contract && isSigningLinkLive(contract) ? contract : undefined;
   }
 
   async updateContractSigningInfo(contractId: string, data: {
-    signingToken: string;
-    emailSentAt: Date;
+    signingToken: string; // raw; stored as a hash
+    emailSentAt?: Date;
   }): Promise<void> {
     await db
       .update(contracts)
       .set({
-        signingToken: data.signingToken,
-        emailSentAt: data.emailSentAt,
+        signingToken: storedSigningToken(data.signingToken),
+        signingTokenExpiresAt: new Date(Date.now() + SIGNING_LINK_TTL_MS),
+        ...(data.emailSentAt ? { emailSentAt: data.emailSentAt } : {}),
         updatedAt: new Date()
       })
       .where(eq(contracts.id, contractId));
@@ -2646,7 +2655,7 @@ export class DatabaseStorage implements IStorage {
         ...row.payslips,
         worker: { ...row.workers!, country: row.countries! },
         business: row.businesses!,
-        uploadedByUser: row.users!,
+        uploadedByUser: toUserRef(row.users)!,
       })));
   }
 
@@ -2666,7 +2675,7 @@ export class DatabaseStorage implements IStorage {
         ...row.payslips,
         worker: { ...row.workers!, country: row.countries! },
         business: row.businesses!,
-        uploadedByUser: row.users!,
+        uploadedByUser: toUserRef(row.users)!,
       })));
   }
 
@@ -2688,7 +2697,7 @@ export class DatabaseStorage implements IStorage {
         ...row.payslips,
         worker: { ...row.workers!, country: row.countries! },
         business: row.businesses!,
-        uploadedByUser: row.users!,
+        uploadedByUser: toUserRef(row.users)!,
       })));
   }
 
@@ -2875,7 +2884,7 @@ export class DatabaseStorage implements IStorage {
       .then(rows => rows.map(row => ({ 
         ...row.contract_templates, 
         country: row.countries || undefined,
-        uploadedByUser: row.users || undefined
+        uploadedByUser: toUserRef(row.users) || undefined
       })));
   }
 
@@ -2901,7 +2910,7 @@ export class DatabaseStorage implements IStorage {
       .then(rows => rows.map(row => ({ 
         ...row.contract_templates, 
         country: row.countries || undefined,
-        uploadedByUser: row.users || undefined
+        uploadedByUser: toUserRef(row.users) || undefined
       })));
   }
 
@@ -3024,7 +3033,9 @@ export class DatabaseStorage implements IStorage {
     // Replace simple template variables
     Object.entries(variables).forEach(([key, value]) => {
       const regex = new RegExp(`{{\\s*${key}\\s*}}`, 'g');
-      content = content.replace(regex, value || '');
+      // A function, so `$&` and `$1` in a value are kept as typed. The document stays plain text:
+      // it is escaped where it is written as HTML, not here.
+      content = content.replace(regex, () => value || '');
     });
 
     // Handle conditional blocks {{#key}}...{{/key}}
@@ -3478,7 +3489,7 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
       ...row.sdp_invoices,
       fromCountry: row.countries!,
       toBusiness: row.businesses!,
-      createdByUser: row.users!,
+      createdByUser: toUserRef(row.users)!,
       workerName: row.inv_worker ? `${row.inv_worker.firstName} ${row.inv_worker.lastName}` : undefined,
       poNumber: row.inv_po?.poNumber ?? undefined,
       poProjectName: row.inv_po?.projectName ?? undefined,
@@ -3503,7 +3514,7 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
       ...row.sdp_invoices,
       fromCountry: row.countries!,
       toBusiness: row.businesses!,
-      createdByUser: row.users!,
+      createdByUser: toUserRef(row.users)!,
       workerName: row.inv_worker ? `${row.inv_worker.firstName} ${row.inv_worker.lastName}` : undefined,
       poNumber: row.inv_po?.poNumber ?? undefined,
       poProjectName: row.inv_po?.projectName ?? undefined,
@@ -3529,7 +3540,7 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
       ...row.sdp_invoices,
       fromCountry: row.countries!,
       toBusiness: row.businesses!,
-      createdByUser: row.users!,
+      createdByUser: toUserRef(row.users)!,
       fromBusiness: row.from_business ?? null,
       workerName: row.inv_worker ? `${row.inv_worker.firstName} ${row.inv_worker.lastName}` : undefined,
       poNumber: row.inv_po?.poNumber ?? undefined,
@@ -3538,11 +3549,13 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
   }
 
   // Report Methods
-  async getSdpInvoiceReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; }): Promise<any[]> {
+  async getSdpInvoiceReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; businessIds?: string[]; }): Promise<any[]> {
     // Cancelled invoices are excluded by default — they're not real revenue
     // and would skew totals on the /reports page.
     const conditions: any[] = [sql`${sdpInvoices.status} <> 'cancelled'`];
 
+    // An agent's scope; an empty list matches nothing.
+    if (filters.businessIds) conditions.push(inArray(sdpInvoices.toBusinessId, filters.businessIds));
     if (filters.from) {
       conditions.push(sql`${sdpInvoices.invoiceDate} >= ${filters.from}`);
     }
@@ -3585,9 +3598,11 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
     return await query;
   }
 
-  async getTimesheetReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; }): Promise<any[]> {
+  async getTimesheetReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; businessIds?: string[]; }): Promise<any[]> {
     const conditions = [inArray(timesheets.status, ['submitted', 'approved'])];
     
+    // An agent's scope; an empty list matches nothing.
+    if (filters.businessIds) conditions.push(inArray(timesheets.businessId, filters.businessIds));
     if (filters.from) {
       conditions.push(sql`${timesheets.submittedAt} >= ${filters.from}`);
     }
@@ -3619,9 +3634,11 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
       .where(and(...conditions));
   }
 
-  async getPayslipReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; }): Promise<any[]> {
+  async getPayslipReport(filters: { from?: string; to?: string; countryId?: string; businessId?: string; businessIds?: string[]; }): Promise<any[]> {
     const conditions = [];
     
+    // An agent's scope; an empty list matches nothing.
+    if (filters.businessIds) conditions.push(inArray(payslips.businessId, filters.businessIds));
     if (filters.from) {
       conditions.push(sql`${payslips.payDate} >= ${filters.from}`);
     }
@@ -4404,15 +4421,15 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
     const settings = await this.getEmailSettings();
 
     // Simple template variable replacement (using {{variable}} syntax)
-    const renderTemplate = (templateString: string) => {
+    const renderTemplate = (templateString: string, encode: (v: unknown) => string = String) => {
       return templateString.replace(/\{\{(\w+)\}\}/g, (match, varName) => {
-        return variables[varName] || match; // Leave unmatched variables as-is
+        return variables[varName] ? encode(variables[varName]) : match; // Leave unmatched variables as-is
       });
     };
 
     return {
       subject: renderTemplate(template.subjectTemplate),
-      html: renderTemplate(template.htmlTemplate),
+      html: renderTemplate(template.htmlTemplate, escapeHtml),
       text: template.textTemplate ? renderTemplate(template.textTemplate) : undefined,
       fromDisplayName: template.fromDisplayName || settings?.defaultFromDisplayName || 'SDP Global Pay',
       fromLocalPart: template.fromLocalPart || settings?.defaultFromLocalPart || 'onboard',
@@ -4562,9 +4579,11 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
         passwordResetToken: null,
         passwordResetExpiresAt: null,
         passwordResetRequestedAt: null,
+        tokenVersion: sql`${users.tokenVersion} + 1`,
         updatedAt: new Date(),
       })
       .where(eq(users.id, user.id));
+    await this.endTrustedDevices(user.id);
 
     return true;
   }
@@ -4581,11 +4600,32 @@ ${variables.remunerationLines ? `**Remuneration Breakdown:**\n${variables.remune
       .where(eq(users.id, userId));
   }
 
-  async updatePasswordHash(userId: string, newPasswordHash: string): Promise<void> {
-    await db
+  /** A new password ends every session and trusted device of the user. */
+  async updatePasswordHash(userId: string, newPasswordHash: string): Promise<User> {
+    const user = await this.updateUserAndEndSessions(userId, { passwordHash: newPasswordHash });
+    await this.endTrustedDevices(userId);
+    return user;
+  }
+
+  /** For changes to role, scope, status, login email or password. Returns the updated row. */
+  async updateUserAndEndSessions(userId: string, updates: Partial<UpsertUser>): Promise<User> {
+    const [user] = await db
       .update(users)
-      .set({ passwordHash: newPasswordHash, updatedAt: new Date() })
-      .where(eq(users.id, userId));
+      .set({ ...updates, tokenVersion: sql`${users.tokenVersion} + 1`, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    forgetSessionState(userId);
+    return user;
+  }
+
+  private async endTrustedDevices(userId: string): Promise<void> {
+    await db.delete(trustedDevices).where(eq(trustedDevices.userId, userId));
+    forgetSessionState(userId);
+  }
+
+  async getUserByPendingEmailToken(tokenHash: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.pendingEmailTokenHash, tokenHash));
+    return user;
   }
 }
 

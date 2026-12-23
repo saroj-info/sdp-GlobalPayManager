@@ -208,10 +208,11 @@ test("SDP not on behalf: unknown worker, no worker, a worker with no business", 
   refused((await resolve(ADMIN, { workerId: "w-orphan" })).result, 404, "Worker's business not found");
 });
 
-// Open question, not current behaviour: without the on-behalf tick an SDP agent is
-// not checked against accessibleBusinessIds, so the worker's business is used
-// whatever the agent's list says. The on-behalf path does check.
-test.todo("SDP agent not on behalf: refused for a worker of a business outside their list");
+test("SDP agent not on behalf: refused for a worker of a business outside their list", async () => {
+  assert.equal((await resolve(AGENT, { workerId: "w-acme" })).result.ok, true);
+  assert.equal((await resolve(AGENT, { workerId: "w-other" })).result.ok, false);
+  assert.equal((await resolve({ ...AGENT, accessibleBusinessIds: [] }, { workerId: "w-acme" })).result.ok, false);
+});
 
 // ─── Host client snapshot columns ────────────────────────────────────────────
 

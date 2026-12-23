@@ -12,6 +12,7 @@
 import { createHash } from "crypto";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { storage } from "../../../storage";
+import { filterBusinessesForSdp, sdpCanAccessAny } from "../../../lib/agentScope";
 import { listWorkers } from "../../workforce";
 import type { AuthUser, CallerRole, ToolCallRecord } from "./types";
 
@@ -156,6 +157,11 @@ export async function runTool(
         effectiveBusinessId = args.businessId ? String(args.businessId) : undefined;
       }
 
+      if (ctx.role === "sdp_internal" && effectiveBusinessId && !sdpCanAccessAny(ctx.user, effectiveBusinessId)) {
+        const payload = { error: "business_not_accessible" };
+        return { result: payload, record: record("searchWorkers", args, payload) };
+      }
+
       if (!effectiveBusinessId) {
         const payload = {
           error: "business_required",
@@ -165,11 +171,13 @@ export async function runTool(
       }
 
       const result = await listWorkers(
-        { id: ctx.user.id, userType: ctx.user.userType, activeRole: ctx.user.activeRole, availableRoles: ctx.user.availableRoles },
+        { id: ctx.user.id, userType: ctx.user.userType, activeRole: ctx.user.activeRole, availableRoles: ctx.user.availableRoles, sdpRole: ctx.user.sdpRole, accessibleBusinessIds: ctx.user.accessibleBusinessIds },
         {
           page: 1,
           pageSize: limit,
           search: q,
+          // An agent is offered SDP-direct workers only through an assigned business.
+          ...(ctx.role === "sdp_internal" ? { businessId: effectiveBusinessId, includeSdpCandidates: true } : {}),
           sortBy: "name",
         },
       );
@@ -225,7 +233,7 @@ export async function runTool(
 
       let candidates: any[] = [];
       if (ctx.user.userType === "sdp_internal") {
-        candidates = await storage.getBusinesses();
+        candidates = filterBusinessesForSdp(ctx.user, await storage.getBusinesses());
       } else if (ctx.businessId) {
         if (isHostClient) {
           candidates = await storage.getHostClientsForBusiness(ctx.businessId);
@@ -297,7 +305,7 @@ export async function runTool(
       // must decide which fits (in practice, this is a lookup by name).
       let rows: any[] = [];
       if (ctx.role === "sdp_internal") {
-        rows = await storage.getAllRoleTitles();
+        rows = (await storage.getAllRoleTitles()).filter((r: any) => !r.businessId || sdpCanAccessAny(ctx.user, r.businessId));
       } else {
         const [businessRows, globalRows] = await Promise.all([
           ctx.businessId ? storage.getRoleTitlesByBusiness(ctx.businessId) : Promise.resolve([]),

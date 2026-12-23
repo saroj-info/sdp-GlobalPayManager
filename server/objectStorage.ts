@@ -1,13 +1,18 @@
 import { Storage, File } from "@google-cloud/storage";
 import { Response } from "express";
 import { randomUUID } from "crypto";
+import { localObjectPath, signLocalUploadURL } from "./lib/localUploads";
 import {
-  ObjectAclPolicy,
   ObjectPermission,
   canAccessObject,
   getObjectAclPolicy,
-  setObjectAclPolicy,
 } from "./objectAcl";
+
+/** A normalized private object path: the only thing that is ever signed for download. */
+export const isObjectPath = (p: string) => /^\/objects\/[A-Za-z0-9._\/-]+$/.test(p) && !p.includes("..");
+
+/** Types a browser may show inline; everything else is sent as a download. */
+const INLINE_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"];
 
 const REPLIT_SIDECAR_ENDPOINT = "http://127.0.0.1:1106";
 
@@ -103,8 +108,12 @@ export class ObjectStorageService {
       const aclPolicy = await getObjectAclPolicy(file);
       const isPublic = aclPolicy?.visibility === "public";
       // Set appropriate headers
+      const type = String(metadata.contentType || "").split(";")[0].trim().toLowerCase();
+      const inline = INLINE_TYPES.includes(type);
+      if (!inline && !res.getHeader("Content-Disposition")) res.set("Content-Disposition", "attachment");
       res.set({
-        "Content-Type": metadata.contentType || "application/octet-stream",
+        "Content-Type": inline ? type : "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
         "Content-Length": metadata.size,
         "Cache-Control": `${
           isPublic ? "public" : "private"
@@ -166,11 +175,12 @@ export class ObjectStorageService {
    */
   async getDownloadURL(rawPath: string, ttlSec: number = 900): Promise<string> {
     const normalized = this.normalizeObjectEntityPath(rawPath);
-    if (!normalized.startsWith('/objects/')) {
-      // Not a recognised object path (e.g. local-dev `/api/dev-uploads/...`).
-      // Hand it back as-is — the browser will load it directly.
-      return rawPath;
+    if (process.env.USE_LOCAL_OBJECT_STORAGE === 'true') {
+      const local = localObjectPath(rawPath);
+      if (local) return signLocalUploadURL(local, 'GET', ttlSec);
     }
+    // Never hand back or sign anything else: the caller sends it to a browser.
+    if (!isObjectPath(normalized)) throw new ObjectNotFoundError();
     const entityId = normalized.slice('/objects/'.length);
     let entityDir = this.getPrivateObjectDir();
     if (!entityDir.endsWith('/')) entityDir = `${entityDir}/`;
@@ -215,7 +225,8 @@ export class ObjectStorageService {
 
     const objectId = randomUUID();
     // Organize documents by country and type for better structure
-    const fullPath = `${privateObjectDir}/country-documents/${countryId}/${documentType}/${objectId}`;
+    const folder = documentType.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").slice(0, 60) || "other";
+    const fullPath = `${privateObjectDir}/country-documents/${countryId}/${folder}/${objectId}`;
 
     const { bucketName, objectName } = parseObjectPath(fullPath);
 
@@ -280,21 +291,6 @@ export class ObjectStorageService {
     return `/objects/${entityId}`;
   }
 
-  // Tries to set the ACL policy for the object entity and return the normalized path.
-  async trySetObjectEntityAclPolicy(
-    rawPath: string,
-    aclPolicy: ObjectAclPolicy
-  ): Promise<string> {
-    const normalizedPath = this.normalizeObjectEntityPath(rawPath);
-    if (!normalizedPath.startsWith("/")) {
-      return normalizedPath;
-    }
-
-    const objectFile = await this.getObjectEntityFile(normalizedPath);
-    await setObjectAclPolicy(objectFile, aclPolicy);
-    return normalizedPath;
-  }
-
   // Checks if the user can access the object entity.
   async canAccessObjectEntity({
     userId,
@@ -351,11 +347,10 @@ async function signObjectURL({
   // upload/download URLs at our own /api/dev-uploads/* endpoints, which
   // read/write to ./uploads on disk. Production stays on the sidecar.
   if (process.env.USE_LOCAL_OBJECT_STORAGE === 'true') {
-    const expiresAt = Date.now() + ttlSec * 1000;
     // Relative URL — the frontend's origin (Vite dev server) proxies /api/*
     // to the backend, so the browser PUT lands at our route. Storing the
     // bucket/object pair in the path lets us reuse the same key shape locally.
-    return `/api/dev-uploads/${encodeURIComponent(bucketName)}/${encodeURIComponent(objectName)}?method=${method}&expires=${expiresAt}`;
+    return signLocalUploadURL(`${bucketName}/${objectName}`, method, ttlSec);
   }
 
   const request = {

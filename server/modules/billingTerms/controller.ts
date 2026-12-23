@@ -10,6 +10,7 @@
  */
 import type { Express, RequestHandler } from "express";
 import { storage } from "../../storage";
+import { sdpCanAccessAny } from "../../lib/agentScope";
 import { ObjectStorageService } from "../../objectStorage";
 import { claimUploadedObject, UPLOAD_CODE } from "../../uploadClaims";
 import { billingTermsService as svc } from "./service";
@@ -20,7 +21,7 @@ function sendError(res: any, r: Extract<Result<unknown>, { ok: false }>) {
 }
 
 async function canReadContract(user: any, contract: any): Promise<boolean> {
-  if (user?.userType === 'sdp_internal') return true;
+  if (user?.userType === 'sdp_internal') return sdpCanAccessAny(user, contract.businessId);
   const business = await storage.getPrimaryBusinessForUser(user?.id);
   return !!business && (contract.businessId === business.id || contract.customerBusinessId === business.id);
 }
@@ -38,6 +39,7 @@ export function registerBillingTermsRoutes(app: Express, authMiddleware: Request
       } else if (user.userType === 'sdp_internal') {
         businessId = typeof req.query.businessId === 'string' ? req.query.businessId : undefined;
         if (!businessId) return res.status(400).json({ message: "businessId is required", code: 'BUSINESS_ID_REQUIRED' });
+        if (!sdpCanAccessAny(user, businessId)) return res.status(403).json({ message: "This business is outside your access." });
       } else {
         return res.status(403).json({ message: "Your account cannot accept billing terms." });
       }
@@ -96,7 +98,7 @@ export function registerBillingTermsRoutes(app: Express, authMiddleware: Request
       if (user.userType === 'business_user') {
         const business = await storage.getPrimaryBusinessForUser(user.id);
         if (!business || contract.businessId !== business.id) return res.status(403).json({ message: "Unauthorized" });
-      } else if (user.userType !== 'sdp_internal') {
+      } else if (user.userType !== 'sdp_internal' || !sdpCanAccessAny(user, contract.businessId)) {
         return res.status(403).json({ message: "Your account cannot accept billing terms." });
       }
       const result = await svc.acceptForExistingContract({

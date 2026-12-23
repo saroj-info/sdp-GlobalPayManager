@@ -13,17 +13,26 @@
  * paths on disk with no metadata: they are accepted without checks.
  */
 
-import { ObjectNotFoundError, ObjectStorageService } from "./objectStorage";
+import { ObjectNotFoundError, ObjectStorageService, isObjectPath } from "./objectStorage";
 import { getObjectAclPolicy, setObjectAclPolicy } from "./objectAcl";
 
-const OBJECT_PATH = /^\/objects\/[A-Za-z0-9._\/-]+$/;
 const LOCAL_PATH = /^\/api\/dev-uploads\/[A-Za-z0-9._%\/-]+$/;
 /** An object without an owner may be claimed only this soon after its upload. */
 export const UPLOAD_CLAIM_WINDOW_MS = 60 * 60 * 1000;
 
 const usesLocalUploads = () => process.env.USE_LOCAL_OBJECT_STORAGE === "true";
 export const isLocalUploadPath = (p: string) => usesLocalUploads() && LOCAL_PATH.test(p) && !p.includes("..");
-export const isObjectPath = (p: string) => OBJECT_PATH.test(p) && !p.includes("..");
+export { isObjectPath };
+
+export const DOCUMENT_CONTENT_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp"] as const;
+/** Limits shared by payslips, receipts, attachments and country documents. */
+export const DOCUMENT_LIMITS = {
+  contentTypes: DOCUMENT_CONTENT_TYPES,
+  maxBytes: 10 * 1024 * 1024,
+  typeMessage: "Upload a PDF, PNG, JPEG or WebP file.",
+  sizeMessage: "Files must be 10 MB or smaller.",
+};
+const PUBLIC_PREFIX = "/objects/profile-pictures/";
 
 export type UploadInfo = { objectPath: string; contentType: string | null; size: number | null };
 export type UploadClaimFailure = {
@@ -51,11 +60,12 @@ function contentTypeOf(meta: any): string | null {
 /**
  * Makes `userId` the private owner of a just-uploaded object. `documentURL` is
  * the signed upload URL (or an `/objects/…` path). Optional type and size limits.
+ * `visibility: "public"` is refused outside the profile picture folder.
  */
 export async function claimUploadedObject(
   userId: string,
   documentURL: unknown,
-  limits: { contentTypes?: readonly string[]; maxBytes?: number; typeMessage?: string; sizeMessage?: string } = {},
+  limits: { contentTypes?: readonly string[]; maxBytes?: number; typeMessage?: string; sizeMessage?: string; visibility?: "public" | "private" } = {},
 ): Promise<{ ok: true; data: UploadInfo } | UploadClaimFailure> {
   const raw = typeof documentURL === "string" ? documentURL.trim() : "";
   if (!raw) return { ok: false, status: 400, reason: "invalid", message: "documentURL is required" };
@@ -64,7 +74,10 @@ export async function claimUploadedObject(
   if (isLocalUploadPath(localPath)) return { ok: true, data: { objectPath: localPath, contentType: null, size: null } };
 
   const path = new ObjectStorageService().normalizeObjectEntityPath(raw);
-  if (!isObjectPath(path)) return { ok: false, status: 400, reason: "invalid", message: "Upload the file again." };
+  const visibility = limits.visibility ?? "private";
+  if (!isObjectPath(path) || (visibility === "public" && !path.startsWith(PUBLIC_PREFIX))) {
+    return { ok: false, status: 400, reason: "invalid", message: "Upload the file again." };
+  }
   const obj = await loadObject(path);
   if (!obj) return { ok: false, status: 404, reason: "not_found", message: "The uploaded file was not found. Upload it again." };
   if (obj.acl && obj.acl.owner !== userId) return { ok: false, status: 403, reason: "not_owner", message: "Upload the file again." };
@@ -82,7 +95,7 @@ export async function claimUploadedObject(
     return { ok: false, status: 413, reason: "too_large", message: limits.sizeMessage ?? "The file is too large." };
   }
 
-  if (!obj.acl) await setObjectAclPolicy(obj.file, { owner: userId, visibility: "private" });
+  if (!obj.acl) await setObjectAclPolicy(obj.file, { owner: userId, visibility });
   return { ok: true, data: { objectPath: path, contentType, size } };
 }
 

@@ -10,6 +10,7 @@ import {
 } from "./fwcClient";
 import { buildAuPublicHolidaySeed } from "./auHolidaySeed";
 import { auAwardsRepository } from "./repository";
+import { sdpCanAccessAny } from "../../lib/agentScope";
 import {
   createEbaAllowanceSchema,
   createEbaClassificationSchema,
@@ -81,6 +82,7 @@ export interface AuAwardsUser {
   id: string;
   userType: string;
   sdpRole?: string | null;
+  accessibleBusinessIds?: string[] | null;
 }
 
 const DEFAULT_FY = "2026-27";
@@ -646,6 +648,8 @@ export const auAwardsService = {
       if (!user.businessId || ctx.contract.businessId !== user.businessId) {
         throw new Error("Access denied.");
       }
+    } else if (!sdpCanAccessAny(user, ctx.contract.businessId)) {
+      throw new Error("Access denied.");
     }
 
     const [assessment, award, holidays] = await Promise.all([
@@ -704,6 +708,8 @@ export const auAwardsService = {
       if (!user.businessId || ctx.contract.businessId !== user.businessId) {
         throw new Error("Access denied.");
       }
+    } else if (!sdpCanAccessAny(user, ctx.contract.businessId)) {
+      throw new Error("Access denied.");
     }
 
     const parsed = saveAssessmentSchema.parse(body);
@@ -843,6 +849,9 @@ export const auAwardsService = {
         "To mark Approved by authorised reviewer, confirm that rates, award rules, and contractual set-off entitlements have all been reviewed.",
       );
     }
+    const ctx = await auAwardsRepository.getContractContext(contractId);
+    if (!ctx) throw new Error("Contract not found.");
+    if (!sdpCanAccessAny(user, ctx.contract.businessId)) throw new Error("Access denied.");
     const updated = await auAwardsRepository.updateAssessmentReview(contractId, {
       reviewStatus: parsed.reviewStatus,
       verifiedRates: parsed.verifiedRates,

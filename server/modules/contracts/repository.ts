@@ -7,6 +7,7 @@
  */
 
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import { contracts, workers, businesses, countries, roleTitles } from "@shared/schema";
 import { and, or, eq, ilike, inArray, isNull, isNotNull, sql, asc, desc, type SQL } from "drizzle-orm";
 import { normaliseContractStatus } from "@shared/contractHelpers";
@@ -29,6 +30,9 @@ function buildWhere(scope: ContractListScope, query: ContractListQuery): SQL | u
   // Scope: who's allowed to see what
   if (scope.kind === "by_worker") {
     conditions.push(eq(contracts.workerId, scope.workerId));
+  }
+  if (scope.kind === "businesses") {
+    conditions.push(inArray(contracts.businessId, scope.businessIds)); // [] renders as false
   }
   if (scope.kind === "own_or_host") {
     const scopeClause = or(
@@ -61,7 +65,7 @@ function buildWhere(scope: ContractListScope, query: ContractListQuery): SQL | u
     }
   }
   if (query.search) {
-    const term = `%${query.search}%`;
+    const term = containsPattern(query.search);
     const searchClause = or(
       ilike(workers.firstName, term),
       ilike(workers.lastName, term),

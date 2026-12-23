@@ -5,13 +5,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CheckCircle, Loader2, Eye, EyeOff, Copy, Check } from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { useAuth } from "@/hooks/useAuth";
 import QRCode from "qrcode";
 import * as OTPAuth from "otpauth";
 
 export default function AcceptBusinessInvitation() {
   const { token } = useParams<{ token: string }>();
   const [, setLocation] = useLocation();
+  const { user, isAuthenticated } = useAuth();
   const [inviteData, setInviteData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -159,8 +161,23 @@ export default function AcceptBusinessInvitation() {
       setBackupCodes(json.backupCodes || []);
       setSuccess(true);
     } catch (err: any) {
-      setError(err.message || "Failed to accept invitation");
+      setError(extractApiErrorMessage(err, "Failed to accept invitation"));
     } finally {
+      setAccepting(false);
+    }
+  };
+
+  // The invited person already has an account: they sign in and accept, and
+  // nothing about the account changes except access to this business.
+  const acceptWithExistingAccount = async () => {
+    setAccepting(true);
+    setError("");
+    try {
+      await apiRequest("POST", "/api/business-users/accept-existing", { token });
+      queryClient.clear();
+      setLocation("/dashboard");
+    } catch (err: any) {
+      setError(extractApiErrorMessage(err, "Failed to accept invitation"));
       setAccepting(false);
     }
   };
@@ -258,6 +275,45 @@ export default function AcceptBusinessInvitation() {
             >
               Proceed to Login
             </Button>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  if (inviteData?.accountExists) {
+    const signedInAsInvitee = isAuthenticated
+      && (user as any)?.email?.toLowerCase() === inviteData.email?.toLowerCase();
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-gray-900 p-4">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle>Join Your Business Team</CardTitle>
+            <CardDescription>
+              {signedInAsInvitee
+                ? `Accept this invitation with your account ${inviteData.email}.`
+                : `${inviteData.email} already has an account. Sign in with it to accept this invitation.`}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {error && <p className="text-sm text-red-600" data-testid="text-accept-error">{error}</p>}
+            {signedInAsInvitee ? (
+              <Button onClick={acceptWithExistingAccount} disabled={accepting} className="w-full" data-testid="button-accept-existing">
+                {accepting ? "Accepting..." : "Accept Invitation"}
+              </Button>
+            ) : isAuthenticated ? (
+              <p className="text-sm text-gray-600" data-testid="text-wrong-account">
+                You are signed in as {(user as any)?.email}. Sign out, then open this link again.
+              </p>
+            ) : (
+              <Button
+                onClick={() => setLocation(`/login?redirect=${encodeURIComponent(`/invite/business/${token}`)}`)}
+                className="w-full"
+                data-testid="button-sign-in-to-accept"
+              >
+                Sign In to Accept
+              </Button>
+            )}
           </CardContent>
         </Card>
       </div>

@@ -1,3 +1,4 @@
+import { safeHttpsUrl } from "@shared/escapeHtml";
 import { useParams } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -29,6 +30,9 @@ export default function InvoiceView() {
     enabled: !!token,
     retry: false,
   });
+
+  // Only a plain https link may be opened from this public page.
+  const paymentLink = safeHttpsUrl(invoice?.stripePaymentLink);
 
   if (isLoading) {
     return (
@@ -256,21 +260,21 @@ export default function InvoiceView() {
             <CardContent className="p-6">
               <h3 className="font-semibold text-blue-900 mb-2">Payment Options</h3>
               <p className="text-blue-700 text-sm mb-4">
-                {invoice.stripePaymentLink
+                {paymentLink
                   ? "Pay securely online using the button below. No account required."
                   : "Please arrange payment through your SDP Global Pay dashboard or contact billing@sdpglobalpay.com."}
               </p>
               <div className="flex flex-wrap gap-3">
-                {invoice.stripePaymentLink && (
+                {paymentLink && (
                   <Button
                     className="bg-green-600 hover:bg-green-700 text-white"
-                    onClick={() => window.open(invoice.stripePaymentLink, "_blank")}
+                    onClick={() => window.open(paymentLink, "_blank", "noopener")}
                   >
                     <ExternalLink className="h-4 w-4 mr-2" />
                     Pay Now via Stripe
                   </Button>
                 )}
-                {!invoice.stripePaymentLink && (
+                {!paymentLink && (
                   <Button
                     variant="outline"
                     className="border-blue-300 text-blue-800"

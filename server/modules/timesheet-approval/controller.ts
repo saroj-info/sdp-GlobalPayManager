@@ -51,6 +51,7 @@ export function registerTimesheetApprovalRoutes(
             activeRole: req.user?.activeRole,
             availableRoles: req.user?.availableRoles,
             sdpRole: req.user?.sdpRole ?? null,
+            accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [],
           },
         });
 

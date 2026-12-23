@@ -14,7 +14,7 @@ import {
   withoutAcknowledgmentNote,
 } from "../shared/contractLifecycle";
 
-const SDP = { id: "sdp-1", userType: "sdp_internal" };
+const SDP = { id: "sdp-1", userType: "sdp_internal", sdpRole: "sdp_admin" };
 const OWNER = { id: "owner-1", userType: "business_user" };
 const OTHER = { id: "other-1", userType: "business_user" };
 const WORKER = { id: "worker-user", userType: "worker" };

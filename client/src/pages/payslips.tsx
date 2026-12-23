@@ -15,7 +15,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { insertPayslipSchema } from "@shared/schema";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import { WorkerCombobox } from "@/components/pickers/WorkerCombobox";
 import { BusinessCombobox } from "@/components/pickers/BusinessCombobox";
@@ -233,13 +233,19 @@ export default function PayslipsPage() {
         
         // Set ACL policy for the uploaded document
         try {
-          await apiRequest("/api/payslip-documents", "PUT", { payslipURL: uploadURL });
+          await apiRequest("PUT", "/api/payslip-documents", { payslipURL: uploadURL });
           toast({
             title: "File uploaded",
             description: "Payslip document uploaded successfully",
           });
         } catch (error) {
-          console.error("Error setting document ACL:", error);
+          setUploadedFileURL("");
+          form.setValue("documentURL", "");
+          toast({
+            title: "File not accepted",
+            description: extractApiErrorMessage(error, "Upload the document again."),
+            variant: "destructive",
+          });
         }
       }
     }

@@ -10,6 +10,7 @@
  * entity only in its own country, once SDP approved it.
  */
 
+import { pgErrorCode } from "../../lib/dbError";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../../db";
 import { businessEntities, contracts, countries, type Business, type BusinessEntity, type Country } from "@shared/schema";
@@ -341,7 +342,7 @@ async function submit(user: AuthUser, body: unknown): Promise<Result<EntityView>
     try {
       row = await repo.insert({ ...values, businessId: business.id, history: [historyEntry(user, "submitted", documentsNote)] });
     } catch (e: any) {
-      if (e?.code === "23505") return fail(409, `A request for ${country.name} already exists. Reload the page.`, "ENTITY_REQUEST_LOCKED");
+      if (pgErrorCode(e) === "23505") return fail(409, `A request for ${country.name} already exists. Reload the page.`, "ENTITY_REQUEST_LOCKED");
       throw e;
     }
   } else {

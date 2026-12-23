@@ -92,7 +92,7 @@ export default function WorkerOnboarding() {
 
   // Get worker profile to pre-populate forms
   const { data: worker } = useQuery<Worker>({
-    queryKey: ["/api/worker-profile"],
+    queryKey: ["/api/workers/profile"],
   });
 
   const { data: countries = [] } = useQuery<Country[]>({
@@ -102,10 +102,10 @@ export default function WorkerOnboarding() {
   // Update worker profile mutation
   const updateWorkerMutation = useMutation({
     mutationFn: async (data: any) => {
-      await apiRequest("PATCH", "/api/worker-profile", data);
+      await apiRequest("PATCH", "/api/workers/profile", data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/worker-profile"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/workers/profile"] });
       toast({
         title: "Progress Saved",
         description: "Your information has been saved successfully.",

@@ -1,5 +1,6 @@
 import { Resend } from 'resend';
 import { storage } from './storage';
+import { escapeHtml } from '@shared/escapeHtml';
 import type { ApproverDayRow } from './modules/timesheet-approval/types';
 import { groupContractSummary, type ContractSummaryRow } from '@shared/contractSummary';
 import { getEngagementTypeLabel } from '@shared/engagementTypes';
@@ -42,8 +43,7 @@ export interface EmailTemplate {
   text?: string;
 }
 
-const escHtml = (v: unknown) => String(v ?? '')
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const escHtml = escapeHtml;
 
 /** The per-day table of a timesheet (one row per day, weekends included) used by the timesheet emails. */
 function timesheetDayTableHtml(rows: ApproverDayRow[], totalLabel: string): string {
@@ -428,7 +428,7 @@ class EmailService {
     let contentType: string;
     
     if (options.format === 'xlsx') {
-      const XLSX = require('xlsx');
+      const XLSX = await import('xlsx');
       const worksheet = XLSX.utils.json_to_sheet(options.reportData);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, options.reportType);
@@ -438,7 +438,7 @@ class EmailService {
       contentType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
     } else if (options.format === 'pdf') {
       // For PDF, we'll use pdfkit which is Node.js compatible
-      const PDFDocument = require('pdfkit');
+      const { default: PDFDocument } = await import('pdfkit');
       
       const doc = new PDFDocument();
       const chunks: Buffer[] = [];
@@ -541,15 +541,15 @@ class EmailService {
       subject: `Your SDP Global Pay account for ${businessName} is ready`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2>Welcome, ${safeName}!</h2>
-          <p>An account has been created for you on SDP Global Pay so that <strong>${businessName}</strong> can review and approve work performed for your business.</p>
+          <h2>Welcome, ${escHtml(safeName)}!</h2>
+          <p>An account has been created for you on SDP Global Pay so that <strong>${escHtml(businessName)}</strong> can review and approve work performed for your business.</p>
           <p>You can sign in with the following temporary credentials:</p>
           <div style="background:#f3f4f6;padding:12px 16px;border-radius:6px;margin:12px 0;font-family:monospace;">
-            <div><strong>Email:</strong> ${to}</div>
-            <div><strong>Temporary password:</strong> ${tempPassword}</div>
+            <div><strong>Email:</strong> ${escHtml(to)}</div>
+            <div><strong>Temporary password:</strong> ${escHtml(tempPassword)}</div>
           </div>
           <p>Please log in and change your password from <em>Settings → Change Password</em> as soon as possible.</p>
-          <a href="${loginLink}" style="display:inline-block;background:#2563eb;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Log in to SDP Global Pay</a>
+          <a href="${escHtml(loginLink)}" style="display:inline-block;background:#2563eb;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Log in to SDP Global Pay</a>
           <p style="margin-top:16px;color:#6b7280;font-size:14px;">If you did not expect this, you can safely ignore this email.</p>
         </div>
       `,
@@ -685,9 +685,9 @@ class EmailService {
       .map(
         (c) => `
           <tr>
-            <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">${c.label}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#6b7280;">${c.oldValueDisplay || '—'}</td>
-            <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#111827;">${c.newValueDisplay || '—'}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">${escHtml(c.label)}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#6b7280;">${escHtml(c.oldValueDisplay || '—')}</td>
+            <td style="padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#111827;">${escHtml(c.newValueDisplay || '—')}</td>
           </tr>`,
       )
       .join('');
@@ -699,8 +699,8 @@ class EmailService {
       subject: 'Your SDP Global Pay profile was updated',
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto;">
-          <h2>Hi ${workerName},</h2>
-          <p>Your profile on SDP Global Pay was just updated by <strong>${changedByName}</strong>.</p>
+          <h2>Hi ${escHtml(workerName)},</h2>
+          <p>Your profile on SDP Global Pay was just updated by <strong>${escHtml(changedByName)}</strong>.</p>
           <p style="color:#6b7280;font-size:14px;">Sensitive values (bank account, tax IDs) show only the last 4 characters below for security.</p>
           <table style="width:100%;border-collapse:collapse;margin-top:16px;">
             <thead>
@@ -782,6 +782,25 @@ class EmailService {
     });
   }
 
+  /** Sent to the NEW address; the login email changes only when its link is opened. */
+  async sendEmailChangeConfirmation(to: string, firstName: string, token: string): Promise<boolean> {
+    const link = `${getEmailBaseUrl()}/api/confirm-email-change/${token}`;
+    const name = firstName.trim() || 'there';
+    return this.sendEmail({
+      to,
+      subject: 'Confirm your new email address - SDP Global Pay',
+      html: `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+          <h2>Hello ${escHtml(name)},</h2>
+          <p>Confirm this address to use it to sign in to SDP Global Pay. You will be signed out and can then sign in with it.</p>
+          <a href="${escHtml(link)}" style="display:inline-block;background:#2563eb;color:#fff;padding:12px 24px;border-radius:6px;text-decoration:none;font-weight:bold;">Confirm email address</a>
+          <p style="margin-top:16px;color:#6b7280;font-size:14px;">The link expires in 24 hours. If you did not ask for this, ignore this email.</p>
+        </div>
+      `,
+      text: `Hello ${name},\n\nConfirm this address to use it to sign in to SDP Global Pay:\n${link}\n\nThe link expires in 24 hours. If you did not ask for this, ignore this email.`,
+    });
+  }
+
   async sendPasswordResetEmail(to: string, firstName: string, resetLink: string): Promise<boolean> {
     // Try database template first, fallback to hardcoded
     let template = await this.renderEmailFromDatabase('password_reset', {
@@ -827,13 +846,13 @@ class EmailService {
       </div>
       <h2 style="color: #1e3a5f; font-size: 18px; margin: 0 0 20px 0;">New Salary Contract Details</h2>
       <table style="width: 100%; border-collapse: collapse;">
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px; width: 40%;">Worker</td><td style="padding: 8px 0; color: #111827; font-size: 14px; font-weight: 600;">${workerName}</td></tr>
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Worker Email</td><td style="padding: 8px 0; color: #111827; font-size: 14px;">${worker.email || 'N/A'}</td></tr>
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Country</td><td style="padding: 8px 0; color: #111827; font-size: 14px;">${worker.country || 'N/A'}</td></tr>
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Business</td><td style="padding: 8px 0; color: #111827; font-size: 14px; font-weight: 600;">${businessName}</td></tr>
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Employment Type</td><td style="padding: 8px 0; color: #111827; font-size: 14px; text-transform: capitalize;">${employmentType}</td></tr>
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Total Annual Package (CTC)</td><td style="padding: 8px 0; color: #059669; font-size: 16px; font-weight: 700;">${currency} ${parseFloat(packageAmount).toLocaleString()}</td></tr>
-        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Contract Start Date</td><td style="padding: 8px 0; color: #111827; font-size: 14px;">${startDate}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px; width: 40%;">Worker</td><td style="padding: 8px 0; color: #111827; font-size: 14px; font-weight: 600;">${escHtml(workerName)}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Worker Email</td><td style="padding: 8px 0; color: #111827; font-size: 14px;">${escHtml(worker.email || 'N/A')}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Country</td><td style="padding: 8px 0; color: #111827; font-size: 14px;">${escHtml(worker.country || 'N/A')}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Business</td><td style="padding: 8px 0; color: #111827; font-size: 14px; font-weight: 600;">${escHtml(businessName)}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Employment Type</td><td style="padding: 8px 0; color: #111827; font-size: 14px; text-transform: capitalize;">${escHtml(employmentType)}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Total Annual Package (CTC)</td><td style="padding: 8px 0; color: #059669; font-size: 16px; font-weight: 700;">${escHtml(currency)} ${parseFloat(packageAmount).toLocaleString()}</td></tr>
+        <tr><td style="padding: 8px 0; color: #6b7280; font-size: 14px;">Contract Start Date</td><td style="padding: 8px 0; color: #111827; font-size: 14px;">${escHtml(startDate)}</td></tr>
       </table>
       <div style="margin-top: 24px; padding: 16px; background-color: #f3f4f6; border-radius: 6px;">
         <p style="margin: 0; color: #374151; font-size: 14px;"><strong>Next Steps:</strong></p>
@@ -873,14 +892,14 @@ class EmailService {
       <p style="color: #93c5fd; margin: 8px 0 0 0; font-size: 14px;">Contract Signing</p>
     </div>
     <div style="padding: 32px 40px;">
-      <p style="color: #111827; font-size: 16px; margin: 0 0 16px 0;">Hello ${workerName},</p>
-      <p style="color: #374151; font-size: 14px; line-height: 1.6;">Your <strong>${contractType}</strong> contract with <strong>${businessName}</strong> is ready for your review and signature.</p>
+      <p style="color: #111827; font-size: 16px; margin: 0 0 16px 0;">Hello ${escHtml(workerName)},</p>
+      <p style="color: #374151; font-size: 14px; line-height: 1.6;">Your <strong>${escHtml(contractType)}</strong> contract with <strong>${escHtml(businessName)}</strong> is ready for your review and signature.</p>
       <p style="color: #374151; font-size: 14px; line-height: 1.6;">Please click the button below to review the contract details and sign electronically.</p>
       <div style="text-align: center; margin: 32px 0;">
-        <a href="${signingLink}" style="display: inline-block; background-color: #1e3a5f; color: #ffffff; padding: 14px 32px; border-radius: 6px; text-decoration: none; font-size: 16px; font-weight: 600;">Review & Sign Contract</a>
+        <a href="${escHtml(signingLink)}" style="display: inline-block; background-color: #1e3a5f; color: #ffffff; padding: 14px 32px; border-radius: 6px; text-decoration: none; font-size: 16px; font-weight: 600;">Review & Sign Contract</a>
       </div>
       <p style="color: #6b7280; font-size: 13px; line-height: 1.5;">If the button above doesn't work, copy and paste this link into your browser:</p>
-      <p style="color: #2563eb; font-size: 13px; word-break: break-all;">${signingLink}</p>
+      <p style="color: #2563eb; font-size: 13px; word-break: break-all;">${escHtml(signingLink)}</p>
       <div style="margin-top: 24px; padding: 16px; background-color: #fef3c7; border-radius: 6px;">
         <p style="margin: 0; color: #92400e; font-size: 13px;"><strong>Important:</strong> This signing link is unique to you. Do not share it with anyone else. By signing, you agree to the terms outlined in the contract.</p>
       </div>
@@ -1396,10 +1415,10 @@ export function getWelcomeEmailTemplate(workerName: string, businessName: string
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${workerName},</h2>
+          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(workerName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Congratulations! Your onboarding with <strong>${businessName}</strong> through SDP Global Pay has been completed successfully.
+            Congratulations! Your onboarding with <strong>${escHtml(businessName)}</strong> through SDP Global Pay has been completed successfully.
           </p>
           
           <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
@@ -1452,7 +1471,7 @@ export function getSdpAccountReadyTemplate(firstName: string): EmailTemplate {
         </div>
 
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${firstName},</h2>
+          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(firstName)},</h2>
 
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
             Congratulations! Your account with <strong>SDP Global Pay</strong> has been successfully created.
@@ -1502,10 +1521,10 @@ export function getInvoiceApprovedTemplate(workerName: string, invoiceNumber: st
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #059669; margin-bottom: 20px; font-weight: bold;">Great news, ${workerName}!</h2>
+          <h2 style="color: #059669; margin-bottom: 20px; font-weight: bold;">Great news, ${escHtml(workerName)}!</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Your invoice <strong>#${invoiceNumber}</strong> for <strong>${amount}</strong> has been approved and is now being processed for payment.
+            Your invoice <strong>#${escHtml(invoiceNumber)}</strong> for <strong>${escHtml(amount)}</strong> has been approved and is now being processed for payment.
           </p>
           
           <div style="background-color: #f0fdf4; border-left: 4px solid #10b981; padding: 20px; margin: 20px 0;">
@@ -1541,15 +1560,15 @@ export function getInvoiceRejectedTemplate(workerName: string, invoiceNumber: st
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #dc2626; margin-bottom: 20px; font-weight: bold;">Hello ${workerName},</h2>
+          <h2 style="color: #dc2626; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(workerName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Your invoice <strong>#${invoiceNumber}</strong> requires some adjustments before it can be processed.
+            Your invoice <strong>#${escHtml(invoiceNumber)}</strong> requires some adjustments before it can be processed.
           </p>
           
           <div style="background-color: #fef2f2; border-left: 4px solid #ef4444; padding: 20px; margin: 20px 0;">
             <p style="color: #374151; margin: 0;">
-              <strong>Reason:</strong> ${reason}
+              <strong>Reason:</strong> ${escHtml(reason)}
             </p>
           </div>
           
@@ -1586,11 +1605,11 @@ export function getSdpInvoiceTemplate(
   stripePaymentLink?: string
 ): EmailTemplate {
   const viewInvoiceButton = viewLink
-    ? `<a href="${viewLink}" style="display: inline-block; background-color: #1e40af; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px; margin-right: 10px;">View Invoice</a>`
+    ? `<a href="${escHtml(viewLink)}" style="display: inline-block; background-color: #1e40af; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px; margin-right: 10px;">View Invoice</a>`
     : `<a href="${getEmailBaseUrl()}/dashboard" style="display: inline-block; background-color: #1e40af; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px; margin-right: 10px;">View Invoice Online</a>`;
   
   const payNowButton = stripePaymentLink
-    ? `<a href="${stripePaymentLink}" style="display: inline-block; background-color: #059669; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Pay Now</a>`
+    ? `<a href="${escHtml(stripePaymentLink)}" style="display: inline-block; background-color: #059669; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Pay Now</a>`
     : `<a href="${getEmailBaseUrl()}/invoices" style="display: inline-block; background-color: #059669; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">Make Payment</a>`;
 
   return {
@@ -1603,14 +1622,14 @@ export function getSdpInvoiceTemplate(
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Invoice ${invoiceNumber}</h2>
+          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Invoice ${escHtml(invoiceNumber)}</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Dear ${businessName} Team,
+            Dear ${escHtml(businessName)} Team,
           </p>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Please find your invoice for employment services provided by SDP Global Pay ${fromCountryName}.
+            Please find your invoice for employment services provided by SDP Global Pay ${escHtml(fromCountryName)}.
           </p>
           
           <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin: 20px 0;">
@@ -1618,19 +1637,19 @@ export function getSdpInvoiceTemplate(
             <table style="width: 100%; color: #374151;">
               <tr style="border-bottom: 1px solid #e2e8f0;">
                 <td style="padding: 8px 0; font-weight: bold;">Invoice Number:</td>
-                <td style="padding: 8px 0;">${invoiceNumber}</td>
+                <td style="padding: 8px 0;">${escHtml(invoiceNumber)}</td>
               </tr>
               <tr style="border-bottom: 1px solid #e2e8f0;">
                 <td style="padding: 8px 0; font-weight: bold;">Amount:</td>
-                <td style="padding: 8px 0; font-size: 18px; font-weight: bold; color: #1e40af;">${amount} ${currency}</td>
+                <td style="padding: 8px 0; font-size: 18px; font-weight: bold; color: #1e40af;">${escHtml(amount)} ${escHtml(currency)}</td>
               </tr>
               <tr style="border-bottom: 1px solid #e2e8f0;">
                 <td style="padding: 8px 0; font-weight: bold;">Due Date:</td>
-                <td style="padding: 8px 0;">${dueDate}</td>
+                <td style="padding: 8px 0;">${escHtml(dueDate)}</td>
               </tr>
               <tr>
                 <td style="padding: 8px 0; font-weight: bold;">Services:</td>
-                <td style="padding: 8px 0;">${description}</td>
+                <td style="padding: 8px 0;">${escHtml(description)}</td>
               </tr>
             </table>
           </div>
@@ -1692,10 +1711,10 @@ export function getContractReadyTemplate(workerName: string, businessName: strin
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${workerName},</h2>
+          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(workerName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Your ${contractType} contract with <strong>${businessName}</strong> has been prepared and is ready for your review and signature.
+            Your ${escHtml(contractType)} contract with <strong>${escHtml(businessName)}</strong> has been prepared and is ready for your review and signature.
           </p>
           
           <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
@@ -1738,17 +1757,17 @@ export function getContractRequestTemplate(businessName: string, workerName: str
           <h2 style="color: #f59e0b; margin-bottom: 20px; font-weight: bold;">SDP Team,</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            <strong>${requestorName}</strong> from <strong>${businessName}</strong> has created a new contract. It does not need SDP's approval.
+            <strong>${escHtml(requestorName)}</strong> from <strong>${escHtml(businessName)}</strong> has created a new contract. It does not need SDP's approval.
           </p>
           
           <div style="background-color: #fef3c7; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #f59e0b;">
             <h3 style="color: #92400e; margin-top: 0; font-weight: bold;">Contract Details:</h3>
             <ul style="color: #92400e; line-height: 1.6; margin-bottom: 0;">
-              <li><strong>Worker:</strong> ${workerName}</li>
-              <li><strong>Business:</strong> ${businessName}</li>
-              <li><strong>Role:</strong> ${roleName}</li>
-              <li><strong>Employment Type:</strong> ${contractType}</li>
-              <li><strong>Created by:</strong> ${requestorName}</li>
+              <li><strong>Worker:</strong> ${escHtml(workerName)}</li>
+              <li><strong>Business:</strong> ${escHtml(businessName)}</li>
+              <li><strong>Role:</strong> ${escHtml(roleName)}</li>
+              <li><strong>Employment Type:</strong> ${escHtml(contractType)}</li>
+              <li><strong>Created by:</strong> ${escHtml(requestorName)}</li>
             </ul>
           </div>
           
@@ -1793,12 +1812,12 @@ export function getSdpUserInviteTemplate(inviteToken: string, invitedByName: str
           <h2 style="color: #7c3aed; margin-bottom: 20px; font-weight: bold;">You're Invited!</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            <strong>${invitedByName}</strong> has invited you to join the SDP Global Pay team as a <strong>${roleDisplayName}</strong>.
+            <strong>${escHtml(invitedByName)}</strong> has invited you to join the SDP Global Pay team as a <strong>${escHtml(roleDisplayName)}</strong>.
           </p>
           
           <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3 style="color: #7c3aed; margin-top: 0; font-weight: bold;">Your Role:</h3>
-            <p style="color: #374151; margin: 0; font-weight: bold;">${roleDisplayName}</p>
+            <p style="color: #374151; margin: 0; font-weight: bold;">${escHtml(roleDisplayName)}</p>
           </div>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
@@ -1809,7 +1828,7 @@ export function getSdpUserInviteTemplate(inviteToken: string, invitedByName: str
           <table width="100%" cellpadding="0" cellspacing="0" style="margin: 30px 0;">
             <tr>
               <td align="center">
-                <a href="${inviteUrl}" 
+                <a href="${escHtml(inviteUrl)}" 
                    style="display: inline-block; background-color: #7c3aed; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">
                   Accept Invitation
                 </a>
@@ -1841,14 +1860,14 @@ export function getBusinessUserInviteTemplate(inviteToken: string, invitedByName
         <!-- Header with solid background for Outlook compatibility -->
         <div style="background-color: #1e40af; padding: 30px; text-align: center;">
           <h1 style="color: #ffffff !important; margin: 0; font-size: 28px; font-weight: bold;">Business Invitation</h1>
-          <p style="color: #bfdbfe !important; margin: 10px 0 0 0; font-size: 16px; font-weight: 500;">Join ${businessName} on SDP Global Pay</p>
+          <p style="color: #bfdbfe !important; margin: 10px 0 0 0; font-size: 16px; font-weight: 500;">Join ${escHtml(businessName)} on SDP Global Pay</p>
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
           <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">You're Invited!</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            <strong>${invitedByName}</strong> has invited you to join <strong>${businessName}</strong> on SDP Global Pay, the world's leading global employment and contractor management platform.
+            <strong>${escHtml(invitedByName)}</strong> has invited you to join <strong>${escHtml(businessName)}</strong> on SDP Global Pay, the world's leading global employment and contractor management platform.
           </p>
           
           <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
@@ -1870,7 +1889,7 @@ export function getBusinessUserInviteTemplate(inviteToken: string, invitedByName
           <table width="100%" cellpadding="0" cellspacing="0" style="margin: 30px 0;">
             <tr>
               <td align="center">
-                <a href="${inviteUrl}" 
+                <a href="${escHtml(inviteUrl)}" 
                    style="display: inline-block; background-color: #1e40af; color: #ffffff !important; padding: 14px 36px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px;">
                   Accept Invitation
                 </a>
@@ -1879,7 +1898,7 @@ export function getBusinessUserInviteTemplate(inviteToken: string, invitedByName
           </table>
           
           <p style="color: #6b7280; font-size: 14px; margin-top: 30px; line-height: 1.5;">
-            This invitation link will expire in 7 days. If you have any questions, please contact ${invitedByName} directly.
+            This invitation link will expire in 7 days. If you have any questions, please contact ${escHtml(invitedByName)} directly.
           </p>
         </div>
         
@@ -1906,10 +1925,10 @@ export function getBusinessRegistrationTemplate(firstName: string, accountType: 
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${firstName},</h2>
+          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(firstName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Congratulations! Your <strong>${accountTypeText}</strong> account with SDP Global Pay has been successfully created.
+            Congratulations! Your <strong>${escHtml(accountTypeText)}</strong> account with SDP Global Pay has been successfully created.
           </p>
           
           <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
@@ -1979,7 +1998,7 @@ export function getContractorRegistrationTemplate(firstName: string, lastName?: 
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #059669; margin-bottom: 20px;">Hello ${firstName},</h2>
+          <h2 style="color: #059669; margin-bottom: 20px;">Hello ${escHtml(firstName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
             Welcome to SDP Global Pay! Your contractor account has been successfully created and you're now ready to access global opportunities.
@@ -2003,7 +2022,7 @@ export function getContractorRegistrationTemplate(firstName: string, lastName?: 
                 <table cellpadding="0" cellspacing="0" border="0">
                   <tr>
                     <td align="center" style="background-color: #059669; border-radius: 6px;">
-                      <a href="${signupUrl}" 
+                      <a href="${escHtml(signupUrl)}" 
                          style="background-color: #059669; color: #ffffff !important; padding: 14px 32px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 16px; display: inline-block; font-family: Arial, sans-serif;">
                         Get Started - Create Account
                       </a>
@@ -2041,17 +2060,17 @@ export function getBusinessInvitationTemplate(contractorName: string, businessNa
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${businessName},</h2>
+          <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(businessName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            <strong>${contractorName}</strong> has indicated they would like to work with you and has invited you to register with <strong>SDP Global Pay</strong> to manage your global workforce easily.
+            <strong>${escHtml(contractorName)}</strong> has indicated they would like to work with you and has invited you to register with <strong>SDP Global Pay</strong> to manage your global workforce easily.
           </p>
           
           ${contractorMessage ? `
           <div style="background-color: #f0f9ff; border-left: 4px solid #3b82f6; padding: 20px; margin: 20px 0;">
-            <h3 style="color: #1e40af; margin-top: 0; font-weight: bold;">Message from ${contractorName}:</h3>
+            <h3 style="color: #1e40af; margin-top: 0; font-weight: bold;">Message from ${escHtml(contractorName)}:</h3>
             <p style="color: #374151; margin: 0; font-style: italic;">
-              "${contractorMessage}"
+              "${escHtml(contractorMessage)}"
             </p>
           </div>
           ` : ''}
@@ -2079,7 +2098,7 @@ export function getBusinessInvitationTemplate(contractorName: string, businessNa
           </table>
           
           <p style="color: #6b7280; font-size: 14px; margin-top: 30px;">
-            By registering through this invitation, you'll automatically be connected with ${contractorName} to begin your working relationship through SDP Global Pay.
+            By registering through this invitation, you'll automatically be connected with ${escHtml(contractorName)} to begin your working relationship through SDP Global Pay.
           </p>
         </div>
         
@@ -2104,16 +2123,16 @@ export function getWorkerApprovalRequestTemplate(workerName: string, businessNam
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
-          <h2 style="color: #059669; margin-bottom: 20px; font-weight: bold;">Hello ${workerName},</h2>
+          <h2 style="color: #059669; margin-bottom: 20px; font-weight: bold;">Hello ${escHtml(workerName)},</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            Excellent news! <strong>${businessName}</strong> has successfully registered with SDP Global Pay using your invitation.
+            Excellent news! <strong>${escHtml(businessName)}</strong> has successfully registered with SDP Global Pay using your invitation.
           </p>
           
           <div style="background-color: #f0fdf4; border-left: 4px solid #10b981; padding: 20px; margin: 20px 0;">
             <h3 style="color: #059669; margin-top: 0; font-weight: bold;">Next Step Required</h3>
             <p style="color: #374151; margin: 0;">
-              To begin working with ${businessName}, please approve sharing your profile details with them. This will allow them to:
+              To begin working with ${escHtml(businessName)}, please approve sharing your profile details with them. This will allow them to:
             </p>
             <ul style="color: #374151; line-height: 1.6; margin: 10px 0 0 20px;">
               <li>View your contact information and work history</li>
@@ -2123,7 +2142,7 @@ export function getWorkerApprovalRequestTemplate(workerName: string, businessNam
           </div>
           
           <div style="background-color: #f9fafb; padding: 20px; border-radius: 8px; margin: 20px 0;">
-            <p style="color: #374151; margin: 0;"><strong>Business Contact:</strong> ${businessContactEmail}</p>
+            <p style="color: #374151; margin: 0;"><strong>Business Contact:</strong> ${escHtml(businessContactEmail)}</p>
           </div>
           
           <table width="100%" cellpadding="0" cellspacing="0" style="margin: 30px 0;">
@@ -2145,7 +2164,7 @@ export function getWorkerApprovalRequestTemplate(workerName: string, businessNam
           </p>
           
           <p style="color: #6b7280; font-size: 14px; margin-top: 30px;">
-            Your approval connects you with ${businessName} for seamless contract management and payments through SDP Global Pay.
+            Your approval connects you with ${escHtml(businessName)} for seamless contract management and payments through SDP Global Pay.
           </p>
         </div>
         
@@ -2168,21 +2187,21 @@ export function getReportEmailTemplate(message?: string, reportType?: string, fo
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff;">
         <div style="background-color: #1e40af; padding: 30px; text-align: center;">
           <h1 style="color: #ffffff !important; margin: 0; font-size: 28px; font-weight: bold;">SDP Global Pay Report</h1>
-          <p style="color: #bfdbfe !important; margin: 10px 0 0 0; font-size: 16px; font-weight: 500;">${reportTypeDisplay}</p>
+          <p style="color: #bfdbfe !important; margin: 10px 0 0 0; font-size: 16px; font-weight: 500;">${escHtml(reportTypeDisplay)}</p>
         </div>
         
         <div style="padding: 30px; background-color: #ffffff;">
           <h2 style="color: #1e40af; margin-bottom: 20px; font-weight: bold;">Report Ready</h2>
           
           <p style="color: #374151; line-height: 1.6; margin-bottom: 20px;">
-            ${message || `Your ${reportTypeDisplay} has been generated and is attached to this email.`}
+            ${escHtml(message || `Your ${reportTypeDisplay} has been generated and is attached to this email.`)}
           </p>
           
           <div style="background-color: #f3f4f6; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3 style="color: #1e40af; margin-top: 0; font-weight: bold;">Report Details:</h3>
             <ul style="color: #374151; line-height: 1.6;">
-              <li><strong>Type:</strong> ${reportTypeDisplay}</li>
-              <li><strong>Format:</strong> ${formatDisplay} file</li>
+              <li><strong>Type:</strong> ${escHtml(reportTypeDisplay)}</li>
+              <li><strong>Format:</strong> ${escHtml(formatDisplay)} file</li>
               <li><strong>Generated:</strong> ${new Date().toLocaleString()}</li>
             </ul>
           </div>
@@ -2234,7 +2253,7 @@ export function getEmailVerificationTemplate(firstName: string, verificationToke
       <h1 style="color:#ffffff !important;margin:0;font-size:24px;font-weight:bold;">SDP Global Pay</h1>
     </div>
     <div style="padding:0;">
-      <h2 style="color:#1e40af;margin:0;padding:15px 15px 0 15px;font-size:18px;">Hello ${firstName},</h2>
+      <h2 style="color:#1e40af;margin:0;padding:15px 15px 0 15px;font-size:18px;">Hello ${escHtml(firstName)},</h2>
       <p style="color:#374151;margin:0;padding:5px 15px;">Welcome to SDP Global Pay! Please verify your email:</p>
       <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0;">
         <tr>
@@ -2242,7 +2261,7 @@ export function getEmailVerificationTemplate(firstName: string, verificationToke
             <table cellpadding="0" cellspacing="0" border="0">
               <tr>
                 <td align="center" style="background-color:#059669;border-radius:4px;">
-                  <a href="${verificationUrl}" style="background-color:#059669;color:#ffffff !important;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;display:inline-block;">Verify Email</a>
+                  <a href="${escHtml(verificationUrl)}" style="background-color:#059669;color:#ffffff !important;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;display:inline-block;">Verify Email</a>
                 </td>
               </tr>
             </table>
@@ -2250,7 +2269,7 @@ export function getEmailVerificationTemplate(firstName: string, verificationToke
         </tr>
       </table>
       <p style="color:#666;font-size:12px;margin:0;padding:0 15px 15px 15px;text-align:center;">
-        Link expires in 24 hours. <a href="${verificationUrl}" style="color:#059669;">Click here if button doesn't work</a>
+        Link expires in 24 hours. <a href="${escHtml(verificationUrl)}" style="color:#059669;">Click here if button doesn't work</a>
       </p>
     </div>
   </div>
@@ -2277,19 +2296,19 @@ export function getPasswordResetTemplate(firstName: string, resetLink: string): 
       <h1 style="color:#ffffff !important;margin:0;font-size:24px;font-weight:bold;">SDP Global Pay</h1>
     </div>
     <div style="padding:0;">
-      <h2 style="color:#1e40af;margin:0;padding:15px 15px 0 15px;font-size:18px;">Hello ${firstName},</h2>
+      <h2 style="color:#1e40af;margin:0;padding:15px 15px 0 15px;font-size:18px;">Hello ${escHtml(firstName)},</h2>
       <p style="color:#374151;margin:0;padding:5px 15px;">We received a request to reset your password. Click the button below to create a new password:</p>
       <div style="text-align:center;padding:15px;">
         <table cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;">
           <tr>
             <td style="background-color:#dc2626;border-radius:4px;">
-              <a href="${resetLink}" style="background-color:#dc2626;color:#ffffff !important;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;display:inline-block;">Reset Password</a>
+              <a href="${escHtml(resetLink)}" style="background-color:#dc2626;color:#ffffff !important;padding:12px 24px;text-decoration:none;border-radius:4px;font-weight:bold;display:inline-block;">Reset Password</a>
             </td>
           </tr>
         </table>
       </div>
       <p style="color:#666;font-size:12px;margin:0;padding:0 15px 15px 15px;text-align:center;">
-        Link expires in 1 hour. If you didn't request this reset, please ignore this email. <a href="${resetLink}" style="color:#dc2626;">Click here if button doesn't work</a>
+        Link expires in 1 hour. If you didn't request this reset, please ignore this email. <a href="${escHtml(resetLink)}" style="color:#dc2626;">Click here if button doesn't work</a>
       </p>
     </div>
   </div>

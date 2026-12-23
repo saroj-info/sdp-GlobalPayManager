@@ -2,13 +2,17 @@
 
 import { storage } from "../../storage";
 import { effectiveRole } from "../../jwtAuth";
+import { sdpBusinessIds, sdpCanAccessAny } from "../../lib/agentScope";
 import type { AuthUser, TimesheetListScope } from "./types";
 
 export async function resolveTimesheetListScope(user: AuthUser): Promise<TimesheetListScope> {
   // Dual-role: scope strictly to the ACTIVE role, never a union of both.
   const role = effectiveRole(user);
 
-  if (role === "sdp_internal") return { kind: "all" };
+  if (role === "sdp_internal") {
+    const businessIds = sdpBusinessIds(user);
+    return businessIds === null ? { kind: "all" } : { kind: "businesses", businessIds };
+  }
 
   if (role === "worker") {
     const worker = await storage.getWorkerByUserId(user.id);
@@ -49,7 +53,10 @@ export async function resolveTimesheetAccess(
   access: TimesheetAccess,
 ): Promise<TimesheetAccessResult> {
   const role = effectiveRole(user);
-  if (role === 'sdp_internal') return { allowed: true };
+  if (role === 'sdp_internal') {
+    if (sdpCanAccessAny(user, timesheet.businessId)) return { allowed: true };
+    return { allowed: false, status: 403, message: "This timesheet belongs to a business outside your access." };
+  }
 
   if (role === 'worker') {
     const worker = await storage.getWorkerByUserId(user.id);

@@ -1,3 +1,4 @@
+import { markPromptedForBusinessProfile } from "@/lib/businessProfilePrompt";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -42,7 +43,12 @@ export function Header({ title, description, accessibleCountries = [] }: HeaderP
       const res = await apiRequest("POST", "/api/account/change-password", data);
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
+      // The change ends every other session; keep this one with the new token.
+      if (data?.token) {
+        localStorage.setItem("authToken", data.token);
+        markPromptedForBusinessProfile();
+      }
       toast({ title: "Password Updated", description: "Your password has been changed successfully." });
       setShowChangePassword(false);
       setPwForm({ currentPassword: "", newPassword: "", confirmPassword: "" });

@@ -10,6 +10,7 @@
 
 import { storage } from "../../storage";
 import { effectiveRole } from "../../jwtAuth";
+import { sdpCanAccessAny } from "../../lib/agentScope";
 import { canSdpOverrideApproval } from "@shared/timesheetApproval";
 import type { AuthUser, AuthorizeResult } from "./types";
 
@@ -48,6 +49,9 @@ export async function authorizeStatusUpdate(input: {
     // SDP super admin / admin may decide in place of the usual approver (shared/timesheetApproval.ts).
     if (canSdpOverrideApproval(user.sdpRole, approverRole)) return { allowed: true, sdpOverride: true };
     if (approverRole && approverRole !== "sdp") return deny(approverRole);
+    if (!sdpCanAccessAny(user, contract.businessId)) {
+      return { allowed: false, status: 403, message: "This timesheet belongs to a business outside your access." };
+    }
     return { allowed: true };
   }
 

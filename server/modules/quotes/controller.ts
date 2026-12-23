@@ -15,6 +15,7 @@
  *   POST   /api/quote-response/:token            { action: 'accept' | 'reject', note? }
  *   POST   /api/quote-response/:token/feedback   { feedback } once, after an acceptance
  */
+import { getEmailBaseUrl } from "../../emailService";
 import express, { type Express, type RequestHandler } from "express";
 import { QUOTE_STATUSES, sendQuoteSchema, type QuoteStatus } from "@shared/quotes";
 import { apiRateLimiter } from "../../rateLimitMiddleware";
@@ -41,10 +42,6 @@ const rawPdfBody: RequestHandler = (req, res, next) => {
     return res.status(400).json({ message: "Could not read the quote PDF", code: "QUOTE_PDF_INVALID" });
   });
 };
-
-function requestBaseUrl(req: any): string {
-  return process.env.FRONTEND_URL || `${req.protocol}://${req.get("host")}`;
-}
 
 function sendError(res: any, r: Extract<Result<unknown>, { ok: false }>) {
   return res.status(r.status).json({ message: r.message, ...(r.code ? { code: r.code } : {}), ...(r.extra ?? {}) });
@@ -176,7 +173,7 @@ export function registerQuotesRoutes(
       if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
         return res.status(400).json({ message: "The quote PDF is missing from the request", code: "QUOTE_PDF_REQUIRED" });
       }
-      const result = await service.send(authUser(req), String(req.params.id), { ...parsed.data, pdf: req.body, baseUrl: requestBaseUrl(req) });
+      const result = await service.send(authUser(req), String(req.params.id), { ...parsed.data, pdf: req.body, baseUrl: getEmailBaseUrl() });
       if (!result.ok) return sendError(res, result);
       return res.json({ quote: result.data });
     } catch (error: any) {
@@ -218,7 +215,7 @@ export function registerQuotesRoutes(
   app.post("/api/quote-response/:token", linkRateLimiter, async (req: any, res) => {
     res.setHeader("Cache-Control", "no-store");
     try {
-      const result = await service.respond(String(req.params.token || ""), req.body, requestBaseUrl(req));
+      const result = await service.respond(String(req.params.token || ""), req.body, getEmailBaseUrl());
       if (!result.ok) return sendError(res, result);
       return res.json({
         message: result.data.action === "accepted" ? "Quote accepted." : "Quote declined.",
@@ -233,7 +230,7 @@ export function registerQuotesRoutes(
   app.post("/api/quote-response/:token/feedback", linkRateLimiter, async (req: any, res) => {
     res.setHeader("Cache-Control", "no-store");
     try {
-      const result = await service.addFeedback(String(req.params.token || ""), req.body, requestBaseUrl(req));
+      const result = await service.addFeedback(String(req.params.token || ""), req.body, getEmailBaseUrl());
       if (!result.ok) return sendError(res, result);
       return res.json({ message: "Thank you for your feedback.", ...result.data });
     } catch (error: any) {

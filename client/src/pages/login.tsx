@@ -1,3 +1,4 @@
+import { sanitizeRedirect } from "@/lib/safeRedirect";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,13 +14,6 @@ import { useAuth } from "@/hooks/useAuth";
 // Where to go after a successful sign-in (`?redirect=`), set by AuthenticatedLayout when a
 // visitor who is not signed in opens a protected page, e.g. from an email link. Only a path
 // on this site is accepted: no absolute or protocol-relative URL can send users elsewhere.
-export function sanitizeRedirect(raw: string | null): string | null {
-  if (!raw) return null;
-  if (!raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/\\')) return null;
-  if (raw.startsWith('/login')) return null;
-  return raw;
-}
-
 export default function Login() {
   const [redirectTo] = useState<string | null>(() => {
     try { return sanitizeRedirect(new URLSearchParams(window.location.search).get('redirect')); } catch { return null; }

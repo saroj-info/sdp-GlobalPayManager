@@ -1,3 +1,4 @@
+import { clientErrorMessage } from "../../lib/dbError";
 import type { Express, RequestHandler, Response } from "express";
 import { upsertPayInterpretationRuleSchema } from "../../../shared/payInterpretation";
 import { payInterpretationService } from "./service";
@@ -70,7 +71,7 @@ export function registerPayInterpretationRoutes(
       res.json(data);
     } catch (err: any) {
       console.error("[pay-interpretation] list error:", err);
-      res.status(500).json({ message: err?.message || "Failed to load pay interpretations" });
+      res.status(500).json({ message: clientErrorMessage(err, "Failed to load pay interpretations") });
     }
   });
 
@@ -92,7 +93,7 @@ export function registerPayInterpretationRoutes(
       res.send(csv);
     } catch (err: any) {
       console.error("[pay-interpretation] export error:", err);
-      res.status(500).json({ message: err?.message || "Failed to export payroll CSV" });
+      res.status(500).json({ message: clientErrorMessage(err, "Failed to export payroll CSV") });
     }
   });
 
@@ -105,7 +106,7 @@ export function registerPayInterpretationRoutes(
       res.json(result);
     } catch (err: any) {
       console.error("[pay-interpretation] preview-scenario error:", err);
-      res.status(400).json({ message: err?.message || "Failed to calculate award interpretation preview" });
+      res.status(400).json({ message: clientErrorMessage(err, "Failed to calculate award interpretation preview") });
     }
   });
 
@@ -122,7 +123,7 @@ export function registerPayInterpretationRoutes(
       res.json(detail);
     } catch (err: any) {
       const status = errorStatus(err, 400);
-      res.status(status).json({ message: err?.message || "Failed to load interpretation" });
+      res.status(status).json({ message: clientErrorMessage(err, "Failed to load interpretation") });
     }
   });
 
@@ -137,7 +138,7 @@ export function registerPayInterpretationRoutes(
       );
       res.json(detail);
     } catch (err: any) {
-      res.status(errorStatus(err, 400)).json({ message: err?.message || "Failed to run pay interpretation" });
+      res.status(errorStatus(err, 400)).json({ message: clientErrorMessage(err, "Failed to run pay interpretation") });
     }
   });
 
@@ -156,7 +157,7 @@ export function registerPayInterpretationRoutes(
       res.json(result);
     } catch (err: any) {
       console.error("[pay-interpretation] bulk-confirm error:", err);
-      res.status(500).json({ message: err?.message || "Bulk confirmation failed" });
+      res.status(500).json({ message: clientErrorMessage(err, "Bulk confirmation failed") });
     }
   });
 
@@ -170,7 +171,7 @@ export function registerPayInterpretationRoutes(
       res.json(detail);
     } catch (err: any) {
       const status = errorStatus(err, 500);
-      res.status(status).json({ message: err?.message || "Failed to load interpretation" });
+      res.status(status).json({ message: clientErrorMessage(err, "Failed to load interpretation") });
     }
   });
 
@@ -187,7 +188,7 @@ export function registerPayInterpretationRoutes(
       res.json(updated);
     } catch (err: any) {
       const status = errorStatus(err, 400);
-      res.status(status).json({ message: err?.message || "Failed to save overrides" });
+      res.status(status).json({ message: clientErrorMessage(err, "Failed to save overrides") });
     }
   });
 
@@ -199,7 +200,7 @@ export function registerPayInterpretationRoutes(
       const reset = await payInterpretationService.resetToEngine(req.params.id, access);
       res.json(reset);
     } catch (err: any) {
-      res.status(errorStatus(err, 400)).json({ message: err?.message || "Failed to reset interpretation" });
+      res.status(errorStatus(err, 400)).json({ message: clientErrorMessage(err, "Failed to reset interpretation") });
     }
   });
 
@@ -212,7 +213,7 @@ export function registerPayInterpretationRoutes(
       res.json(confirmed);
     } catch (err: any) {
       const status = errorStatus(err, 400);
-      res.status(status).json({ message: err?.message || "Failed to confirm interpretation" });
+      res.status(status).json({ message: clientErrorMessage(err, "Failed to confirm interpretation") });
     }
   });
 
@@ -229,7 +230,7 @@ export function registerPayInterpretationRoutes(
       res.json({ rules });
     } catch (err: any) {
       console.error("[pay-interpretation-rules] list error:", err);
-      res.status(500).json({ message: err?.message || "Failed to load interpretation rules" });
+      res.status(500).json({ message: clientErrorMessage(err, "Failed to load interpretation rules") });
     }
   });
 
@@ -245,7 +246,7 @@ export function registerPayInterpretationRoutes(
       res.json({ rule });
     } catch (err: any) {
       console.error("[pay-interpretation-rules] upsert error:", err);
-      res.status(400).json({ message: err?.message || "Failed to save interpretation rule" });
+      res.status(400).json({ message: clientErrorMessage(err, "Failed to save interpretation rule") });
     }
   });
 
@@ -261,7 +262,7 @@ export function registerPayInterpretationRoutes(
       res.json({ ok: true });
     } catch (err: any) {
       console.error("[pay-interpretation-rules] delete error:", err);
-      res.status(500).json({ message: err?.message || "Failed to delete interpretation rule" });
+      res.status(500).json({ message: clientErrorMessage(err, "Failed to delete interpretation rule") });
     }
   });
 }

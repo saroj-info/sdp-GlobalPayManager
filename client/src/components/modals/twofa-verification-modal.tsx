@@ -78,12 +78,13 @@ export function TwoFAVerificationModal({
     e.preventDefault();
     
     // Validate code length
-    const expectedLength = useBackupCode ? 8 : 6;
-    if (code.length !== expectedLength) {
+    // Backup codes: 16 characters, or 8 for codes made before December 2026. Dashes are optional.
+    const length = code.replace(/[^0-9a-z]/gi, '').length;
+    if (useBackupCode ? length !== 8 && length !== 16 : length !== 6) {
       toast({
         title: "Invalid Code",
         description: useBackupCode 
-          ? "Backup code must be 8 characters long."
+          ? "Enter the whole backup code."
           : "Verification code must be 6 digits.",
         variant: "destructive",
       });
@@ -97,7 +98,7 @@ export function TwoFAVerificationModal({
     const value = e.target.value;
     // Only allow digits for TOTP codes, alphanumeric for backup codes
     if (useBackupCode) {
-      setCode(value.slice(0, 8).toUpperCase());
+      setCode(value.slice(0, 19).toUpperCase());
     } else {
       const digits = value.replace(/\D/g, '');
       setCode(digits.slice(0, 6));
@@ -127,8 +128,8 @@ export function TwoFAVerificationModal({
               type="text"
               value={code}
               onChange={handleCodeChange}
-              placeholder={useBackupCode ? "XXXXXXXX" : "000000"}
-              maxLength={useBackupCode ? 8 : 6}
+              placeholder={useBackupCode ? "XXXX-XXXX-XXXX-XXXX" : "000000"}
+              maxLength={useBackupCode ? 19 : 6}
               className="text-center text-2xl tracking-widest font-mono"
               autoComplete="off"
               autoFocus
@@ -137,7 +138,7 @@ export function TwoFAVerificationModal({
             />
             <p className="text-xs text-muted-foreground text-center" data-testid="code-hint">
               {useBackupCode 
-                ? "Enter the 8-character backup code" 
+                ? "Enter one of your backup codes" 
                 : "Enter the 6-digit code from your authenticator app"}
             </p>
           </div>

@@ -12,6 +12,7 @@
  */
 import { z } from "zod";
 import type { Business, Worker } from "@shared/schema";
+import { sdpCanAccessAny } from "../../lib/agentScope";
 
 // ─── Control fields ──────────────────────────────────────────────────────────
 
@@ -142,6 +143,10 @@ export async function resolveContractCreateTarget(
     const business = worker.businessId ? await deps.getBusinessById(worker.businessId) : undefined;
     if (!business) {
       return refuse(404, "Worker's business not found");
+    }
+    // An agent creates only for an assigned business.
+    if (!sdpCanAccessAny(caller, business.id)) {
+      return refuse(403, "Access denied: You don't have permission to create contracts for this business");
     }
     return { ok: true, business, worker, createdOnBehalfOfBusinessId: null };
   }

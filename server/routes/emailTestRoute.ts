@@ -1,9 +1,9 @@
-import type { Express } from "express";
+import type { Express, RequestHandler } from "express";
 import { emailService } from "../emailService";
 
-export function registerEmailTestRoutes(app: Express) {
+export function registerEmailTestRoutes(app: Express, ...guards: RequestHandler[]) {
   // Test route for verifying Resend email service
-  app.post('/api/test-email', async (req, res) => {
+  app.post('/api/test-email', ...guards, async (req, res) => {
     try {
       const { to, type = 'welcome' } = req.body;
       
@@ -54,7 +54,7 @@ export function registerEmailTestRoutes(app: Express) {
   });
 
   // Test connection route
-  app.get('/api/test-email-connection', async (req, res) => {
+  app.get('/api/test-email-connection', ...guards, async (req, res) => {
     try {
       const isConnected = await emailService.testConnection();
       res.json({ 

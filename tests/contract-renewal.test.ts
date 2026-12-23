@@ -212,7 +212,7 @@ test("the signature, the document and the host client confirmation are not carri
   await renew(SDP_ADMIN);
   const row = calls.created[0];
   for (const key of [
-    "contractDocument", "emailSentAt", "signedAt", "signingToken", "signatureText", "signedVia",
+    "contractDocument", "emailSentAt", "signedAt", "signingToken", "signingTokenExpiresAt", "signatureText", "signedVia",
     "signedOnBehalfNote", "hostClientConfirmationStatus", "hostClientReference",
   ]) {
     assert.equal(row[key], null, key);

@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { User, Upload, Save, Mail, Phone, MapPin } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { RolesCard } from "@/components/settings/RolesCard";
 import { markPromptedForBusinessProfile } from "@/lib/businessProfilePrompt";
@@ -28,6 +28,7 @@ export default function Settings() {
     postcode: "",
     country: ""
   });
+  const [currentPassword, setCurrentPassword] = useState(""); // asked only when the email changes
   const [isUploadingPicture, setIsUploadingPicture] = useState(false);
 
   usePageHeader("Settings", "Manage your account and profile information");
@@ -71,10 +72,13 @@ export default function Settings() {
     onSuccess: (data: any) => {
       toast({
         title: "Profile Updated",
-        description: "Your profile information has been successfully updated.",
+        description: data?.pendingEmail
+          ? `Open the link we sent to ${data.pendingEmail} to finish changing your email address.`
+          : "Your profile information has been successfully updated.",
       });
       // If the server re-issued the JWT (name changed), swap it in so the
       // navbar and every downstream /api/auth/user read pick up the new name.
+      setCurrentPassword("");
       if (data?.token) {
         localStorage.setItem("authToken", data.token);
         // Same login, new token: don't send a business user back to the
@@ -95,7 +99,7 @@ export default function Settings() {
     onError: (error: any) => {
       toast({
         title: "Update Failed",
-        description: error.message || "Failed to update profile. Please try again.",
+        description: extractApiErrorMessage(error, "Failed to update profile. Please try again."),
         variant: "destructive",
       });
     }
@@ -105,8 +109,10 @@ export default function Settings() {
     setProfileForm(prev => ({ ...prev, [field]: value }));
   };
 
+  const emailChanged = !!user && profileForm.email.trim().toLowerCase() !== ((user as any).email ?? "").toLowerCase();
+
   const handleSaveProfile = () => {
-    updateProfileMutation.mutate(profileForm);
+    updateProfileMutation.mutate(emailChanged ? { ...profileForm, currentPassword } : profileForm);
   };
 
   const handleProfilePictureUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -322,6 +328,22 @@ export default function Settings() {
                 placeholder="Enter your email address"
                 data-testid="input-email"
               />
+              {emailChanged && (
+                <div className="mt-2 space-y-1">
+                  <Label htmlFor="currentPassword">Current Password</Label>
+                  <Input
+                    id="currentPassword"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    data-testid="input-current-password"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Needed to change your email. The new address must also confirm a link.
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

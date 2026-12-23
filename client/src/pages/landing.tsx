@@ -802,7 +802,7 @@ export default function Landing() {
                     size="xl"
                     variant="outline"
                     className="border-2 border-white text-white hover:bg-white/10 font-semibold px-8 py-3 text-lg"
-                    onClick={() => window.location.href = '/api/login'}
+                    onClick={() => window.location.href = '/login'}
                   >
                     Sign In
                   </Button>

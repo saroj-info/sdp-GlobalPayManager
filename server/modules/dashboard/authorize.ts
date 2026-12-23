@@ -6,6 +6,7 @@
 
 import { storage } from "../../storage";
 import { effectiveRole } from "../../jwtAuth";
+import { sdpBusinessIds } from "../../lib/agentScope";
 import type { AuthUser, DashboardScope } from "./types";
 
 export async function resolveDashboardScope(user: AuthUser): Promise<DashboardScope> {
@@ -13,10 +14,8 @@ export async function resolveDashboardScope(user: AuthUser): Promise<DashboardSc
   const role = effectiveRole(user);
 
   if (role === "sdp_internal") {
-    // v1: all sdpRoles see the global view, consistent with the contracts /
-    // timesheets / workforce list modules. Follow-up: thread sdp_agent
-    // accessibleCountries into the repository where-clauses.
-    return { kind: "sdp" };
+    // Admins see the whole platform; an agent only the assigned businesses.
+    return { kind: "sdp", businessIds: sdpBusinessIds(user) };
   }
 
   if (role === "worker") {

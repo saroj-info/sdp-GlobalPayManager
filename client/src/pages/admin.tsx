@@ -1252,9 +1252,12 @@ Use variables from the helper panel on the right to customize your template.`}
             </DialogHeader>
             
             <div className="border rounded-lg overflow-hidden">
-              <div 
-                dangerouslySetInnerHTML={{ __html: previewEmailHtml }}
-                style={{ backgroundColor: '#f9fafb', padding: '20px' }}
+              {/* Sandboxed: template HTML never runs in, or styles, the app's own page. */}
+              <iframe
+                title="Email preview"
+                sandbox=""
+                srcDoc={previewEmailHtml}
+                className="w-full h-[60vh] bg-gray-50"
               />
             </div>
             

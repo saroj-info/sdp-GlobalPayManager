@@ -10,6 +10,8 @@ export interface AuthUser {
   userType: string;
   activeRole?: string;        // Dual-role: the role this session is acting as (defaults to userType)
   availableRoles?: string[];
+  sdpRole?: string | null;
+  accessibleBusinessIds?: string[] | null;
 }
 
 export type SortKey = "name" | "country" | "type" | "business" | "created";
@@ -44,7 +46,8 @@ export interface WorkerListResult {
  * before any user-supplied filter is applied. Returned by `resolveWorkerListScope`.
  */
 export type WorkerListScope =
-  | { kind: "all" }                              // SDP internal — sees every worker
+  | { kind: "all" }                              // SDP super admin / admin — sees every worker
+  | { kind: "businesses"; businessIds: string[] } // SDP agent — workers of assigned businesses only ([] = none)
   | { kind: "own_business"; businessId: string } // business user — sees own employees
   | { kind: "own_business_or_host_client"; businessId: string } // business user — sees own employees + workers placed at them via contracts.customerBusinessId
   | { kind: "self"; workerId: string }           // worker — sees only themselves

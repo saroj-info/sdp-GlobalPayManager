@@ -6,6 +6,13 @@ import bcrypt from "bcrypt";
 import * as OTPAuth from "otpauth";
 import * as twoFactorAuth from "./twoFactorAuth";
 import { storage } from "./storage";
+import { toPublicUser } from "./lib/publicUser";
+import { claimUploadedObject, DOCUMENT_LIMITS, UPLOAD_CODE } from "./uploadClaims";
+import { localObjectPath, sniffContentType, verifyLocalUpload } from "./lib/localUploads";
+import { canManageSdpRole, checkSdpUserUpdate, updateSdpUserSchema } from "./lib/sdpUsers";
+import { hashToken, newToken } from "./lib/tokens";
+import { clientErrorMessage, pgErrorCode } from "./lib/dbError";
+import { resolveInside } from "./lib/safePath";
 import { buildContractSummary } from "@shared/contractSummary";
 import { registerTimesheetApprovalRoutes, issueApprovalToken, loadInvoiceTimesheets, summarizeForApprover } from "./modules/timesheet-approval";
 import { registerWorkforceRoutes, findEmailConflict, describeEmailConflict, normalizeEmail, workerInvitations } from "./modules/workforce";
@@ -98,8 +105,9 @@ function recordLoginAttempt(key: string, success: boolean) {
 }
 // Using Stripe integration for payment processing
 import Stripe from "stripe";
-import { setupAuth, isAuthenticated } from "./replitAuth";
 import { emailService } from "./emailService";
+import { escapeHtml } from "@shared/escapeHtml";
+import { apiRateLimiter } from "./rateLimitMiddleware";
 import { 
   insertBusinessSchema,
   insertWorkerSchema,
@@ -135,18 +143,27 @@ import {
   ObjectStorageService,
   ObjectNotFoundError,
 } from "./objectStorage";
-import { type ContractInstance, type Contract, type Worker, type Country, type RoleTitle, type Business } from "@shared/schema";
+import { invoiceStatusEnum, sdpInvoiceStatusEnum, type ContractInstance, type Contract, type Worker, type Country, type RoleTitle, type Business } from "@shared/schema";
 import { getDerivedContractStatus, getTrackingUnit, normaliseContractStatus } from "@shared/contractHelpers";
 import { checkPayFrequency } from "@shared/payPeriods";
 import { registerEmailTestRoutes } from "./routes/emailTestRoute";
+import { filterBusinessesForSdp, isSdpAdmin, sdpBusinessIds, sdpCanAccessAny } from "./lib/agentScope";
+import {
+  canAccessWorker,
+  contractForViewer,
+  guardContract,
+  guardSdpInvoice,
+  resolveContractViewer,
+  sdpBillableBusinessIds,
+  viewerAllows,
+  withoutClientBilling,
+  withoutClientRate,
+  type ContractAccess,
+} from "./lib/access";
+import { pick, RATE_LINE_FIELDS, stripContractControlFields } from "./lib/fields";
 import { getBusinessInvitationTemplate, getWorkerApprovalRequestTemplate, getEmailBaseUrl } from "./emailService";
 
 // Using test authentication system
-
-// Helper function to generate signing tokens
-function generateSigningToken(): string {
-  return crypto.randomBytes(32).toString('hex');
-}
 
 // Contract enrichment helpers were moved to server/modules/contracts/enrichment.ts.
 // Re-imported here so the legacy `GET /api/contracts` handler below keeps working.
@@ -204,14 +221,22 @@ function rateChanged(before: unknown, after: unknown): boolean {
   return Number.isFinite(a) && Number.isFinite(b) && a !== b;
 }
 
+/** Public contact form: every field is required, short, and safe to use in a mail subject. */
+const contactLine = (max: number) => z.coerce.string().trim().min(1).max(max).regex(/^[^\r\n]*$/);
+const contactFormSchema = z.object({
+  firstName: contactLine(100),
+  lastName: contactLine(100),
+  email: z.string().trim().max(254).email(),
+  phone: contactLine(50),
+  country: contactLine(100),
+  company: contactLine(200),
+  hiringCountry: contactLine(200),
+  subject: contactLine(200),
+  message: z.string().trim().min(1).max(5000),
+  spamProtection: z.coerce.number().int().min(2).max(20),
+});
+
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Setup session middleware FIRST before any routes
-  const { getSession } = await import('./replitAuth');
-  app.use(getSession());
-
-  // Auth middleware
-  await setupAuth(app);
-
   // Initialize countries on startup
   await storage.initializeCountries();
 
@@ -232,10 +257,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     const UPLOAD_ROOT = pathLib.resolve(process.cwd(), 'uploads');
     if (!existsSync(UPLOAD_ROOT)) mkdirSync(UPLOAD_ROOT, { recursive: true });
 
-    const buildLocalPath = (req: any) => {
-      // /api/dev-uploads/<bucket>/<...objectName>
-      const rel = (req.params[0] || '').replace(/\.\.+/g, ''); // prevent ../ escapes
-      return pathLib.join(UPLOAD_ROOT, rel);
+    // Only a URL this server signed for that method opens a file.
+    const signedLocalPath = (req: any, method: 'PUT' | 'GET'): string | null => {
+      const objectPath = localObjectPath(req.originalUrl);
+      if (!objectPath || !verifyLocalUpload(objectPath, method, req.query)) return null;
+      return resolveInside(UPLOAD_ROOT, objectPath);
     };
 
     // PUT — raw body, write to disk. Accept any content type up to 25MB.
@@ -244,7 +270,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       expressLib.raw({ type: '*/*', limit: '25mb' }),
       async (req: any, res) => {
         try {
-          const filePath = buildLocalPath(req);
+          const filePath = signedLocalPath(req, 'PUT');
+          if (!filePath) return res.status(403).json({ message: 'Invalid or expired upload link' });
           await fsp.mkdir(pathLib.dirname(filePath), { recursive: true });
           await fsp.writeFile(filePath, req.body);
           return res.status(200).json({ ok: true });
@@ -258,11 +285,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // GET — stream the file back.
     app.get('/api/dev-uploads/*', async (req: any, res) => {
       try {
-        const filePath = buildLocalPath(req);
+        const filePath = signedLocalPath(req, 'GET');
+        if (!filePath) return res.status(403).json({ message: 'Invalid or expired link' });
         if (!existsSync(filePath)) {
           return res.status(404).json({ message: 'Not found' });
         }
         const stat = statSync(filePath);
+        const handle = await fsp.open(filePath, 'r');
+        const head = Buffer.alloc(16);
+        await handle.read(head, 0, 16, 0).finally(() => handle.close());
+        const type = sniffContentType(head);
+        res.setHeader('Content-Type', type ?? 'application/octet-stream');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        if (!type) res.setHeader('Content-Disposition', 'attachment');
         res.setHeader('Content-Length', String(stat.size));
         createReadStream(filePath).pipe(res);
       } catch (err: any) {
@@ -283,10 +318,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   }
 
   // Register email test routes (for development/testing)
-  registerEmailTestRoutes(app);
+  registerEmailTestRoutes(app, authMiddleware, requireSdpRole('sdp_super_admin'));
 
   // Email configuration diagnostic endpoint
-  app.get('/api/email-config', (req, res) => {
+  app.get('/api/email-config', authMiddleware, requireSdpRole('sdp_super_admin'), (req, res) => {
     const config = (emailService as any).defaultFrom;
     const domain = config ? config.split('@')[1] : 'not configured';
     const isPlatformDomain = domain.includes('platform.');
@@ -300,7 +335,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Email audit endpoint - shows the last email configuration used
-  app.get('/api/email-last-audit', (req, res) => {
+  app.get('/api/email-last-audit', authMiddleware, requireSdpRole('sdp_super_admin'), (req, res) => {
     const lastAudit = (emailService as any).getLastEmailAudit();
     res.json({
       lastEmailSent: lastAudit || null,
@@ -316,7 +351,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.replace('Bearer ', '');
       const { getUserFromToken } = await import('./jwtAuth');
-      const userData = getUserFromToken(token);
+      const userData = await getUserFromToken(token);
       
       if (userData) {
         // `business` for business users, slim `employerBusiness` for workers
@@ -331,30 +366,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     }
 
-    // Fallback to session-based auth (for legacy/Replit OAuth)
-    const sessionUser = req.session?.user;
-    if (sessionUser) {
-      const userData = {
-        id: sessionUser.id,
-        email: sessionUser.email,
-        userType: sessionUser.userType,
-        name: `${sessionUser.firstName} ${sessionUser.lastName}`,
-        firstName: sessionUser.firstName,
-        lastName: sessionUser.lastName,
-        sdpRole: sessionUser.sdpRole,
-        accessibleCountries: sessionUser.accessibleCountries || [],
-        accessibleBusinessIds: sessionUser.accessibleBusinessIds || []
-      };
-
-      const businessContext = await businessesService.resolveAuthBusinessContext(userData);
-
-      return res.json({
-        ...userData,
-        ...businessContext,
-        featureFlags: { aiContractDraftEnabled: isAiEnabled(), aiSearchEnabled: isAiSearchEnabled(), aiCountryIntelEnabled: isAiCountryIntelEnabled(), aiRoleSuggestEnabled: isAiRoleSuggestEnabled(), auAwardsEnabled: isAuAwardsEnabled(), payInterpretationEnabled: isPayInterpretationEnabled() },
-      });
-    }
-    
     return res.status(401).json({ message: 'Unauthorized - No token' });
   });
 
@@ -370,9 +381,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     log2FAEvent,
     getUserTwoFactorAuth,
     is2FAEnabled,
-    generateDeviceFingerprint,
-    isDeviceTrusted,
     trustDevice,
+    trustedDeviceCookieName,
+    TRUSTED_DEVICE_TTL_MS,
     getRecentAuditLogs,
     encrypt,
     decrypt,
@@ -527,13 +538,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // SECURITY FIX: Verify pending session exists and is valid
-      const { getPending2FASession, createAuthToken } = await import('./jwtAuth');
+      const { getPending2FASession, createAuthToken, tokenFieldsFor } = await import('./jwtAuth');
       
-      if (pendingToken) {
-        const pendingSession = getPending2FASession(pendingToken);
-        if (!pendingSession || pendingSession.id !== userId) {
-          return res.status(401).json({ message: 'Invalid or expired session' });
-        }
+      // The password step comes first: no pending token, no code check.
+      const pendingSession = typeof pendingToken === 'string' ? getPending2FASession(pendingToken) : null;
+      if (!pendingSession || pendingSession.id !== userId) {
+        return res.status(401).json({ message: 'Your sign-in session has expired. Please sign in again.' });
+      }
+      const loginUser = await storage.getUser(userId);
+      if (!loginUser || loginUser.isActive === false || loginUser.tokenVersion !== pendingSession.tokenVersion) {
+        return res.status(401).json({ message: 'Your sign-in session has expired. Please sign in again.' });
       }
 
       // Get 2FA record
@@ -584,18 +598,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: 'Invalid verification code' });
       }
 
-      // Trust device if requested
+      // Trust device if requested: a random value in an httpOnly cookie, good for 30 days.
       if (trustThisDevice) {
-        const deviceFingerprint = generateDeviceFingerprint(
-          req.ip || '',
-          req.get('user-agent') || ''
-        );
-
-        await trustDevice({
-          userId,
-          deviceFingerprint,
-          ipAddress: req.ip,
-          userAgent: req.get('user-agent'),
+        const value = await trustDevice({ userId, ipAddress: req.ip, userAgent: req.get('user-agent') });
+        res.cookie(trustedDeviceCookieName(userId), value, {
+          httpOnly: true,
+          sameSite: 'lax',
+          secure: process.env.NODE_ENV === 'production',
+          path: '/api',
+          maxAge: TRUSTED_DEVICE_TTL_MS,
         });
       }
 
@@ -610,39 +621,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Clear rate limit on successful verification to allow immediate re-authentication
       clearRateLimit(req.ip || '', userId);
 
-      // SECURITY FIX: Issue full auth token after successful 2FA verification
-      if (pendingToken) {
-        // Get user data from pending session
-        const pendingSession = getPending2FASession(pendingToken);
-        if (pendingSession) {
-          // No need to delete JWT pending token - it auto-expires
-          
-          // Create full auth token
-          const { token, userData } = createAuthToken({
-            id: pendingSession.id,
-            email: pendingSession.email,
-            userType: pendingSession.userType,
-            name: pendingSession.name,
-            sdpRole: pendingSession.sdpRole,
-            accessibleCountries: pendingSession.accessibleCountries,
-            accessibleBusinessIds: pendingSession.accessibleBusinessIds,
-            activeRole: pendingSession.activeRole || pendingSession.userType,
-            availableRoles: pendingSession.availableRoles,
-          });
-
-          return res.json({
-            message: '2FA verification successful - authenticated',
-            verified: true,
-            token,
-            user: userData,
-          });
-        }
-      }
-
-      // Fallback for legacy flow (no pending token)
+      const { token, userData } = createAuthToken(tokenFieldsFor(loginUser));
       res.json({
-        message: '2FA verification successful',
+        message: '2FA verification successful - authenticated',
         verified: true,
+        token,
+        user: userData,
       });
     } catch (error: any) {
       console.error('Error verifying 2FA login:', error);
@@ -760,29 +744,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Check if device is trusted
-  app.post('/api/2fa/check-trusted-device', async (req, res) => {
-    try {
-      const { userId } = req.body;
-
-      if (!userId) {
-        return res.status(400).json({ message: 'User ID is required' });
-      }
-
-      const deviceFingerprint = generateDeviceFingerprint(
-        req.ip || '',
-        req.get('user-agent') || ''
-      );
-
-      const trusted = await isDeviceTrusted(userId, deviceFingerprint);
-
-      res.json({ trusted });
-    } catch (error: any) {
-      console.error('Error checking trusted device:', error);
-      res.status(500).json({ message: 'Failed to check trusted device' });
-    }
-  });
-
   // Email Template Management Routes (SDP Super Admin Only)
   // =====================================================
   
@@ -856,7 +817,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create new email template
-  app.post('/api/admin/email-templates', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req, res) => {
+  app.post('/api/admin/email-templates', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req, res) => {
     try {
       const user = req.user;
       if (!user?.id) {
@@ -877,7 +838,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update email template
-  app.put('/api/admin/email-templates/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req, res) => {
+  app.put('/api/admin/email-templates/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req, res) => {
     try {
       const template = await storage.updateEmailTemplate(req.params.id, req.body);
       res.json(template);
@@ -888,7 +849,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Publish email template
-  app.post('/api/admin/email-templates/:id/publish', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req, res) => {
+  app.post('/api/admin/email-templates/:id/publish', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req, res) => {
     try {
       const user = req.user;
       if (!user?.id) {
@@ -915,7 +876,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create template version (for history tracking)
-  app.post('/api/admin/email-templates/:id/versions', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req, res) => {
+  app.post('/api/admin/email-templates/:id/versions', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req, res) => {
     try {
       const user = req.user;
       if (!user?.id) {
@@ -948,9 +909,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update email settings
-  app.put('/api/admin/email-settings', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req, res) => {
+  app.put('/api/admin/email-settings', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req, res) => {
     try {
-      const settings = await storage.updateEmailSettings(req.body);
+      const settings = await storage.updateEmailSettings(pick(req.body, ['defaultFromDisplayName', 'defaultFromLocalPart', 'replyToLocalPart', 'bounceHandling']));
       res.json(settings);
     } catch (error: any) {
       console.error('Error updating email settings:', error);
@@ -981,7 +942,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Send test email using template
-  app.post('/api/admin/email-templates/:key/test-send', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req, res) => {
+  app.post('/api/admin/email-templates/:key/test-send', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req, res) => {
     try {
       const { to, variables = {}, locale = 'en', scopeType = 'global', scopeId } = req.body;
       
@@ -1136,7 +1097,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
           console.error('Failed to send verification email after invite signup:', emailError);
         }
 
-        req.session.user = user;
         return res.json({
           message: "Account created successfully",
           user: { id: user.id, email: user.email, firstName: user.firstName, lastName: user.lastName, userType: user.userType },
@@ -1216,7 +1176,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (dbError: any) {
         console.error("Database error during signup:", dbError);
         try {
-          if (user) await storage.upsertUser({ ...user, isActive: false });
+          if (user) await storage.updateUserAndEndSessions(user.id, { isActive: false });
         } catch (cleanupError: any) {
           console.error("Error during signup cleanup:", cleanupError);
         }
@@ -1236,8 +1196,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } catch (emailError: any) {
         console.error('Failed to send welcome or verification email:', emailError);
       }
-
-      req.session.user = user;
 
       res.json({
         message: "Account created successfully",
@@ -1261,31 +1219,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Confirms a login email change from the link sent to the new address.
+  app.get('/api/confirm-email-change/:token', async (req: any, res) => {
+    const login = `${getEmailBaseUrl()}/login`;
+    try {
+      const user = await storage.getUserByPendingEmailToken(hashToken(String(req.params.token)));
+      if (!user?.pendingEmail || !user.pendingEmailExpiresAt || user.pendingEmailExpiresAt < new Date()) {
+        return res.redirect(`${login}?verification_error=invalid`);
+      }
+      const taken = await storage.getUserByEmail(user.pendingEmail);
+      if (taken && taken.id !== user.id) return res.redirect(`${login}?verification_error=invalid`);
+      await storage.updateUserAndEndSessions(user.id, {
+        email: user.pendingEmail,
+        emailVerified: true,
+        pendingEmail: null,
+        pendingEmailTokenHash: null,
+        pendingEmailExpiresAt: null,
+      });
+      return res.redirect(`${login}?verified=true`);
+    } catch (error: any) {
+      console.error('Email change confirmation error:', error?.message || error);
+      return res.redirect(`${login}?verification_error=error`);
+    }
+  });
+
   // Email verification endpoint
   app.get('/api/verify-email/:token', async (req: any, res) => {
     const frontendUrl = getEmailBaseUrl();
-
-    // Whatever the outcome, the user MUST land at /login as a fresh visitor.
-    // A leftover session from signup (or any earlier login in this browser)
-    // makes the login page's "if (isAuthenticated) redirect to /dashboard"
-    // guard punt them past the success message — and then the dashboard 401s
-    // because there's no JWT in localStorage. Wipe the session before the
-    // redirect so the user authenticates cleanly.
-    const clearSessionThenRedirect = (target: string) => {
-      try {
-        if (req.session) {
-          req.session.destroy(() => res.redirect(target));
-          return;
-        }
-      } catch {}
-      res.redirect(target);
-    };
 
     try {
       const { token } = req.params;
 
       if (!token) {
-        return clearSessionThenRedirect(`${frontendUrl}/login?verification_error=invalid`);
+        return res.redirect(`${frontendUrl}/login?verification_error=invalid`);
       }
 
       const providedTokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -1293,21 +1259,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUserByEmailVerificationToken(providedTokenHash);
 
       if (!user) {
-        return clearSessionThenRedirect(`${frontendUrl}/login?verification_error=invalid`);
+        return res.redirect(`${frontendUrl}/login?verification_error=invalid`);
       }
 
       if (user.emailVerificationExpiresAt && new Date() > user.emailVerificationExpiresAt) {
-        return clearSessionThenRedirect(`${frontendUrl}/login?verification_error=expired&email=${encodeURIComponent(user.email || '')}`);
+        return res.redirect(`${frontendUrl}/login?verification_error=expired&email=${encodeURIComponent(user.email || '')}`);
       }
 
       if (user.emailVerified) {
-        return clearSessionThenRedirect(`${frontendUrl}/login?verified=already`);
+        return res.redirect(`${frontendUrl}/login?verified=already`);
       }
 
-      await storage.upsertUser({
-        ...user,
-        emailVerified: true,
-      });
+      await storage.updateSdpUser(user.id, { emailVerified: true });
 
       // Send the "Welcome to SDP Global Pay" email AFTER verification for business users.
       // (Contractors get their welcome email at signup; business users get it here
@@ -1325,10 +1288,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      return clearSessionThenRedirect(`${frontendUrl}/login?verified=true`);
+      return res.redirect(`${frontendUrl}/login?verified=true`);
     } catch (error: any) {
       console.error("Email verification error:", error);
-      return clearSessionThenRedirect(`${frontendUrl}/login?verification_error=error`);
+      return res.redirect(`${frontendUrl}/login?verification_error=error`);
     }
   });
 
@@ -1417,7 +1380,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Check rate limiting for this identifier and IP
       const clientIP = req.ip || req.connection.remoteAddress || 'unknown';
-      const identifierKey = `identifier:${identifier}`;
+      // Per account and address, so one caller cannot lock somebody else out.
+      const identifierKey = `identifier:${identifier.trim().toLowerCase()}|${clientIP}`;
       const ipKey = `ip:${clientIP}`;
       
       const identifierRateLimit = isLoginRateLimited(identifierKey);
@@ -1459,7 +1423,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (user.id === 'test-user-sdpultimateadmin' || user.id === 'sdpultimateadmin') {
         const superAdminPassword = process.env.SUPER_ADMIN_PASSWORD;
         if (superAdminPassword) {
-          isPasswordValid = password === superAdminPassword;
+          // Equal-length digests, compared in constant time.
+          const digest = (v: string) => crypto.createHash('sha256').update(v).digest();
+          isPasswordValid = crypto.timingSafeEqual(digest(password), digest(superAdminPassword));
         } else {
           // Fall back to database hash if secret not set
           isPasswordValid = user.passwordHash ? await bcrypt.compare(password, user.passwordHash) : false;
@@ -1481,6 +1447,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: "Invalid email or password" });
       }
 
+      // Deactivated accounts get the same answer as a wrong password.
+      if (user.isActive === false) {
+        recordLoginAttempt(identifierKey, false);
+        recordLoginAttempt(ipKey, false);
+        return res.status(401).json({ message: "Invalid email or password" });
+      }
+
       // Record successful attempt (clears rate limiting)
       recordLoginAttempt(identifierKey, true);
       recordLoginAttempt(ipKey, true);
@@ -1495,38 +1468,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Check if user has 2FA enabled (especially for SDP users who must have 2FA)
-      const { getUserTwoFactorAuth, generateDeviceFingerprint, isDeviceTrusted } = await import('./twoFactorAuth');
+      const { getUserTwoFactorAuth, isDeviceTrusted, trustedDeviceCookieName } = await import('./twoFactorAuth');
       const twoFactorAuth = await getUserTwoFactorAuth(user.id);
 
       if (twoFactorAuth && twoFactorAuth.isEnabled) {
-        // Skip the 2FA prompt entirely when the caller is on a previously
-        // trusted device. `trusted_devices` rows are written during
-        // /api/2fa/verify-login when "Trust this device" is checked; before
-        // this check they were stored but never honoured, so users were
-        // re-prompted for a code on every login.
-        const fingerprint = generateDeviceFingerprint(
-          req.ip || '',
-          req.get('user-agent') || ''
-        );
-        console.log(`2FA check for user ${user.id} - Generated fingerprint: ${fingerprint}`);
-        const trusted = await isDeviceTrusted(user.id, fingerprint);
-        console.log(`2FA check for user ${user.id} - Device trusted: ${trusted}`);
+        // Skip the prompt on a browser the user chose to trust (cookie set by verify-login).
+        const trusted = await isDeviceTrusted(user.id, req.cookies?.[trustedDeviceCookieName(user.id)]);
 
         if (!trusted) {
           // User has 2FA enabled and this device is NOT trusted — create pending
           // session and require 2FA verification.
-          const { createPending2FASession, computeAvailableRoles } = await import('./jwtAuth');
-          const pendingToken = createPending2FASession({
-            id: user.id,
-            email: user.email ?? '',
-            userType: user.userType ?? '',
-            name: `${user.firstName} ${user.lastName}`,
-            sdpRole: user.sdpRole,
-            accessibleCountries: user.accessibleCountries ?? undefined,
-            accessibleBusinessIds: user.accessibleBusinessIds ?? undefined,
-            activeRole: user.userType ?? undefined,
-            availableRoles: computeAvailableRoles(user),
-          });
+          const { createPending2FASession, tokenFieldsFor } = await import('./jwtAuth');
+          const pendingToken = createPending2FASession(tokenFieldsFor(user));
 
           return res.json({
             message: "2FA verification required",
@@ -1539,18 +1492,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // No 2FA - create auth token (JWT-based)
-      const { createAuthToken, computeAvailableRoles } = await import('./jwtAuth');
-      const { token, userData } = createAuthToken({
-        id: user.id,
-        email: user.email ?? '',
-        userType: user.userType ?? '',
-        name: `${user.firstName} ${user.lastName}`,
-        sdpRole: user.sdpRole,
-        accessibleCountries: user.accessibleCountries ?? undefined,
-        accessibleBusinessIds: user.accessibleBusinessIds ?? undefined,
-        activeRole: user.userType ?? undefined,
-        availableRoles: computeAvailableRoles(user),
-      });
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
+      const { token, userData } = createAuthToken(tokenFieldsFor(user, undefined));
 
       // Return user info with token
       res.json({
@@ -1578,20 +1521,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Logout endpoint
-  app.post('/api/logout', async (req: any, res) => {
-    try {
-      req.session.destroy((err: any) => {
-        if (err) {
-          console.error("Logout error:", err);
-          return res.status(500).json({ message: "Unable to logout. Please try again." });
-        }
-        res.clearCookie('connect.sid'); // Clear session cookie
-        res.json({ message: "Logout successful" });
-      });
-    } catch (error: any) {
-      console.error("Logout error:", error);
-      res.status(500).json({ message: "Unable to logout. Please try again." });
-    }
+  // The client drops its token; there is nothing to end here. (A trusted browser stays trusted.)
+  app.post('/api/logout', (_req, res) => {
+    res.json({ message: "Logout successful" });
   });
 
   // ==========================================================================
@@ -1619,7 +1551,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: 'SDP users cannot switch roles' });
       }
 
-      const { createAuthToken, computeAvailableRoles } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
       const available = computeAvailableRoles(dbUser);
       if (!available.includes(role)) {
         return res.status(403).json({ message: 'Requested role is not available for this account' });
@@ -1643,17 +1575,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      const { token } = createAuthToken({
-        id: dbUser.id,
-        email: dbUser.email ?? '',
-        userType: dbUser.userType ?? '',
-        name: `${dbUser.firstName} ${dbUser.lastName}`,
-        sdpRole: dbUser.sdpRole,
-        accessibleCountries: dbUser.accessibleCountries ?? undefined,
-        accessibleBusinessIds: dbUser.accessibleBusinessIds ?? undefined,
-        activeRole: role,
-        availableRoles: available,
-      });
+      const { token } = createAuthToken(tokenFieldsFor(dbUser, role));
 
       return res.json({ message: 'Role switched', token, activeRole: role, availableRoles: available });
     } catch (error: any) {
@@ -1712,22 +1634,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         countryId: countryId,
       });
 
-      const updatedUser = await storage.upsertUser({ ...dbUser, addedRole: 'business_user' as any });
+      const updatedUser = await storage.updateSdpUser(dbUser.id, { addedRole: 'business_user' });
 
       // Re-issue the token defaulting the active view to the NEW role.
-      const { createAuthToken, computeAvailableRoles } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
       const available = computeAvailableRoles(updatedUser);
-      const { token } = createAuthToken({
-        id: updatedUser.id,
-        email: updatedUser.email ?? '',
-        userType: updatedUser.userType ?? '',
-        name: `${updatedUser.firstName} ${updatedUser.lastName}`,
-        sdpRole: updatedUser.sdpRole,
-        accessibleCountries: updatedUser.accessibleCountries ?? undefined,
-        accessibleBusinessIds: updatedUser.accessibleBusinessIds ?? undefined,
-        activeRole: 'business_user',
-        availableRoles: available,
-      });
+      const { token } = createAuthToken(tokenFieldsFor(updatedUser!, 'business_user'));
 
       return res.json({ message: 'Business created', token, activeRole: 'business_user', availableRoles: available });
     } catch (error: any) {
@@ -1797,21 +1709,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         } as any);
       }
 
-      const updatedUser = await storage.upsertUser({ ...dbUser, addedRole: 'worker' as any });
+      const updatedUser = await storage.updateSdpUser(dbUser.id, { addedRole: 'worker' });
 
-      const { createAuthToken, computeAvailableRoles } = await import('./jwtAuth');
+      const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
       const available = computeAvailableRoles(updatedUser);
-      const { token } = createAuthToken({
-        id: updatedUser.id,
-        email: updatedUser.email ?? '',
-        userType: updatedUser.userType ?? '',
-        name: `${updatedUser.firstName} ${updatedUser.lastName}`,
-        sdpRole: updatedUser.sdpRole,
-        accessibleCountries: updatedUser.accessibleCountries ?? undefined,
-        accessibleBusinessIds: updatedUser.accessibleBusinessIds ?? undefined,
-        activeRole: 'worker',
-        availableRoles: available,
-      });
+      const { token } = createAuthToken(tokenFieldsFor(updatedUser!, 'worker'));
 
       return res.json({ message: 'Worker profile created', token, activeRole: 'worker', availableRoles: available });
     } catch (error: any) {
@@ -1859,10 +1761,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
       
       // Save token to database
-      await storage.createPasswordResetToken(user.id, resetToken, expiresAt);
+      await storage.createPasswordResetToken(user.id, hashToken(resetToken), expiresAt);
 
       // Send password reset email
-      const frontendUrl = process.env.FRONTEND_URL || 'https://sdpglobalpay.com';
+      const frontendUrl = getEmailBaseUrl();
       const resetLink = `${frontendUrl}/reset-password/${resetToken}`;
       
       try {
@@ -1906,7 +1808,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const passwordHash = await bcrypt.hash(password, 10);
 
       // Reset password (this also validates token and expiry)
-      const success = await storage.resetPassword(token, passwordHash);
+      const success = await storage.resetPassword(hashToken(token), passwordHash);
 
       if (!success) {
         return res.status(400).json({ 
@@ -1948,8 +1850,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(401).json({ message: 'Current password is incorrect' });
       }
       const newHash = await bcrypt.hash(newPassword, 10);
-      await storage.updatePasswordHash(userId, newHash);
-      res.json({ message: 'Password updated successfully' });
+      // Ends every session, so this one gets a new token.
+      const updated = await storage.updatePasswordHash(userId, newHash);
+      const { createAuthToken, tokenFieldsFor } = await import('./jwtAuth');
+      const { token } = createAuthToken(tokenFieldsFor(updated, req.user.activeRole));
+      res.json({ message: 'Password updated successfully', token });
     } catch (error: any) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: error.errors[0]?.message || 'Invalid input' });
@@ -2027,6 +1932,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         firstName: z.string().optional(),
         lastName: z.string().optional(),
         email: z.string().email().optional(),
+        currentPassword: z.string().optional(), // only when the email changes
         profileImageUrl: z.string().optional(),
         phoneNumber: z.string().optional(),
         jobTitle: z.string().optional(),
@@ -2040,62 +1946,61 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const data = profileSchema.parse(req.body);
 
-      // Handle profile image URL normalization and ACL setting
-      let normalizedProfileImageUrl = data.profileImageUrl;
-      
-      if (data.profileImageUrl && data.profileImageUrl.trim() !== '') {
-        console.log("Processing profile image URL:", data.profileImageUrl);
-        const objectStorageService = new ObjectStorageService();
-        
-        // First normalize the path to see if it's a valid object storage URL
-        try {
-          const normalizedPath = objectStorageService.normalizeObjectEntityPath(data.profileImageUrl);
-          console.log("Normalized path:", normalizedPath);
-          
-          // Only process if it's a valid object storage path (starts with /objects/)
-          if (normalizedPath.startsWith("/objects/")) {
-            try {
-              // Try to set ACL policy to make it public
-              normalizedProfileImageUrl = await objectStorageService.trySetObjectEntityAclPolicy(
-                data.profileImageUrl,
-                {
-                  owner: user.id,
-                  visibility: "public", // Profile pictures should be publicly accessible
-                }
-              );
-              console.log("ACL policy set successfully, final normalized URL:", normalizedProfileImageUrl);
-            } catch (aclError: any) {
-              console.log("File doesn't exist yet or ACL setting failed:", aclError.message);
-              // File doesn't exist yet, but we can still store the normalized path
-              // The ACL will be set when the file is actually uploaded or accessed
-              normalizedProfileImageUrl = normalizedPath;
-              console.log("Using normalized path without ACL:", normalizedProfileImageUrl);
-            }
-          } else {
-            // External URL or invalid format - keep as is
-            console.log("Not an object storage URL, keeping as is:", data.profileImageUrl);
-            normalizedProfileImageUrl = data.profileImageUrl;
+      // A new picture must be one this user uploaded through /api/profile/upload-url.
+      const { profileImageUrl: requestedImage, email: requestedEmail, currentPassword, ...profileFields } = data;
+
+      // The login email changes only after the password is checked here and the new address
+      // confirms the link (GET /api/confirm-email-change/:token).
+      let pendingEmail: string | undefined;
+      if (requestedEmail !== undefined) {
+        const account = await storage.getUser(user.id);
+        const nextEmail = normalizeEmail(requestedEmail);
+        if (account && nextEmail && nextEmail !== normalizeEmail(account.email)) {
+          const passwordOk = !!account.passwordHash && !!currentPassword && await bcrypt.compare(currentPassword, account.passwordHash);
+          if (!passwordOk) {
+            return res.status(403).json({ message: "Enter your current password to change your email address.", code: "PASSWORD_REQUIRED" });
           }
-        } catch (objectError: any) {
-          console.error("Error processing profile image:", objectError);
-          // If it's not a valid object storage URL, keep as is (might be external URL)
-          normalizedProfileImageUrl = data.profileImageUrl;
+          const conflict = await findEmailConflict(nextEmail, { excludeUserId: user.id, excludeWorkerId: (await storage.getWorkerByUserId(user.id))?.id });
+          if (conflict) {
+            return res.status(409).json({ message: "This email address cannot be used.", code: "EMAIL_IN_USE" });
+          }
+          const emailToken = newToken();
+          await storage.updateSdpUser(user.id, {
+            pendingEmail: nextEmail,
+            pendingEmailTokenHash: hashToken(emailToken),
+            pendingEmailExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+          });
+          if (!(await emailService.sendEmailChangeConfirmation(nextEmail, account.firstName ?? '', emailToken))) {
+            return res.status(502).json({ message: "Could not send the confirmation email. Your email address was not changed.", code: "EMAIL_SEND_FAILED" });
+          }
+          pendingEmail = nextEmail;
+        }
+      }
+      let imageUpdate: { profileImageUrl?: string | null } = {};
+      if (requestedImage !== undefined) {
+        const current = await storage.getUser(user.id);
+        if (requestedImage.trim() === '') {
+          imageUpdate = { profileImageUrl: null };
+        } else if (requestedImage !== current?.profileImageUrl) {
+          const claimed = await claimUploadedObject(user.id, requestedImage, {
+            contentTypes: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
+            maxBytes: 5 * 1024 * 1024,
+            typeMessage: "Upload a PNG, JPEG, WebP or GIF image.",
+            sizeMessage: "The picture must be 5 MB or smaller.",
+            visibility: 'public',
+          });
+          if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+          imageUpdate = { profileImageUrl: claimed.data.objectPath };
         }
       }
 
       // Update user information
       const updatedUser = await storage.upsertUser({
         id: user.id,
-        ...data,
-        profileImageUrl: normalizedProfileImageUrl, // Use the normalized URL
-        userType: user.primaryRole ?? user.userType, // Preserve PRIMARY userType (req.user.userType is the overloaded active role)
-        isActive: user.isActive // Preserve status
+        ...profileFields,
+        ...imageUpdate,
       });
 
-      // Update session with new profile data
-      if (req.session.user && updatedUser) {
-        req.session.user = { ...req.session.user, ...updatedUser };
-      }
 
       // If the user's display name changed, propagate it to two other places
       // that hold a snapshot of it:
@@ -2108,7 +2013,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const newName = `${updatedUser?.firstName ?? ''} ${updatedUser?.lastName ?? ''}`.trim();
       const nameChanged = !!updatedUser && jwtName !== newName;
 
-      let newToken: string | undefined;
+      let reissuedToken: string | undefined;
       if (nameChanged) {
         await drizzleDb
           .update(workersTable)
@@ -2119,26 +2024,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
           })
           .where(drizzleEq(workersTable.userId, user.id));
 
-        const { createAuthToken, computeAvailableRoles } = await import('./jwtAuth');
+        const { createAuthToken, computeAvailableRoles, tokenFieldsFor } = await import('./jwtAuth');
         const availableRoles = computeAvailableRoles(updatedUser as any);
-        const { token } = createAuthToken({
-          id: updatedUser!.id,
-          email: updatedUser!.email ?? '',
-          userType: updatedUser!.userType ?? '',
-          name: newName,
-          sdpRole: updatedUser!.sdpRole,
-          accessibleCountries: updatedUser!.accessibleCountries ?? undefined,
-          accessibleBusinessIds: updatedUser!.accessibleBusinessIds ?? undefined,
-          activeRole: (user as any).activeRole ?? updatedUser!.userType ?? undefined,
-          availableRoles,
-        });
-        newToken = token;
+        const { token } = createAuthToken(tokenFieldsFor(updatedUser!, (user as any).activeRole ?? updatedUser!.userType ?? undefined));
+        reissuedToken = token;
       }
 
       res.json({
-        message: "Profile updated successfully",
-        user: updatedUser,
-        ...(newToken ? { token: newToken } : {}),
+        message: pendingEmail ? `Profile updated. Confirm the link sent to ${pendingEmail} to change your email address.` : "Profile updated successfully",
+        ...(pendingEmail ? { pendingEmail } : {}),
+        user: updatedUser ? toPublicUser(updatedUser) : updatedUser,
+        ...(reissuedToken ? { token: reissuedToken } : {}),
       });
     } catch (error: any) {
       console.error("Error updating profile:", error);
@@ -2180,18 +2076,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Permanently delete profile picture by setting profileImageUrl to null
       const updatedUser = await storage.upsertUser({
-        ...user,
+        id: user.id,
         profileImageUrl: null,
       });
 
       // Update session
-      if (req.session.user) {
-        req.session.user.profileImageUrl = null;
-      }
 
       res.json({ 
         message: "Profile picture deleted permanently",
-        user: updatedUser
+        user: toPublicUser(updatedUser)
       });
     } catch (error: any) {
       console.error("Error deleting profile picture:", error);
@@ -2221,7 +2114,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Extract base64 data and mime type
-      const matches = imageData.match(/^data:image\/([a-zA-Z]*);base64,(.+)$/);
+      const matches = imageData.match(/^data:image\/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)$/);
       if (!matches || matches.length !== 3) {
         return res.status(400).json({ message: "Invalid base64 image format" });
       }
@@ -2239,19 +2132,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Safely update only the profileImageUrl field by preserving all existing data
       const updatedUser = await storage.upsertUser({
-        ...user, // Preserve ALL existing user data
-        profileImageUrl: imageData, // Only update the profile image
+        id: user.id,
+        profileImageUrl: imageData,
       });
 
-      // Update session with new profile picture
-      if (req.session.user) {
-        req.session.user.profileImageUrl = imageData;
-      }
 
       res.json({ 
         message: "Profile picture uploaded successfully",
         imageUrl: imageData,
-        user: updatedUser
+        user: toPublicUser(updatedUser)
       });
     } catch (error: any) {
       console.error("Error uploading profile picture:", error);
@@ -2267,7 +2156,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   const SDP_INVITE_TTL_MS = 48 * 60 * 60 * 1000;
 
   // Invite new SDP user
-  app.post('/api/sdp-users/invite', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-users/invite', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const userId = req.user?.id;
       const userSdpRole = req.user?.sdpRole;
@@ -2275,7 +2164,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const data = insertSdpUserInviteSchema.parse(req.body);
       
       // Admin users can only invite agents, not other admins or super admins
-      if (userSdpRole === 'sdp_admin' && data.sdpRole !== 'sdp_agent') {
+      if (!canManageSdpRole(userSdpRole, data.sdpRole)) {
         return res.status(403).json({ message: "Admin users can only invite agents" });
       }
       
@@ -2319,7 +2208,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ 
         message: "Invitation sent successfully",
         inviteId: invite.id,
-        inviteLink: `${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/invite/${token}`
+        inviteLink: `${getEmailBaseUrl()}/invite/${token}`
       });
     } catch (error: any) {
       console.error("Error creating SDP user invitation:", error);
@@ -2330,7 +2219,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           : "Validation failed";
         return res.status(400).json({ message });
       }
-      res.status(400).json({ message: error.message || "Failed to create invitation" });
+      res.status(400).json({ message: clientErrorMessage(error, "Failed to create invitation") });
     }
   });
 
@@ -2412,50 +2301,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Invalid verification code. Please check your authenticator app and try again." });
       }
       
+      // An invite never touches an account that already exists (it would hand the
+      // link holder that account's 2FA).
+      if (await storage.getUserByEmail(invite.email)) {
+        return res.status(409).json({ message: "An account with this email already exists. Ask an SDP admin to update it.", code: "ACCOUNT_EXISTS" });
+      }
+
       // Hash the password
       const passwordHash = await bcrypt.hash(password, 10);
       
       // Encrypt the TOTP secret
       const encryptedTotpSecret = twoFactorAuth.encrypt(totpSecret);
       
-      // Generate backup codes (10 codes)
-      const backupCodes = Array.from({ length: 10 }, () => 
-        crypto.randomBytes(4).toString('hex').toUpperCase()
-      );
-      const hashedBackupCodes = await Promise.all(
-        backupCodes.map(code => bcrypt.hash(code, 10))
-      );
-      const encryptedBackupCodes = hashedBackupCodes.map(hash => twoFactorAuth.encrypt(hash));
+      const backupCodes = twoFactorAuth.generateBackupCodes(10);
+      const hashedBackupCodes = await twoFactorAuth.hashBackupCodes(backupCodes);
       
-      // Try to create the user - if it already exists (from a previous partial attempt), use it
-      let user;
-      try {
-        user = await storage.createUser({
-          email: invite.email,
-          firstName: invite.firstName,
-          lastName: invite.lastName,
-          phoneNumber: invite.phoneNumber,
-          userType: 'sdp_internal',
-          sdpRole: invite.sdpRole,
-          accessibleCountries: invite.accessibleCountries,
-          accessibleBusinessIds: invite.accessibleBusinessIds,
-          passwordHash,
-          emailVerified: true, // SDP users are pre-verified via invitation
-          isActive: true
-        });
-      } catch (createError: any) {
-        // If user already exists (duplicate key), fetch and use the existing user
-        if (createError.message?.includes('duplicate') || createError.code === '23505') {
-          const existingUser = await storage.getUserByEmail(invite.email);
-          if (!existingUser) {
-            throw new Error("User creation failed with duplicate error, but user not found");
-          }
-          user = existingUser;
-          console.log(`User ${invite.email} already exists, continuing with existing user`);
-        } else {
-          throw createError;
-        }
-      }
+      const user = await storage.createUser({
+        email: invite.email,
+        firstName: invite.firstName,
+        lastName: invite.lastName,
+        phoneNumber: invite.phoneNumber,
+        userType: 'sdp_internal',
+        sdpRole: invite.sdpRole,
+        accessibleCountries: invite.accessibleCountries,
+        accessibleBusinessIds: invite.accessibleBusinessIds,
+        passwordHash,
+        emailVerified: true, // SDP users are pre-verified via invitation
+        isActive: true
+      });
       
       // Enable 2FA for the user
       // First create the 2FA record with the TOTP secret
@@ -2467,7 +2340,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
       // Then enable 2FA and add backup codes
-      await storage.enableUserTwoFactorAuth(user.id, encryptedBackupCodes);
+      await storage.enableUserTwoFactorAuth(user.id, hashedBackupCodes);
       
       // Mark invitation as accepted
       await storage.updateSdpUserInvite(invite.id, { acceptedAt: new Date() });
@@ -2490,10 +2363,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error("Error accepting invitation:", error);
-      res.status(400).json({ 
-        message: error.message || "Failed to create account",
-        details: process.env.NODE_ENV === 'development' ? error.stack : undefined
-      });
+      res.status(400).json({ message: "Failed to create account" });
     }
   });
 
@@ -2509,7 +2379,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ? users.filter(user => user.sdpRole === 'sdp_agent' || user.id === req.user.id)
         : users;
       
-      res.json(filteredUsers);
+      res.json(filteredUsers.map(toPublicUser));
     } catch (error: any) {
       console.error("Error fetching SDP users:", error);
       res.status(500).json({ message: "Failed to fetch users" });
@@ -2528,7 +2398,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ? invites.filter(invite => invite.sdpRole === 'sdp_agent')
         : invites;
       
-      res.json(filteredInvites);
+      // The token is the invitation itself: it only ever goes out by email.
+      res.json(filteredInvites.map(({ token: _token, ...invite }: any) => invite));
     } catch (error: any) {
       console.error("Error fetching pending SDP user invitations:", error);
       res.status(500).json({ message: "Failed to fetch pending invitations" });
@@ -2536,7 +2407,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Resend invitation email
-  app.post('/api/sdp-users/invites/:id/resend', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-users/invites/:id/resend', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       const userSdpRole = req.user?.sdpRole;
@@ -2547,7 +2418,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Admin users can only resend agent invitations
-      if (userSdpRole === 'sdp_admin' && invite.sdpRole !== 'sdp_agent') {
+      if (!canManageSdpRole(userSdpRole, invite.sdpRole)) {
         return res.status(403).json({ message: "Cannot resend this invitation" });
       }
       
@@ -2582,30 +2453,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update SDP user
-  app.patch('/api/sdp-users/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.patch('/api/sdp-users/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
-      const userId = req.user?.id;
-      const userSdpRole = req.user?.sdpRole;
-      const updates = req.body;
-      
+      const parsed = updateSdpUserSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Only the name, role, access and status of a user can be changed here." });
+      }
+      const updates = parsed.data;
+
       const targetUser = await storage.getSdpUserById(id);
       if (!targetUser) {
         return res.status(404).json({ message: "User not found" });
       }
       
-      // Admin users can only update agents, not other admins or super admins
-      if (userSdpRole === 'sdp_admin' && targetUser.sdpRole !== 'sdp_agent') {
-        return res.status(403).json({ message: "Cannot update this user" });
-      }
-      
-      // Don't allow users to update their own role
-      if (targetUser.id === userId && updates.sdpRole) {
-        return res.status(403).json({ message: "Cannot update your own role" });
-      }
-      
-      const updatedUser = await storage.updateSdpUser(id, updates);
-      res.json(updatedUser);
+      const refusal = checkSdpUserUpdate(req.user, targetUser, updates);
+      if (refusal) return res.status(403).json({ message: refusal });
+
+      // A role, scope or status change ends the person's sessions; a rename does not.
+      const { firstName: _first, lastName: _last, ...accessUpdates } = updates;
+      void _first; void _last;
+      const updatedUser = Object.keys(accessUpdates).length > 0
+        ? await storage.updateUserAndEndSessions(id, updates)
+        : await storage.updateSdpUser(id, updates);
+      res.json(toPublicUser(updatedUser));
     } catch (error: any) {
       console.error("Error updating SDP user:", error);
       res.status(400).json({ message: "Failed to update user" });
@@ -2619,7 +2490,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const users = await storage.getBusinessUsersByCountry(country);
       
-      res.json(users);
+      // Agents: owners and team members of assigned businesses, and workers of those businesses.
+      res.json(users.filter((u: any) => sdpCanAccessAny(req.user, u.business?.id, u.business?.parentBusinessId, ...(u.userType === 'business_user' ? u.accessibleBusinessIds ?? [] : []))));
     } catch (error: any) {
       console.error('Error fetching business users:', error);
       res.status(500).json({ message: "Failed to fetch business users" });
@@ -2632,7 +2504,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Optional ?country=<countryId> narrows the result server-side so the
       // client receives only users associated with that country.
       const countryId = req.query.country ? String(req.query.country) : undefined;
-      const businessUsersByCountry = await storage.getBusinessUsersOverview(countryId);
+      const businessUsersByCountry = await storage.getBusinessUsersOverview(countryId, sdpBusinessIds(req.user));
       res.json(businessUsersByCountry);
     } catch (error: any) {
       console.error('Error fetching business users overview:', error);
@@ -2655,7 +2527,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create new country (Super Admin and Admin only)
-  app.post('/api/admin/countries', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/admin/countries', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { entities, ...countryData } = req.body;
       const data = insertCountrySchema.parse(countryData);
@@ -2796,7 +2668,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update existing country (Super Admin and Admin only)
-  app.put('/api/admin/countries/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/admin/countries/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       
@@ -2833,7 +2705,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Soft delete country (Super Admin and Admin only)
-  app.delete('/api/admin/countries/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/admin/countries/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       
@@ -2861,7 +2733,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Reactivate country (Super Admin and Admin only)
-  app.put('/api/admin/countries/:id/activate', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/admin/countries/:id/activate', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       
@@ -2929,7 +2801,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create new country party
-  app.post('/api/admin/countries/:countryId/parties', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/admin/countries/:countryId/parties', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { countryId } = req.params;
       const data = insertCountryPartySchema.parse({
@@ -2966,7 +2838,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update country party
-  app.put('/api/admin/parties/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/admin/parties/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       const updates = insertCountryPartySchema.partial().parse(req.body);
@@ -2986,7 +2858,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Delete country party
-  app.delete('/api/admin/parties/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/admin/parties/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       await storage.deleteCountryParty(id);
@@ -3011,7 +2883,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create new party contact
-  app.post('/api/admin/parties/:partyId/contacts', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/admin/parties/:partyId/contacts', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { partyId } = req.params;
       const data = insertCountryPartyContactSchema.parse({
@@ -3031,7 +2903,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update party contact
-  app.put('/api/admin/contacts/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/admin/contacts/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       const updates = insertCountryPartyContactSchema.partial().parse(req.body);
@@ -3051,7 +2923,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Delete party contact
-  app.delete('/api/admin/contacts/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/admin/contacts/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       await storage.deleteCountryPartyContact(id);
@@ -3076,7 +2948,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create new advisor fee
-  app.post('/api/admin/parties/:partyId/fees', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/admin/parties/:partyId/fees', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { partyId } = req.params;
       const data = insertCountryAdvisorFeeSchema.parse({
@@ -3096,7 +2968,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Update advisor fee
-  app.put('/api/admin/fees/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/admin/fees/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       const updates = insertCountryAdvisorFeeSchema.partial().parse(req.body);
@@ -3116,7 +2988,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Delete advisor fee
-  app.delete('/api/admin/fees/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/admin/fees/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       await storage.deleteCountryAdvisorFee(id);
@@ -3149,7 +3021,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Create new country document
-  app.post('/api/admin/countries/:countryId/documents', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/admin/countries/:countryId/documents', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { countryId } = req.params;
       const user = req.user;
@@ -3157,10 +3029,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const data = insertCountryDocumentSchema.parse({
         ...req.body,
         countryId,
-        uploadedBy: user?.id
       });
+      const claimed = await claimUploadedObject(user.id, data.objectKey, DOCUMENT_LIMITS);
+      if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
       
-      const document = await storage.createCountryDocument(data);
+      const document = await storage.createCountryDocument({
+        ...data,
+        objectKey: claimed.data.objectPath,
+        uploadedByUserId: user.id,
+      } as any);
       res.status(201).json(document);
     } catch (error: any) {
       console.error("Error creating country document:", error);
@@ -3172,7 +3049,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Delete country document
-  app.delete('/api/admin/documents/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/admin/documents/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       await storage.deleteCountryDocument(id);
@@ -3185,7 +3062,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Country Notes Routes
   // Update country entity notes
-  app.put('/api/admin/countries/:id/notes', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/admin/countries/:id/notes', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
       const { notes } = req.body;
@@ -3284,7 +3161,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         message: "Invitation sent successfully",
         inviteId: invite.id,
-        inviteLink: `${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/invite/business/${token}`
+        inviteLink: `${getEmailBaseUrl()}/invite/business/${token}`
       });
     } catch (error: any) {
       // Manual stringify — see comment above. The raw error here can be a
@@ -3301,7 +3178,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const isValidationError = Array.isArray(error?.issues) || error?.name === 'ZodError';
       const firstIssue = isValidationError ? error.issues?.[0]?.message : undefined;
       res.status(400).json({
-        message: firstIssue || error?.message || "Failed to create invitation",
+        message: firstIssue || clientErrorMessage(error, "Failed to create invitation"),
       });
     }
   });
@@ -3328,6 +3205,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({
         email: invite.email,
         businessId: invite.businessId,
+        // The page asks an existing user to sign in instead of choosing a password.
+        accountExists: !!(await storage.getUserByEmail(invite.email)),
       });
     } catch (error: any) {
       console.error("Error fetching business user invitation:", error);
@@ -3397,54 +3276,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const encryptedBackupCodes = hashedBackupCodes.map(hash => twoFactorAuth.encrypt(hash));
       --- END 2FA disabled block --- */
 
+      // Whoever holds the link must not be able to reset an existing account's
+      // password or type: that person signs in and accepts (accept-existing).
+      if (await storage.getUserByEmail(invite.email)) {
+        return res.status(409).json({ message: "You already have an account. Sign in to accept this invitation.", code: "SIGN_IN_REQUIRED" });
+      }
+
       // Hash the password
       const passwordHash = await bcrypt.hash(password, 10);
       
-      // Check if user already exists with this email
-      let user = await storage.getUserByEmail(invite.email);
-      let isNewUser = false;
-      
-      if (user) {
-        // User exists - update their business access and credentials
-        const existingBusinessIds = user.accessibleBusinessIds || [];
-        if (!existingBusinessIds.includes(invite.businessId)) {
-          existingBusinessIds.push(invite.businessId);
-        }
-        
-        // Update user with new business access, password, and ensure they're a business user
-        user = await storage.upsertUser({
-          id: user.id,
-          email: user.email,
-          firstName: firstName,
-          lastName: lastName,
-          userType: 'business_user',
-          accessibleBusinessIds: existingBusinessIds,
-          passwordHash,
-          emailVerified: true, // Business users are pre-verified via invitation
-          isActive: true
-        });
-      } else {
-        // Create new user
-        isNewUser = true;
-        user = await storage.createUser({
-          email: invite.email,
-          firstName,
-          lastName,
-          userType: 'business_user',
-          accessibleBusinessIds: [invite.businessId],
-          passwordHash,
-          emailVerified: true, // Business users are pre-verified via invitation
-          isActive: true
-        });
-      }
+      const user = await storage.createUser({
+        email: invite.email,
+        firstName,
+        lastName,
+        userType: 'business_user',
+        accessibleBusinessIds: [invite.businessId],
+        passwordHash,
+        emailVerified: true, // Business users are pre-verified via invitation
+        isActive: true
+      });
       
       // 2FA enrollment temporarily disabled — see the commented block above.
       // When re-enabling, restore both writes:
       //   await storage.upsertUserTwoFactorAuth({ userId: user.id, method: 'totp', totpSecret: encryptedTotpSecret, isEnabled: true });
-      //   await storage.enableUserTwoFactorAuth(user.id, encryptedBackupCodes);
+      //   await storage.enableUserTwoFactorAuth(user.id, hashedBackupCodes);
       
       // Send registration confirmation email for new business users
-      if (isNewUser && user.email) {
+      if (user.email) {
         try {
           await emailService.sendBusinessRegistrationConfirmation(
             user.email,
@@ -3469,6 +3327,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Error accepting business user invitation:", error);
       res.status(400).json({ message: "Failed to create account" });
+    }
+  });
+
+  // A person who already has an account accepts while signed in. Only adds the
+  // business to their access; the password, names and user type stay as they are.
+  app.post('/api/business-users/accept-existing', authMiddleware, async (req: any, res) => {
+    try {
+      const invite = await storage.getBusinessUserInviteByToken(String(req.body?.token ?? ''));
+      if (!invite) return res.status(404).json({ message: "Invalid invitation token" });
+      if (invite.acceptedAt) return res.status(400).json({ message: "Invitation already accepted" });
+      if (invite.expiresAt < new Date()) return res.status(400).json({ message: "Invitation expired" });
+
+      const user = await storage.getUser(req.user.id);
+      if (!user || normalizeEmail(user.email) !== normalizeEmail(invite.email)) {
+        return res.status(403).json({ message: "This invitation was sent to another email address. Sign in with that account.", code: "INVITE_EMAIL_MISMATCH" });
+      }
+      if (user.userType !== 'business_user') {
+        return res.status(409).json({ message: "This account cannot join a business as a team member. Ask for an invitation to another email address.", code: "ACCOUNT_TYPE_MISMATCH" });
+      }
+
+      const accessibleBusinessIds = Array.from(new Set([...(user.accessibleBusinessIds ?? []), invite.businessId]));
+      await storage.updateSdpUser(user.id, { accessibleBusinessIds });
+      await storage.updateBusinessUserInvite(invite.id, { acceptedAt: new Date() });
+      res.json({ message: "Invitation accepted" });
+    } catch (error: any) {
+      console.error("Error accepting invitation for an existing user:", error?.message ?? String(error));
+      res.status(500).json({ message: "Failed to accept invitation" });
     }
   });
 
@@ -3614,11 +3499,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       await storage.removeBusinessMember(business.id, targetUserId);
-      // Note: the removed member's existing JWT remains valid until expiry
-      // (24h). Their next /api/auth/user refresh + the data routes' scoping
-      // through accessibleBusinessIds will drop access at that point. For
-      // immediate kick we'd need a tokenVersion bump — not implemented in
-      // the current auth shape.
+      await storage.updateUserAndEndSessions(targetUserId, {});
       res.json({ message: "Member removed successfully" });
     } catch (error: any) {
       console.error("Error removing business member:", error);
@@ -3707,7 +3588,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ 
         message: "Business invitation sent successfully",
         invitationId: invitation.id,
-        invitationLink: `${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/invite/business/${token}`
+        invitationLink: `${getEmailBaseUrl()}/invite/business/${token}`
       });
     } catch (error: any) {
       console.error("Error creating business invitation:", error);
@@ -3955,31 +3836,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Contact form endpoint (public - no auth required)
-  app.post('/api/contact', async (req: any, res) => {
+  app.post('/api/contact', apiRateLimiter(5, 10 * 60_000), async (req: any, res) => {
     try {
-      const { 
-        firstName, 
-        lastName, 
-        email, 
-        phone, 
-        country, 
-        company, 
-        hiringCountry, 
-        subject, 
-        message,
-        spamProtection
-      } = req.body;
-
-      // Validate required fields
-      if (!firstName || !lastName || !email || !phone || !country || !company || !hiringCountry || !subject || !message || !spamProtection) {
-        return res.status(400).json({ message: 'All fields are required' });
+      const parsed = contactFormSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: 'Please fill in every field with a valid value' });
       }
-
-      // Basic spam protection - check if spamProtection is a reasonable number
-      const spamAnswer = parseInt(spamProtection);
-      if (isNaN(spamAnswer) || spamAnswer < 2 || spamAnswer > 20) {
-        return res.status(400).json({ message: 'Invalid spam protection answer' });
-      }
+      const form = parsed.data;
+      const { firstName, lastName, email, company, country, hiringCountry, subject, message } = form;
+      // Everything below goes into HTML emails.
+      const h = Object.fromEntries(
+        Object.entries(form).map(([k, v]) => [k, escapeHtml(v)]),
+      ) as Record<keyof typeof form, string>;
 
       // Send notification email to SDP team
       const contactSubject = `New Contact Form Submission: ${subject}`;
@@ -3989,20 +3857,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
           
           <div style="background: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3 style="color: #334155; margin-top: 0;">Contact Information</h3>
-            <p><strong>Name:</strong> ${firstName} ${lastName}</p>
-            <p><strong>Email:</strong> ${email}</p>
-            <p><strong>Phone:</strong> ${phone}</p>
-            <p><strong>Company:</strong> ${company}</p>
-            <p><strong>Country:</strong> ${country}</p>
-            <p><strong>Looking to hire in:</strong> ${hiringCountry}</p>
+            <p><strong>Name:</strong> ${h.firstName} ${h.lastName}</p>
+            <p><strong>Email:</strong> ${h.email}</p>
+            <p><strong>Phone:</strong> ${h.phone}</p>
+            <p><strong>Company:</strong> ${h.company}</p>
+            <p><strong>Country:</strong> ${h.country}</p>
+            <p><strong>Looking to hire in:</strong> ${h.hiringCountry}</p>
           </div>
           
           <div style="background: #f1f5f9; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3 style="color: #334155; margin-top: 0;">Inquiry Details</h3>
-            <p><strong>Subject:</strong> ${subject}</p>
+            <p><strong>Subject:</strong> ${h.subject}</p>
             <p><strong>Message:</strong></p>
             <div style="background: white; padding: 15px; border-radius: 4px; border-left: 4px solid #3b82f6;">
-              ${message.replace(/\n/g, '<br>')}
+              ${h.message.replace(/\n/g, '<br>')}
             </div>
           </div>
           
@@ -4032,22 +3900,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
           
           <h2 style="color: #334155;">Thank you for contacting us!</h2>
           
-          <p>Hi ${firstName},</p>
+          <p>Hi ${h.firstName},</p>
           
           <p>Thank you for reaching out to SDP Global Pay. We've received your inquiry about international hiring and our team will get back to you within 24 hours.</p>
           
           <div style="background: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0;">
             <h3 style="color: #334155; margin-top: 0;">Your inquiry details:</h3>
-            <p><strong>Subject:</strong> ${subject}</p>
-            <p><strong>Company:</strong> ${company}</p>
-            <p><strong>Looking to hire in:</strong> ${hiringCountry}</p>
+            <p><strong>Subject:</strong> ${h.subject}</p>
+            <p><strong>Company:</strong> ${h.company}</p>
+            <p><strong>Looking to hire in:</strong> ${h.hiringCountry}</p>
           </div>
           
           <p>In the meantime, feel free to explore our resources:</p>
           <ul>
-            <li><a href="${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/solutions" style="color: #3b82f6;">Our Solutions</a></li>
-            <li><a href="${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/resources" style="color: #3b82f6;">Cost Calculator & Resources</a></li>
-            <li><a href="${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/country-guides" style="color: #3b82f6;">Country Guides</a></li>
+            <li><a href="${getEmailBaseUrl()}/solutions" style="color: #3b82f6;">Our Solutions</a></li>
+            <li><a href="${getEmailBaseUrl()}/resources" style="color: #3b82f6;">Cost Calculator & Resources</a></li>
+            <li><a href="${getEmailBaseUrl()}/country-guides" style="color: #3b82f6;">Country Guides</a></li>
           </ul>
           
           <p>Best regards,<br>The SDP Global Pay Team</p>
@@ -4095,7 +3963,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Serve assets (videos and images) from attached_assets folder
   app.get('/attached-assets/:filename', (req, res) => {
     const filename = req.params.filename;
-    const filePath = path.join(process.cwd(), 'attached_assets', filename);
+    const filePath = resolveInside(path.join(process.cwd(), 'attached_assets'), filename);
+    if (!filePath) return res.status(404).json({ error: 'Asset file not found' });
     
     // Set appropriate content type based on file extension
     if (filename.endsWith('.mp4') || filename.endsWith('.webm') || filename.endsWith('.ogg')) {
@@ -4158,7 +4027,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/contract-templates', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/contract-templates', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const userId = req.user?.id;
 
@@ -4175,7 +4044,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/contract-templates/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.put('/api/contract-templates/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
 
@@ -4188,7 +4057,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/contract-templates/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/contract-templates/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin']), async (req: any, res) => {
     try {
       const { id } = req.params;
 
@@ -4230,6 +4099,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
+      // SDP or the employing business only, and only for a worker they may contract.
+      const isSdp = req.user?.userType === 'sdp_internal';
+      const ownBusiness = isSdp ? null : await storage.getPrimaryBusinessForUser(req.user?.id);
+      const businessAllowed = isSdp
+        ? sdpCanAccessAny(req.user, businessId)
+        : req.user?.userType === 'business_user' && ownBusiness?.id === businessId;
+      const previewWorker = businessAllowed ? await storage.getWorkerById(workerId) : undefined;
+      let workerAllowed = !!previewWorker
+        && (previewWorker.businessId === businessId || await isWorkerLinkedToBusiness(previewWorker.id, businessId));
+      // An SDP employee can be contracted to any business SDP may act for.
+      if (!workerAllowed && isSdp && previewWorker?.businessId) {
+        workerAllowed = !!(await storage.getBusinessById(previewWorker.businessId))?.isSdpOwned;
+      }
+      if (!workerAllowed) {
+        return res.status(403).json({ message: 'You do not have access to this business or worker' });
+      }
+
       // Generate contract preview without saving
       const result = await storage.generateUniversalContract(
         templateId, 
@@ -4245,81 +4131,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error('Error generating universal contract preview:', error);
-      res.status(400).json({ message: 'Failed to generate contract preview', error: error.message });
-    }
-  });
-
-  app.post('/api/contracts/universal/generate', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const { templateId, businessId, workerId, contractData } = req.body;
-      
-      if (!templateId || !businessId || !workerId) {
-        return res.status(400).json({ 
-          message: 'Template ID, business ID, and worker ID are required' 
-        });
-      }
-
-      // Verify user has access to create contracts for this business
-      const user = await storage.getUser(userId);
-      if (!user) {
-        return res.status(404).json({ message: 'User not found' });
-      }
-
-      if (user.userType === 'business_user') {
-        const business = await storage.getPrimaryBusinessForUser(userId);
-        if (!business || business.id !== businessId) {
-          return res.status(403).json({ message: 'Access denied - not your business' });
-        }
-      } else if (user.userType !== 'sdp_internal') {
-        return res.status(403).json({ message: 'Access denied - insufficient permissions' });
-      }
-
-      // Generate the contract content
-      const result = await storage.generateUniversalContract(
-        templateId, 
-        businessId, 
-        workerId, 
-        contractData || {}
-      );
-
-      // Get business and worker for contract instance data
-      const business = await storage.getBusinessById(businessId);
-      const worker = await storage.getWorkerById(workerId);
-      const template = await storage.getContractTemplateById(templateId);
-
-      if (!business || !worker || !template) {
-        return res.status(404).json({ message: 'Business, worker, or template not found' });
-      }
-
-      // Create the contract instance
-      const contractInstance = await storage.createContractInstance({
-        templateId,
-        businessId,
-        workerId,
-        countryId: contractData.countryId || (business.accessibleCountries?.[0]) || 'us',
-        contractTitle: `${template.name} - ${worker.firstName} ${worker.lastName}`,
-        workerName: `${worker.firstName} ${worker.lastName}`,
-        businessName: business.name,
-        startDate: contractData.startDate ? new Date(contractData.startDate) : undefined,
-        endDate: contractData.endDate ? new Date(contractData.endDate) : undefined,
-        salaryAmount: contractData.rateAmount || '0',
-        currency: contractData.rateCurrency || 'USD',
-        rateType: contractData.rateType as any || 'hourly',
-        contractContent: result.content,
-        signatureStatus: 'draft',
-        createdBy: userId,
-      });
-
-      res.json({
-        contractInstance,
-        content: result.content,
-        variables: result.variables,
-        message: 'Universal contract generated and saved successfully'
-      });
-    } catch (error: any) {
-      console.error('Error generating universal contract:', error);
-      res.status(400).json({ message: 'Failed to generate contract', error: error.message });
+      res.status(400).json({ message: 'Failed to generate contract preview' });
     }
   });
 
@@ -4334,17 +4146,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       let contracts;
-      if (user.userType === 'sdp_internal') {
+      if (req.user.userType === 'sdp_internal') {
         // SDP internal users can see all contracts
-        contracts = await storage.getContractInstances();
-      } else if (user.userType === 'business_user') {
+        contracts = (await storage.getContractInstances()).filter((c: any) => sdpCanAccessAny(req.user, c.businessId));
+      } else if (req.user.userType === 'business_user') {
         // Business users can see contracts for their business
         const business = await storage.getPrimaryBusinessForUser(userId);
         if (!business) {
           return res.status(404).json({ message: 'Business not found' });
         }
         contracts = await storage.getContractInstancesByBusinessId(business.id);
-      } else if (user.userType === 'worker') {
+      } else if (req.user.userType === 'worker') {
         // Workers can see contracts assigned to them
         const worker = await storage.getWorkerByUserId(userId);
         if (!worker) {
@@ -4362,175 +4174,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/contract-instances', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const user = await storage.getUser(userId);
-      
-      // Only business users can create contract instances
-      if (!user || user.userType !== 'business_user') {
-        return res.status(403).json({ message: 'Access denied - business user required' });
-      }
-
-      const business = await storage.getPrimaryBusinessForUser(userId);
-      if (!business) {
-        return res.status(404).json({ message: 'Business not found' });
-      }
-
-      // Get template and worker details for pre-filling
-      const template = await storage.getContractTemplateById(req.body.templateId);
-      const worker = await storage.getWorkerById(req.body.workerId);
-      
-      if (!template || !worker) {
-        return res.status(404).json({ message: 'Template or worker not found' });
-      }
-
-      // Generate contract content by replacing template variables
-      const contractContent = await storage.generateContractContent(template, {
-        workerName: `${worker.firstName} ${worker.lastName}`,
-        businessName: business.name,
-        startDate: req.body.startDate || '',
-        endDate: req.body.endDate || '',
-        salaryAmount: req.body.salaryAmount || '',
-        currency: req.body.currency || 'AUD',
-      });
-
-      const data = insertContractInstanceSchema.parse({
-        ...req.body,
-        businessId: business.id,
-        countryId: worker.countryId,
-        workerName: `${worker.firstName} ${worker.lastName}`,
-        businessName: business.name,
-        contractContent,
-        createdBy: userId,
-        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000), // 30 days from now
-      });
-
-      const contractInstance = await storage.createContractInstance(data);
-
-      // Send contract for signature via email
-      try {
-        const workerName = `${worker.firstName} ${worker.lastName}`;
-        await emailService.sendContractReadyEmail(
-          worker.email,
-          workerName,
-          business.name,
-          req.body.contractTitle
-        );
-
-        // Update sent status
-        await storage.updateContractInstanceStatus(contractInstance.id, {
-          signatureStatus: 'sent_for_signature',
-          sentAt: new Date(),
-        });
-      } catch (emailError: any) {
-        console.error("Failed to send contract email:", emailError);
-        // Don't fail the request if email fails
-      }
-
-      res.json(contractInstance);
-    } catch (error: any) {
-      console.error('Error creating contract instance:', error);
-      res.status(400).json({ message: 'Failed to create contract instance' });
-    }
-  });
-
   // Contract signing endpoints
-  app.put('/api/contract-instances/:id/sign', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const user = await storage.getUser(userId);
-      const { id } = req.params;
-      const { signatureType } = req.body; // 'worker' or 'business'
-      
-      if (!user) {
-        return res.status(404).json({ message: 'User not found' });
-      }
-
-      const contract = await storage.getContractInstances().then(contracts => 
-        contracts.find(c => c.id === id)
-      );
-      
-      if (!contract) {
-        return res.status(404).json({ message: 'Contract not found' });
-      }
-
-      // Verify user can sign this contract
-      if (signatureType === 'worker' && user.userType !== 'worker') {
-        return res.status(403).json({ message: 'Only workers can provide worker signature' });
-      }
-      
-      if (signatureType === 'business' && user.userType !== 'business_user') {
-        return res.status(403).json({ message: 'Only business users can provide business signature' });
-      }
-
-      const updates: Partial<ContractInstance> = {};
-      
-      if (signatureType === 'worker') {
-        updates.workerSignedAt = new Date();
-        updates.signatureStatus = 'partially_signed';
-      } else if (signatureType === 'business') {
-        updates.businessSignedAt = new Date();
-        updates.signatureStatus = 'partially_signed';
-      }
-
-      // If both parties have signed, mark as fully signed
-      if (contract.workerSignedAt && signatureType === 'business') {
-        updates.signatureStatus = 'fully_signed';
-      } else if (contract.businessSignedAt && signatureType === 'worker') {
-        updates.signatureStatus = 'fully_signed';
-      }
-
-      await storage.updateContractInstanceStatus(id, updates);
-
-      // If fully signed, notify SDP internal team
-      if (updates.signatureStatus === 'fully_signed') {
-        updates.sdpNotifiedAt = new Date();
-        await storage.updateContractInstanceStatus(id, { sdpNotifiedAt: new Date() });
-      }
-
-      res.json({ message: 'Contract signed successfully', status: updates.signatureStatus });
-    } catch (error: any) {
-      console.error('Error signing contract:', error);
-      res.status(400).json({ message: 'Failed to sign contract' });
-    }
-  });
-
-  app.put('/api/contract-instances/:id/decline', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const user = await storage.getUser(userId);
-      const { id } = req.params;
-      const { reason } = req.body;
-      
-      if (!user) {
-        return res.status(404).json({ message: 'User not found' });
-      }
-
-      await storage.updateContractInstanceStatus(id, {
-        signatureStatus: 'declined',
-        declinedAt: new Date(),
-        declineReason: reason,
-      });
-
-      res.json({ message: 'Contract declined successfully' });
-    } catch (error: any) {
-      console.error('Error declining contract:', error);
-      res.status(400).json({ message: 'Failed to decline contract' });
-    }
-  });
-
   // Business routes
   app.post('/api/businesses', authMiddleware, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      // Strip the SDP-owned flag — only the server-side seed helper is
-      // allowed to mint that row. A body-injected value would let a caller
-      // create a second "SDP" business (blocked by the partial unique index)
-      // or, worse, promote their own business into a privileged one.
-      const { isSdpOwned: _stripIsSdpOwned, ...safeBody } = req.body ?? {};
+      // A business user sets up its first business. Everything but the name and
+      // countries is decided here (never isSdpOwned, isRegistered or parentBusinessId).
+      if (req.user?.userType !== 'business_user' && !isSdpAdmin(req.user)) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      if (req.user.userType === 'business_user' && await storage.getPrimaryBusinessForUser(userId)) {
+        return res.status(409).json({ message: "Your account already has a business." });
+      }
       const data = insertBusinessSchema.parse({
-        ...safeBody,
+        ...pick(req.body, ['name', 'accessibleCountries', 'contactEmail', 'contactName', 'address']),
         ownerId: userId,
       });
 
@@ -4546,7 +4204,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userType = req.user?.userType;
       const userId = req.user?.id;
-      const accessibleBusinessIds = req.user?.accessibleBusinessIds;
       // The SDP-owned "employer of record" row is filtered out by default —
       // it's not a customer business and shouldn't show up in on-behalf
       // pickers, contract wizard business selects, or the &Business
@@ -4558,15 +4215,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (userType === 'sdp_internal') {
         const allBusinesses = await storage.getBusinesses();
 
-        // Filter businesses based on user's accessible business IDs
-        // Super admins (no restrictions) can see all businesses
-        let accessibleBusinesses = allBusinesses;
-
-        if (accessibleBusinessIds && accessibleBusinessIds.length > 0) {
-          accessibleBusinesses = allBusinesses.filter(business =>
-            accessibleBusinessIds.includes(business.id)
-          );
-        }
+        // Agents: assigned businesses and their host clients only.
+        let accessibleBusinesses = filterBusinessesForSdp(req.user, allBusinesses);
 
         if (!includeSdp) {
           accessibleBusinesses = accessibleBusinesses.filter(b => !(b as any).isSdpOwned);
@@ -4593,15 +4243,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const userType = req.user?.userType;
       const userId = req.user?.id;
-      const accessibleBusinessIds = req.user?.accessibleBusinessIds;
 
       if (userType === 'sdp_internal') {
         const allBusinesses = await storage.getBusinesses();
         const hostClients = allBusinesses.filter((b: any) => !b.isRegistered);
-        let accessible = hostClients;
-        if (accessibleBusinessIds && accessibleBusinessIds.length > 0) {
-          accessible = hostClients.filter((b: any) => accessibleBusinessIds.includes(b.parentBusinessId));
-        }
+        const accessible = filterBusinessesForSdp(req.user, hostClients);
         return res.json(accessible);
       } else if (userType === 'business_user') {
         const primaryBusiness = await storage.getPrimaryBusinessForUser(userId);
@@ -4648,8 +4294,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!parentBusiness) {
           return res.status(404).json({ message: "Parent business not found" });
         }
-        const accessibleBusinessIds = req.user?.accessibleBusinessIds;
-        if (accessibleBusinessIds && accessibleBusinessIds.length > 0 && !accessibleBusinessIds.includes(parentBusinessId)) {
+        if (!sdpCanAccessAny(req.user, parentBusinessId)) {
           return res.status(403).json({ message: "You do not have access to this business" });
         }
       } else {
@@ -4726,23 +4371,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch('/api/businesses/:id/countries', authMiddleware, async (req: any, res) => {
-    try {
-      const { id } = req.params;
-      const { countryIds } = req.body;
-      
-      if (!Array.isArray(countryIds)) {
-        return res.status(400).json({ message: "countryIds must be an array" });
-      }
-      
-      await storage.updateBusinessCountryAccess(id, countryIds);
-      res.json({ message: "Country access updated successfully" });
-    } catch (error: any) {
-      console.error("Error updating country access:", error);
-      res.status(400).json({ message: "Failed to update country access" });
-    }
-  });
-
   // Country routes
   app.get('/api/countries', async (req, res) => {
     try {
@@ -4771,9 +4399,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       if (userType === 'sdp_internal') {
-        // SDP internal users can see all workers
+        // Admins see every worker. An agent sees its businesses' workers, plus the
+        // names of SDP's own employees (candidates for an on-behalf contract).
         const allWorkers = await storage.getAllWorkers();
-        res.json(allWorkers);
+        res.json(allWorkers.flatMap((w: any) => {
+          if (sdpCanAccessAny(req.user, w.businessId)) return [w];
+          if (!w.business?.isSdpOwned) return [];
+          return [{
+            ...pick(w, ['id', 'firstName', 'lastName', 'email', 'workerType', 'countryId', 'businessId', 'country']),
+            business: pick(w.business, ['id', 'name', 'isSdpOwned']),
+          }];
+        }));
         return;
       }
       
@@ -4792,25 +4428,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get workers by specific business (for SDP internal filtering)
-  app.get('/api/workers/business/:businessId', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const userType = req.user?.userType;
-      const { businessId } = req.params;
-      
-      // Only SDP internal users can filter by any business
-      if (userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Access denied. SDP internal users only." });
-      }
-      
-      const workers = await storage.getWorkersByBusiness(businessId);
-      res.json(workers);
-    } catch (error: any) {
-      console.error("Error fetching workers by business:", error);
-      res.status(500).json({ message: "Failed to fetch workers" });
-    }
-  });
-
   // Returns workers provided TO the current business by other businesses (host client scenario)
   app.get('/api/workers/provided', authMiddleware, async (req: any, res) => {
     try {
@@ -4874,7 +4491,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const parsedControlFields = controlFieldsSchema.parse(req.body);
       const { workerType, onBehalf, selectedBusinessId, sendInvitation } = parsedControlFields;
-      const workerData = { ...req.body };
+      // The invitation columns are written only by the invitation service.
+      const { invitationToken: _token, invitationTokenExpiresAt: _tokenExpiry, ...workerData } = req.body ?? {};
+      void _token; void _tokenExpiry;
       delete workerData.workerType;
       delete workerData.onBehalf;
       delete workerData.selectedBusinessId;
@@ -5055,13 +4674,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Handle database constraint errors
       if (error && typeof error === 'object' && 'code' in error) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           return res.status(400).json({ message: "A worker with this email already exists" });
         }
-        if (error.code === '23503') {
+        if (pgErrorCode(error) === '23503') {
           return res.status(400).json({ message: "Invalid business or country reference" });
         }
-        if (error.code === '23502') {
+        if (pgErrorCode(error) === '23502') {
           return res.status(400).json({ message: "Missing required fields. Please fill in all required information." });
         }
       }
@@ -5108,11 +4727,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Worker profile not found" });
       }
 
-      // Convert dateOfBirth string to Date object if present
-      const updates = { ...req.body };
-      if (updates.dateOfBirth && typeof updates.dateOfBirth === 'string') {
-        updates.dateOfBirth = new Date(updates.dateOfBirth);
+      // Whitelisted by updateWorkerSchema; the engagement type is the employer's to change.
+      const parsedProfile = updateWorkerSchema.omit({ workerType: true }).safeParse(
+        // An unset dropdown is sent as ''; the enum column needs null.
+        { ...(req.body ?? {}), ...(req.body?.businessStructure === '' ? { businessStructure: null } : {}) },
+      );
+      if (!parsedProfile.success) {
+        return res.status(400).json({ message: 'Validation error', errors: parsedProfile.error.errors });
       }
+      const updates: Record<string, any> = parsedProfile.data;
+      // Finishing the onboarding form is the one flag the worker sets itself.
+      if (req.body?.onboardingCompleted === true) updates.onboardingCompleted = true;
 
       // A changed email must not collide with any other login or invitation.
       if (typeof updates.email === 'string') {
@@ -5167,7 +4792,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch('/api/workers/:id', authMiddleware, async (req: any, res) => {
     try {
       const userId = req.user?.id;
-      const userType = req.user?.userType;
       const { id: workerId } = req.params;
 
       const worker = await storage.getWorkerById(workerId);
@@ -5175,15 +4799,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Worker not found" });
       }
 
-      // Tenant guard: SDP internal → any; business_user → own-business only.
-      if (userType !== 'sdp_internal') {
-        const business = await storage.getPrimaryBusinessForUser(userId);
-        if (!business) {
-          return res.status(404).json({ message: "Business not found" });
-        }
-        if (worker.businessId !== business.id) {
-          return res.status(403).json({ message: "Access denied - can only update your own workers" });
-        }
+      // The worker's home business or SDP (agents: assigned businesses only).
+      if (!(await canAccessWorker(req.user, worker, 'edit'))) {
+        return res.status(403).json({ message: "Access denied - can only update your own workers" });
       }
 
       // Whitelist the incoming shape. Anything not in the schema is dropped.
@@ -5292,23 +4910,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // separate from the list endpoint so the list query stays cheap.
   app.get('/api/workers/:id/lock-status', authMiddleware, async (req: any, res) => {
     try {
-      const userId = req.user?.id;
-      const userType = req.user?.userType;
       const { id: workerId } = req.params;
 
       const worker = await storage.getWorkerById(workerId);
       if (!worker) return res.status(404).json({ message: 'Worker not found' });
 
-      if (userType !== 'sdp_internal') {
-        const business = await storage.getPrimaryBusinessForUser(userId);
-        if (!business) return res.status(404).json({ message: 'Business not found' });
-        // Allow shared workers: the customer business may inspect an SDP-direct
-        // worker they have an active association with (read-only).
-        const linked = worker.businessId === business.id
-          || await isWorkerLinkedToBusiness(worker.id, business.id);
-        if (!linked) {
-          return res.status(403).json({ message: 'Access denied' });
-        }
+      // Home business, a business the worker is shared with (read-only), or SDP.
+      if (!(await canAccessWorker(req.user, worker, 'use'))) {
+        return res.status(403).json({ message: "Access denied" });
       }
 
       const hasLiveContracts = await storage.hasLiveContractForWorker(workerId);
@@ -5322,24 +4931,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Change history for a worker. Same tenant guard as the PATCH above.
   app.get('/api/workers/:id/change-log', authMiddleware, async (req: any, res) => {
     try {
-      const userId = req.user?.id;
-      const userType = req.user?.userType;
       const { id: workerId } = req.params;
       const limit = Math.min(parseInt(String(req.query.limit ?? '100'), 10) || 100, 500);
 
       const worker = await storage.getWorkerById(workerId);
       if (!worker) return res.status(404).json({ message: 'Worker not found' });
 
-      if (userType !== 'sdp_internal') {
-        const business = await storage.getPrimaryBusinessForUser(userId);
-        if (!business) return res.status(404).json({ message: 'Business not found' });
-        // Allow shared workers: the customer business may inspect an SDP-direct
-        // worker they have an active association with (read-only).
-        const linked = worker.businessId === business.id
-          || await isWorkerLinkedToBusiness(worker.id, business.id);
-        if (!linked) {
-          return res.status(403).json({ message: 'Access denied' });
-        }
+      // Home business, a business the worker is shared with (read-only), or SDP.
+      if (!(await canAccessWorker(req.user, worker, 'use'))) {
+        return res.status(403).json({ message: "Access denied" });
       }
 
       const rows = await drizzleDb
@@ -5400,6 +5000,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'businessId is required in the request body' });
       }
 
+      if (!sdpCanAccessAny(req.user, businessId)) return res.status(403).json({ message: "This business is outside your access." });
+
       const worker = await storage.getWorkerById(workerId);
       if (!worker) return res.status(404).json({ message: 'Worker not found' });
 
@@ -5422,8 +5024,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Resend worker invitation email
   app.post('/api/workers/:id/resend-invitation', authMiddleware, async (req: any, res) => {
     try {
-      const userId = req.user?.id;
-      const userType = req.user?.userType;
       const { id: workerId } = req.params;
 
       const worker = await storage.getWorkerById(workerId);
@@ -5431,15 +5031,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Worker not found" });
       }
 
-      // Allow SDP internal users or business owner to resend invitation
-      if (userType !== 'sdp_internal') {
-        const business = await storage.getPrimaryBusinessForUser(userId);
-        if (!business) {
-          return res.status(404).json({ message: "Business not found" });
-        }
-        if (worker.businessId !== business.id) {
-          return res.status(403).json({ message: "Access denied - can only resend invitations for your own workers" });
-        }
+      if (!(await canAccessWorker(req.user, worker, 'edit'))) {
+        return res.status(403).json({ message: "Access denied - can only resend invitations for your own workers" });
       }
 
       // The worker may already have signed up — in that case the invite-token
@@ -5490,13 +5083,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const contractsWithStatus = await addDerivedStatusToContracts(contracts);
         const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
         const contractsWithRateLines = await addRateLinesToContracts(contractsWithRemuneration);
-        res.json(contractsWithRateLines.map((c: any) => withoutAcknowledgmentNote(c)));
+        res.json(contractsWithRateLines.map((c: any) => withoutClientBilling(withoutAcknowledgmentNote(c))));
         return;
       }
 
       if (userType === 'sdp_internal') {
         // SDP internal users can see all contracts including billing lines
-        const allContracts = await storage.getAllContracts();
+        const allContracts = (await storage.getAllContracts()).filter((c: any) => sdpCanAccessAny(req.user, c.businessId));
         const contractsWithStatus = await addDerivedStatusToContracts(allContracts);
         const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
         const contractsWithBillingLines = await addBillingLinesToContracts(contractsWithRemuneration);
@@ -5542,7 +5135,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
 
       const enrichedWithRateLines = await addRateLinesToContracts(enriched);
-      res.json(enrichedWithRateLines);
+      res.json(enrichedWithRateLines.map((c: any) => contractForViewer(c, c.readOnly ? 'host_client' : 'employer')));
     } catch (error: any) {
       console.error("Error fetching contracts:", error);
       res.status(500).json({ message: "Failed to fetch contracts" });
@@ -5561,6 +5154,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Access denied. SDP internal users only." });
       }
       
+      if (!sdpCanAccessAny(req.user, businessId)) return res.status(403).json({ message: "This business is outside your access." });
       const contracts = await storage.getContractsByBusiness(businessId);
       const contractsWithStatus = await addDerivedStatusToContracts(contracts);
       const contractsWithRemuneration = await addRemunerationLinesToContracts(contractsWithStatus);
@@ -5624,7 +5218,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Validate onBehalf control fields (modules/contracts/createChecks.ts)
       const parsedControlFields = createContractControlSchema.parse(req.body);
       const { onBehalf, selectedBusinessId, workerId } = parsedControlFields;
-      const contractData = { ...req.body };
+      const contractData: any = stripContractControlFields(req.body ?? {});
       delete contractData.onBehalf;
       delete contractData.selectedBusinessId;
       // SDP billing terms acceptance rides the body but is not a contract column.
@@ -5692,6 +5286,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: firstError?.message || 'Invalid contract data', errors: parseResult.error.errors });
       }
       const data = parseResult.data;
+      // On internal work this is the rate SDP charges the business: SDP only.
+      if (userType !== 'sdp_internal' && !data.isForClient) (data as any).customerBillingRate = null;
 
       // Optional tier discounts ride the raw body (insertContractSchema strips
       // the key, same as remunerationLines). No past-date rule on create — the
@@ -5981,25 +5577,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       if (error && typeof error === 'object' && 'code' in error) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           return res.status(400).json({ message: "A contract with these details already exists" });
         }
-        if (error.code === '23503') {
+        if (pgErrorCode(error) === '23503') {
           return res.status(400).json({ message: "Invalid reference: Please check the worker, business, country, or template selection", details: error?.detail });
         }
-        if (error.code === '23502') {
+        if (pgErrorCode(error) === '23502') {
           return res.status(400).json({ message: "Missing required fields. Please fill in all required contract information.", details: error?.detail });
         }
       }
 
       res.status(400).json({
         message: "Failed to create contract. Please check your information and try again.",
-        details: error?.message || String(error),
+        details: clientErrorMessage(error, 'Unexpected error'),
       });
     }
   });
 
-  app.put('/api/contracts/:id', authMiddleware, async (req: any, res) => {
+  app.put('/api/contracts/:id', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const userId = req.user?.id;
@@ -6020,7 +5616,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Extract contractDocument before schema parsing (it's omitted from insertContractSchema)
-      const { contractDocument, billingTermsAcceptance: billingTermsAcceptanceRaw, ...bodyWithoutDoc } = req.body;
+      const { contractDocument, billingTermsAcceptance: billingTermsAcceptanceRaw, ...rawBody } = req.body;
+      // Signing columns and most statuses have their own routes (lib/fields.ts).
+      const bodyWithoutDoc = stripContractControlFields(rawBody) as any;
 
 
       // If only contractDocument is being updated, skip full schema validation
@@ -6039,6 +5637,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ...bodyWithoutDoc,
         businessId: existingContract.businessId, // Keep original business ID
       });
+      // The rate SDP charges the business on internal work: SDP only, never shown to or set by the business.
+      if (userType !== 'sdp_internal' && !data.isForClient) {
+        (data as any).customerBillingRate = existingContract.isForClient ? null : undefined;
+      }
 
       // Tier discounts: validate + enforce the future-effective-date rule
       // BEFORE any write, so a 400 leaves the contract completely untouched.
@@ -6229,7 +5831,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      res.json(updatedContract);
+      res.json(contractForViewer(updatedContract as any, req.contractViewer));
     } catch (error: any) {
       console.error("Error updating contract:", error?.message || String(error));
 
@@ -6242,31 +5844,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       if (error && typeof error === 'object' && 'code' in error) {
-        if (error.code === '23505') {
+        if (pgErrorCode(error) === '23505') {
           return res.status(400).json({ message: "A contract with these details already exists" });
         }
-        if (error.code === '23503') {
+        if (pgErrorCode(error) === '23503') {
           return res.status(400).json({ message: "Invalid reference: Please check the worker, business, country, or template selection" });
         }
-        if (error.code === '23502') {
+        if (pgErrorCode(error) === '23502') {
           return res.status(400).json({ message: "Missing required fields. Please fill in all required contract information." });
         }
       }
       
       res.status(400).json({ message: "Failed to update contract. Please check your information and try again." });
-    }
-  });
-
-  app.patch('/api/contracts/:id/status', authMiddleware, async (req: any, res) => {
-    try {
-      const { id } = req.params;
-      const { status } = req.body;
-      
-      await storage.updateContractStatus(id, status);
-      res.json({ message: "Contract status updated successfully" });
-    } catch (error: any) {
-      console.error("Error updating contract status:", error);
-      res.status(400).json({ message: "Failed to update contract status" });
     }
   });
 
@@ -6283,7 +5872,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Enrich response with worker, business, country, role, customer business, third-party
-      // vendor, sdp entity, remuneration lines, rate lines and billing lines so the signing
+      // vendor, sdp entity, remuneration lines and rate lines (never what the client pays) so the signing
       // page can display the full picture.
       const [
         worker,
@@ -6295,7 +5884,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         thirdPartyBusiness,
         remunerationLinesData,
         rateLinesData,
-        billingLinesData,
       ] = await Promise.all([
         storage.getWorkerById(contract.workerId),
         storage.getBusinessById(contract.businessId),
@@ -6306,7 +5894,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         contract.thirdPartyBusinessId ? storage.getThirdPartyBusinessById(contract.thirdPartyBusinessId) : Promise.resolve(null),
         storage.getRemunerationLinesByContractId(contract.id).catch(() => []),
         storage.getContractRateLines(contract.id).catch(() => []),
-        storage.getContractBillingLines(contract.id).catch(() => []),
       ]);
 
       // The signing page is public (token only): keep the business's host
@@ -6315,8 +5902,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         hostClientConfirmationNote: _hccNote,
         hostClientReference: _hccRef,
         hostClientConfirmationDocumentPath: _hccDoc,
+        signingToken: _token,
+        signingTokenExpiresAt: _tokenExpiry,
+        signingIpAddress: _ip,
+        signingLocation: _location,
+        signingUserAgent: _ua,
         ...contractForSigning
-      } = withoutAcknowledgmentNote(contract) as any;
+      } = withoutClientBilling(withoutAcknowledgmentNote(contract)) as any;
+      void _token; void _tokenExpiry; void _ip; void _location; void _ua;
       void _hccNote; void _hccRef; void _hccDoc;
 
       // Who employs the worker (SDP's entity or the business's own), name only.
@@ -6345,8 +5938,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         sdpEntity: sdpEntity ? { id: sdpEntity.id, name: sdpEntity.name, companyName: (sdpEntity as any).companyName || null } : null,
         thirdPartyBusiness: thirdPartyBusiness ? { id: (thirdPartyBusiness as any).id, name: (thirdPartyBusiness as any).name } : null,
         remunerationLines: remunerationLinesData,
-        rateLines: rateLinesData,
-        billingLines: billingLinesData,
+        rateLines: rateLinesData.map(withoutClientRate),
       });
     } catch (error: any) {
       console.error("Error fetching contract for signing:", error);
@@ -6456,16 +6048,39 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json([]); // Only workers have contracts to sign
       }
 
-      const pendingContracts = await storage.getPendingSignatureContracts(userId);
-      res.json(pendingContracts);
+      const worker = await storage.getWorkerByUserId(userId);
+      if (!worker) return res.json([]);
+      const pendingContracts = await storage.getPendingSignatureContracts(worker.id);
+      res.json(pendingContracts.map((c: any) => withoutClientBilling(withoutAcknowledgmentNote(c))));
     } catch (error: any) {
       console.error("Error fetching pending signature contracts:", error);
       res.status(500).json({ message: "Failed to fetch pending contracts" });
     }
   });
 
+  // The worker's in-app Sign button. Only hashes are stored, so this makes a new link,
+  // which replaces the emailed one.
+  app.post('/api/contracts/:id/signing-link', authMiddleware, async (req: any, res) => {
+    try {
+      const contract: any = await storage.getContract(req.params.id);
+      const worker = req.user?.userType === 'worker' ? await storage.getWorkerByUserId(req.user.id) : undefined;
+      if (!contract || !worker || contract.workerId !== worker.id) {
+        return res.status(404).json({ message: "Contract not found" });
+      }
+      if (contract.signedAt || !contract.signingToken || !contract.emailSentAt) {
+        return res.status(409).json({ message: "This contract is not waiting for your signature" });
+      }
+      const signingToken = newToken();
+      await storage.updateContractSigningInfo(contract.id, { signingToken });
+      res.json({ path: `${contract.signingMode === 'acknowledgment' ? '/acknowledge' : '/sign'}/${signingToken}` });
+    } catch (error: any) {
+      console.error("Error creating signing link:", error?.message || error);
+      res.status(500).json({ message: "Failed to open the contract for signing" });
+    }
+  });
+
   // Send contract for signing via email
-  app.post('/api/contracts/:id/send-for-signing', authMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/send-for-signing', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const userId = req.user?.id;
@@ -6519,9 +6134,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         // fall through — sending still proceeds with whatever document is on the contract row
       }
 
-      // Reuse the existing signing token if the contract already has one — otherwise mint a new one.
-      // Stable tokens mean a re-send (intentional or accidental) doesn't break already-emailed links.
-      const signingToken = (contract as any).signingToken || generateSigningToken();
+      // Only the hash is stored, so every send makes a new link and the previous one stops working.
+      const signingToken = newToken();
 
       // Refresh emailSentAt so audit trail still records this resend.
       await storage.updateContractSigningInfo(id, {
@@ -6531,7 +6145,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Build the link using FRONTEND_URL for correct domain. Both public routes render the
       // same page; the path only makes the email read naturally.
-      const frontendUrl = process.env.FRONTEND_URL || `${req.protocol}://${req.get('host')}`;
+      const frontendUrl = getEmailBaseUrl();
       const signingLink = `${frontendUrl}${isAcknowledgment ? '/acknowledge' : '/sign'}/${signingToken}`;
 
       // Get worker and business details for the email
@@ -6600,7 +6214,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Re-render saved contractDocument for a single contract.
   // Useful when remuneration lines / role title / job description were filled in *after*
   // the contract was originally generated and the saved document needs to catch up.
-  app.post('/api/contracts/:id/refresh-document', authMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/refresh-document', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const userId = req.user?.id;
@@ -6663,7 +6277,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Same authorisation gate as other contract reads: SDP internal can see
       // everything; business users only see their own contracts.
       const userType = req.user?.userType;
-      if (userType !== 'sdp_internal') {
+      if (userType === 'sdp_internal') {
+        if (!sdpCanAccessAny(req.user, contract.businessId)) return res.status(403).json({ message: "Unauthorized" });
+      } else if (userType !== 'business_user') {
+        return res.status(403).json({ message: "Unauthorized" });
+      } else {
         const business = await storage.getPrimaryBusinessForUser(req.user?.id);
         if (!business || (contract.businessId !== business.id && (contract as any).customerBusinessId !== business.id)) {
           return res.status(403).json({ message: "Unauthorized" });
@@ -6704,20 +6322,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get('/api/contracts/:id/rate-lines', authMiddleware, async (req: any, res) => {
+  // On internal work the client rate holds what SDP charges the business: SDP only.
+  const hidesSdpCharge = (req: any, contract: any) => req.user?.userType !== 'sdp_internal' && !contract?.isForClient;
+  const rateLineBody = (req: any, contract: any) => {
+    const body: any = pick(req.body, RATE_LINE_FIELDS);
+    for (const key of ['startDate', 'endDate']) if (key in body) body[key] = body[key] ? new Date(body[key]) : null;
+    if (hidesSdpCharge(req, contract)) delete body.clientRate;
+    return body;
+  };
+
+  app.get('/api/contracts/:id/rate-lines', authMiddleware, guardContract('read'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
       if (!contract) return res.status(404).json({ message: "Contract not found" });
       const lines = await storage.getContractRateLines(id);
-      res.json(lines);
+      // Only SDP and the employer see the billed rate, and on internal work (what SDP charges) only SDP.
+      const viewer = req.contractViewer;
+      const showClientRate = viewer === 'sdp' || (viewer === 'employer' && !!(contract as any).isForClient);
+      res.json(showClientRate ? lines : lines.map(withoutClientRate));
     } catch (error: any) {
       console.error("Error fetching contract rate lines:", error);
       res.status(500).json({ message: "Failed to fetch rate lines" });
     }
   });
 
-  app.get('/api/contracts/:id/tier-discounts', authMiddleware, async (req: any, res) => {
+  app.get('/api/contracts/:id/tier-discounts', authMiddleware, guardContract('read_internal'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
@@ -6738,12 +6368,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/contracts/:id/rate-lines', authMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/rate-lines', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
       if (!contract) return res.status(404).json({ message: "Contract not found" });
-      const line = await storage.createContractRateLine({ ...req.body, contractId: id });
+      const line = await storage.createContractRateLine({ ...rateLineBody(req, contract), contractId: id } as any);
       res.status(201).json(line);
     } catch (error: any) {
       console.error("Error creating contract rate line:", error);
@@ -6751,7 +6381,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/contracts/:id/rate-lines/replace', authMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/rate-lines/replace', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
@@ -6760,7 +6390,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const lines = (req.body.lines || [])
         .filter((l: any) => l && l.projectName && l.rate !== '' && l.rate != null)
         .map((l: any, i: number) => ({
-          ...l,
+          ...pick(l, RATE_LINE_FIELDS),
           contractId: id,
           sortOrder: i,
           rate: String(l.rate),
@@ -6770,27 +6400,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
           endDate: l.endDate ? new Date(l.endDate) : null,
           notes: emptyToNull(l.notes),
         }));
+      // On internal work the client rate is SDP's charge, which the business never
+      // sees: keep the stored value when the business saves its rates.
+      if (hidesSdpCharge(req, contract)) {
+        const before = await storage.getContractRateLines(id);
+        for (const line of lines) {
+          const old = before.find((b) => b.projectName === line.projectName && (b.projectCode ?? null) === line.projectCode);
+          line.clientRate = old?.clientRate ?? null;
+        }
+      }
       const saved = await storage.replaceContractRateLines(id, lines);
-      res.json(saved);
+      res.json(hidesSdpCharge(req, contract) ? saved.map(withoutClientRate) : saved);
     } catch (error: any) {
       console.error("Error replacing contract rate lines:", error);
       res.status(500).json({ message: "Failed to replace rate lines" });
     }
   });
 
-  app.patch('/api/contracts/:id/rate-lines/:lineId', authMiddleware, async (req: any, res) => {
+  app.patch('/api/contracts/:id/rate-lines/:lineId', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
-      const { lineId } = req.params;
-      const line = await storage.updateContractRateLine(lineId, req.body);
-      res.json(line);
+      const { id, lineId } = req.params;
+      const lines = await storage.getContractRateLines(id);
+      if (!lines.some((l) => l.id === lineId)) return res.status(404).json({ message: "Rate line not found on this contract" });
+      const line = await storage.updateContractRateLine(lineId, rateLineBody(req, req.contract) as any);
+      res.json(hidesSdpCharge(req, req.contract) ? withoutClientRate(line) : line);
     } catch (error: any) {
       res.status(500).json({ message: "Failed to update rate line" });
     }
   });
 
-  app.delete('/api/contracts/:id/rate-lines/:lineId', authMiddleware, async (req: any, res) => {
+  app.delete('/api/contracts/:id/rate-lines/:lineId', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
-      const { lineId } = req.params;
+      const { id, lineId } = req.params;
+      const lines = await storage.getContractRateLines(id);
+      if (!lines.some((l) => l.id === lineId)) return res.status(404).json({ message: "Rate line not found on this contract" });
       await storage.deleteContractRateLine(lineId);
       res.json({ success: true });
     } catch (error: any) {
@@ -6808,7 +6451,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     next();
   };
 
-  app.get('/api/contracts/:id/billing-lines', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.get('/api/contracts/:id/billing-lines', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
@@ -6821,7 +6464,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/contracts/:id/billing-lines', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/billing-lines', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
@@ -6859,7 +6502,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.put('/api/contracts/:id/billing-lines', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.put('/api/contracts/:id/billing-lines', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
@@ -6873,9 +6516,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch('/api/contracts/:id/billing-lines/:lineId', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.patch('/api/contracts/:id/billing-lines/:lineId', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id: contractRouteId, lineId } = req.params;
+      if (!(await storage.getContractBillingLines(contractRouteId)).some((l) => l.id === lineId)) {
+        return res.status(404).json({ message: "Line not found on this contract" });
+      }
       const { id, contractId, createdAt, updatedAt, ...updates } = req.body;
       if (updates.paidBy === 'host_client') {
         const contract = await storage.getContract(contractRouteId);
@@ -6891,9 +6537,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.delete('/api/contracts/:id/billing-lines/:lineId', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.delete('/api/contracts/:id/billing-lines/:lineId', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { lineId } = req.params;
+      if (!(await storage.getContractBillingLines(req.params.id)).some((l) => l.id === lineId)) {
+        return res.status(404).json({ message: "Line not found on this contract" });
+      }
       await storage.deleteContractBillingLine(lineId);
       res.json({ success: true });
     } catch (error: any) {
@@ -6902,7 +6551,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Remuneration Lines — SDP internal management (individual CRUD)
-  app.get('/api/contracts/:id/remuneration-lines', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.get('/api/contracts/:id/remuneration-lines', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const lines = await storage.getRemunerationLinesByContractId(id);
@@ -6912,7 +6561,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.post('/api/contracts/:id/remuneration-lines', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/remuneration-lines', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const contract = await storage.getContract(id);
@@ -6924,21 +6573,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch('/api/contracts/:id/remuneration-lines/:lineId', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.patch('/api/contracts/:id/remuneration-lines/:lineId', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { lineId } = req.params;
+      if (!(await storage.getRemunerationLinesByContractId(req.params.id)).some((l) => l.id === lineId)) {
+        return res.status(404).json({ message: "Line not found on this contract" });
+      }
       const { id, contractId, createdAt, updatedAt, ...patch } = req.body;
       const line = await storage.updateRemunerationLine(lineId, patch);
       res.json(line);
     } catch (error: any) {
       console.error('Error updating remuneration line:', error);
-      res.status(500).json({ message: "Failed to update remuneration line", error: error.message });
+      res.status(500).json({ message: "Failed to update remuneration line" });
     }
   });
 
-  app.delete('/api/contracts/:id/remuneration-lines/:lineId', authMiddleware, sdpOnlyMiddleware, async (req: any, res) => {
+  app.delete('/api/contracts/:id/remuneration-lines/:lineId', authMiddleware, sdpOnlyMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { lineId } = req.params;
+      if (!(await storage.getRemunerationLinesByContractId(req.params.id)).some((l) => l.id === lineId)) {
+        return res.status(404).json({ message: "Line not found on this contract" });
+      }
       await storage.deleteRemunerationLine(lineId);
       res.json({ success: true });
     } catch (error: any) {
@@ -6957,7 +6612,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const countryId = (req.query.countryId as string | undefined) || undefined;
       if (sdpRole) {
         const items = await storage.getAllPayItems(countryId);
-        return res.json(items);
+        return res.json(items.filter((i: any) => !i.businessId || sdpCanAccessAny(req.user, i.businessId)));
       }
       if (userType === 'business_user' && userId) {
         const business = await storage.getPrimaryBusinessForUser(userId);
@@ -6990,6 +6645,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (sdpRole) {
         // SDP users may create global (businessId=null) or business-scoped
         businessId = data.businessId ?? null;
+        if (businessId ? !sdpCanAccessAny(req.user, businessId) : !isSdpAdmin(req.user)) {
+          return res.status(403).json({ message: 'Not authorized to create this pay item' });
+        }
       } else if (userType === 'business_user') {
         const business = await storage.getPrimaryBusinessForUser(userId);
         if (!business) return res.status(403).json({ message: 'No business found for user' });
@@ -7018,7 +6676,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Authorization: SDP can edit any; business user can only edit own
       if (sdpRole) {
-        // ok
+        if (existing.businessId ? !sdpCanAccessAny(req.user, existing.businessId) : !isSdpAdmin(req.user)) {
+          return res.status(403).json({ message: 'Not authorized for this pay item' });
+        }
       } else if (userType === 'business_user' && userId) {
         const business = await storage.getPrimaryBusinessForUser(userId);
         if (!business || existing.businessId !== business.id) {
@@ -7028,13 +6688,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: 'Not authorized' });
       }
 
-      // Don't let non-SDP users move a row between businesses or to global
-      const update: any = { ...req.body };
-      if (!sdpRole) delete update.businessId;
-      delete update.id;
-      delete update.createdAt;
-      delete update.updatedAt;
-      delete update.createdBy;
+      // Only an SDP admin moves a row between businesses or to global.
+      const parsedItem = insertPayItemSchema.partial().safeParse(req.body ?? {});
+      if (!parsedItem.success) {
+        return res.status(400).json({ message: 'Invalid pay item data', errors: parsedItem.error.errors });
+      }
+      const update: any = pick(parsedItem.data, [
+        'name', 'type', 'countryId', 'defaultAmount', 'defaultFrequency', 'defaultPaymentTrigger', 'isActive',
+        ...(isSdpAdmin(req.user) ? ['businessId'] : []),
+      ]);
 
       const updated = await storage.updatePayItem(id, update);
       res.json(updated);
@@ -7053,7 +6715,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const existing = await storage.getPayItem(id);
       if (!existing) return res.status(404).json({ message: 'Pay item not found' });
       if (sdpRole) {
-        // ok
+        if (existing.businessId ? !sdpCanAccessAny(req.user, existing.businessId) : !isSdpAdmin(req.user)) {
+          return res.status(403).json({ message: 'Not authorized for this pay item' });
+        }
       } else if (userType === 'business_user' && userId) {
         const business = await storage.getPrimaryBusinessForUser(userId);
         if (!business || existing.businessId !== business.id) {
@@ -7071,7 +6735,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Contract Recall route
-  app.post('/api/contracts/:id/recall', authMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/recall', authMiddleware, guardContract('write'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const userId = req.user?.id;
@@ -7109,7 +6773,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Renegotiate / reissue a fully-signed contract. Marks the existing signed instance as
   // expired (preserves audit trail) and clears the contract-row signing fields so the
   // contract returns to a draft state — admins can then edit, refresh, and re-send for signing.
-  app.post('/api/contracts/:id/renegotiate', authMiddleware, async (req: any, res) => {
+  app.post('/api/contracts/:id/renegotiate', authMiddleware, guardContract('sdp'), async (req: any, res) => {
     try {
       const { id } = req.params;
       const userType = req.user?.userType;
@@ -7142,6 +6806,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         signedOnBehalfDate: null,
         signedOnBehalfNote: null,
         signingToken: null,
+        signingTokenExpiresAt: null,
         signingIpAddress: null,
         signingLocation: null,
         signingUserAgent: null,
@@ -7159,6 +6824,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Purchase Orders routes
+  // Same rule as guardContract, for routes whose contract is not `:id`.
+  const contractAllows = async (req: any, contractId: string, access: ContractAccess): Promise<boolean> => {
+    const contract = await storage.getContractById(contractId);
+    return !!contract && viewerAllows(await resolveContractViewer(req.user, contract as any), access);
+  };
+
   app.get('/api/purchase-orders', authMiddleware, async (req: any, res) => {
     try {
       const userId = req.user?.id;
@@ -7166,23 +6837,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { contractId, businessId: queryBusinessId } = req.query;
 
       if (contractId) {
+        if (!(await contractAllows(req, String(contractId), 'write'))) {
+          return res.status(403).json({ message: "You do not have access to this contract" });
+        }
         const pos = await storage.getPurchaseOrdersByContract(contractId as string);
         return res.json(pos);
       }
 
       if (userType === 'sdp_internal') {
         if (queryBusinessId) {
+          if (!sdpCanAccessAny(req.user, String(queryBusinessId))) return res.json([]);
           const pos = await storage.getPurchaseOrdersForBusiness(queryBusinessId as string);
           return res.json(pos);
         }
         const pos = await storage.getAllPurchaseOrders();
-        return res.json(pos);
+        return res.json(pos.filter((po: any) => sdpCanAccessAny(req.user, po.contract?.businessId)));
       }
 
+      if (userType !== 'business_user') return res.status(403).json({ message: "Access denied" });
       const business = await storage.getPrimaryBusinessForUser(userId);
       if (!business) return res.json([]);
       const pos = await storage.getPurchaseOrdersForBusiness(business.id);
-      res.json(pos);
+      res.json(pos.map((po: any) => ({ ...po, contract: po.contract ? contractForViewer(po.contract, 'employer') : po.contract })));
     } catch (error: any) {
       console.error("Error fetching purchase orders:", error);
       res.status(500).json({ message: "Failed to fetch purchase orders" });
@@ -7199,6 +6875,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           errors: parsed.error.errors,
         });
       }
+      if (!(await contractAllows(req, parsed.data.contractId, 'write'))) {
+        return res.status(403).json({ message: "You do not have access to this contract" });
+      }
       const po = await storage.createPurchaseOrder(parsed.data as any);
       res.status(201).json(po);
     } catch (error: any) {
@@ -7210,9 +6889,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch('/api/purchase-orders/:id', authMiddleware, async (req: any, res) => {
     try {
       const { id } = req.params;
+      const existing = await storage.getPurchaseOrderById(id);
+      if (!existing) return res.status(404).json({ message: "Purchase order not found" });
+      if (!(await contractAllows(req, existing.contractId, 'write'))) {
+        return res.status(403).json({ message: "You do not have access to this purchase order" });
+      }
       // PATCH is a partial update — derive an optional/partial shape from the
       // insert schema so callers can send just the fields they want to change.
-      const parsed = insertPurchaseOrderSchema.partial().safeParse(req.body);
+      const parsed = insertPurchaseOrderSchema.omit({ contractId: true }).partial().safeParse(req.body);
       if (!parsed.success) {
         const firstError = parsed.error.errors[0];
         return res.status(400).json({
@@ -7231,6 +6915,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete('/api/purchase-orders/:id', authMiddleware, async (req: any, res) => {
     try {
       const { id } = req.params;
+      const existing = await storage.getPurchaseOrderById(id);
+      if (!existing) return res.status(404).json({ message: "Purchase order not found" });
+      if (!(await contractAllows(req, existing.contractId, 'write'))) {
+        return res.status(403).json({ message: "You do not have access to this purchase order" });
+      }
       await storage.deletePurchaseOrder(id);
       res.json({ success: true });
     } catch (error: any) {
@@ -7245,16 +6934,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userType = req.user?.userType;
       
       if (userType === 'worker') {
-        // Workers can see all available role titles for their profile
+        // Global titles and those of the businesses the worker has contracts with.
+        const worker = await storage.getWorkerByUserId(userId);
+        const own = new Set((worker ? await storage.getContractsByWorker(worker.id) : []).map((c: any) => c.businessId));
         const roleTitles = await storage.getAllRoleTitles();
-        res.json(roleTitles);
+        res.json(roleTitles.filter((r) => !r.businessId || own.has(r.businessId)));
         return;
       }
       
       if (userType === 'sdp_internal') {
-        // SDP internal users can see all role titles
         const roleTitles = await storage.getAllRoleTitles();
-        res.json(roleTitles);
+        res.json(roleTitles.filter((r) => !r.businessId || sdpCanAccessAny(req.user, r.businessId)));
         return;
       }
       
@@ -7279,6 +6969,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post('/api/role-titles', authMiddleware, async (req: any, res) => {
     try {
       const userId = req.user?.id;
+      if (req.user?.userType !== 'business_user') return res.status(403).json({ message: "Access denied" });
       const business = await storage.getPrimaryBusinessForUser(userId);
       
       if (!business) {
@@ -7298,28 +6989,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Contract template routes (admin only for now)
-  app.get('/api/contract-templates', async (req, res) => {
-    try {
-      const templates = await storage.getContractTemplates();
-      res.json(templates);
-    } catch (error: any) {
-      console.error("Error fetching contract templates:", error);
-      res.status(500).json({ message: "Failed to fetch contract templates" });
-    }
-  });
-
-  app.post('/api/contract-templates', async (req, res) => {
-    try {
-      const data = insertContractTemplateSchema.parse(req.body);
-      const template = await storage.createContractTemplate(data);
-      res.json(template);
-    } catch (error: any) {
-      console.error("Error creating contract template:", error);
-      res.status(400).json({ message: "Failed to create contract template" });
-    }
-  });
-
   // Timesheet routes
   app.get('/api/timesheets', authMiddleware, async (req: any, res) => {
     try {
@@ -7331,12 +7000,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Hoisted above the worker branch so worker timesheets also get the contract name etc.
       const attachContractMeta = async (ts: any) => {
         if (!ts.contractId) {
-          console.log(`[timesheet] no contractId for timesheet ${ts.id} — skipping enrichment`);
           return ts;
         }
         try {
           const c: any = await storage.getContractById(ts.contractId);
-          console.log(`[timesheet] enrich ts=${ts.id} contractId=${ts.contractId} → contractName=${JSON.stringify(c?.contractName)} customRoleTitle=${JSON.stringify(c?.customRoleTitle)} roleTitleId=${c?.roleTitleId || null}`);
           // Resolve role title text so the UI doesn't have to look it up — gives us a third
           // fallback when neither contractName nor customRoleTitle is set on the contract.
           let roleTitleText: string | null = null;
@@ -7369,9 +7036,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
                   rate: c.rate,
                   rateType: c.rateType,
                   currency: c.currency,
-                  customerBillingRate: c.customerBillingRate,
+                  customerBillingRate: userType === 'worker' || (userType === 'business_user' && !c.isForClient) ? null : c.customerBillingRate,
                   customerBillingRateType: c.customerBillingRateType,
-                  customerCurrency: c.customerCurrency,
+                  customerCurrency: userType === 'worker' ? null : c.customerCurrency,
                   isForClient: c.isForClient,
                   businessId: c.businessId,
                   customerBusinessId: c.customerBusinessId,
@@ -7442,7 +7109,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (userType === 'sdp_internal') {
         // SDP internal users can see all timesheets; include sdpInvoiced flag
-        const allTimesheets = await storage.getAllTimesheets();
+        const allTimesheets = (await storage.getAllTimesheets()).filter((ts: any) => sdpCanAccessAny(req.user, ts.businessId));
         const timesheetsWithFlag = await Promise.all(allTimesheets.map(async (ts) => {
           const link = await storage.getTimesheetSdpInvoiceLink(ts.id);
           const sdpInvoiced = !!link && link.invoiceStatus !== 'void' && link.invoiceStatus !== 'cancelled';
@@ -7471,17 +7138,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Error fetching timesheets:", error);
       res.status(500).json({ message: "Failed to fetch timesheets" });
-    }
-  });
-
-  app.get('/api/timesheets/worker/:workerId', authMiddleware, async (req: any, res) => {
-    try {
-      const { workerId } = req.params;
-      const timesheets = await storage.getTimesheetsByWorker(workerId);
-      res.json(timesheets);
-    } catch (error: any) {
-      console.error("Error fetching worker timesheets:", error);
-      res.status(500).json({ message: "Failed to fetch worker timesheets" });
     }
   });
 
@@ -7566,6 +7222,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           if (!hasAccess) {
             return res.status(403).json({ message: "Unauthorized to create timesheets for this worker" });
           }
+        }
+
+        if (userType === 'sdp_internal' && !sdpCanAccessAny(req.user, contract.businessId)) {
+          return res.status(403).json({ message: "This business is outside your access." });
         }
 
         if (!contract.requiresTimesheet) {
@@ -7746,7 +7406,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
               || (contract?.roleTitleId ? (await storage.getRoleTitle(contract.roleTitleId).catch(() => null))?.title : '')
               || 'Contract';
 
-            const baseUrl = process.env.FRONTEND_URL || `${req.protocol}://${req.get('host')}`;
+            const baseUrl = getEmailBaseUrl();
             // Deep link to this timesheet. A visitor who is not signed in is sent to
             // /login?redirect=… by AuthenticatedLayout and lands back here afterwards.
             const reviewLink = `${baseUrl}/timesheets?open=${id}`;
@@ -7884,7 +7544,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { id: timesheetId } = req.params;
       const userId = req.user?.id;
-      const userType = req.user?.userType;
       const { fileName, fileUrl, fileSize, mimeType } = req.body;
       
       // Validate required fields
@@ -7898,30 +7557,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
       
-      // Authorization check
-      if (userType === 'worker') {
-        const worker = await storage.getWorkerByUserId(userId);
-        if (!worker || worker.id !== timesheet.workerId) {
-          return res.status(403).json({ message: "Unauthorized to add attachments to this timesheet" });
-        }
-      } else if (userType === 'business_user') {
-        // Check if user has access to the business via ownership or accessibleBusinessIds
-        const accessibleBusinessIds = req.user?.accessibleBusinessIds || [];
-        const ownedBusiness = await storage.getPrimaryBusinessForUser(userId);
-        const hasAccess = (ownedBusiness && ownedBusiness.id === timesheet.businessId) || 
-                         accessibleBusinessIds.includes(timesheet.businessId);
-        
-        if (!hasAccess) {
-          return res.status(403).json({ message: "Unauthorized to add attachments to this timesheet" });
-        }
-      } else if (userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Unauthorized to add attachments" });
+      const access = await resolveTimesheetAccess(req.user, timesheet, 'manage');
+      if (!access.allowed) return res.status(access.status).json({ message: access.message });
+
+      // The timesheet dialog only records the file's name (`local://<name>`);
+      // a real path must be a file this user uploaded.
+      let storedUrl = String(fileUrl);
+      if (!storedUrl.startsWith('local://')) {
+        const claimed = await claimUploadedObject(userId, storedUrl, DOCUMENT_LIMITS);
+        if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+        storedUrl = claimed.data.objectPath;
       }
-      
+
       const attachment = await storage.createTimesheetAttachment({
         timesheetId,
         fileName,
-        fileUrl,
+        fileUrl: storedUrl,
         fileSize,
         mimeType,
         uploadedBy: userId,
@@ -7937,8 +7588,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get('/api/timesheets/:id/attachments', authMiddleware, async (req: any, res) => {
     try {
       const { id: timesheetId } = req.params;
-      const userId = req.user?.id;
-      const userType = req.user?.userType;
       
       // Get the timesheet to verify access
       const timesheet = await storage.getTimesheetById(timesheetId);
@@ -7946,26 +7595,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
       
-      // Authorization check
-      if (userType === 'worker') {
-        const worker = await storage.getWorkerByUserId(userId);
-        if (!worker || worker.id !== timesheet.workerId) {
-          return res.status(403).json({ message: "Unauthorized to view attachments for this timesheet" });
-        }
-      } else if (userType === 'business_user') {
-        // Check if user has access to the business via ownership or accessibleBusinessIds
-        const accessibleBusinessIds = req.user?.accessibleBusinessIds || [];
-        const ownedBusiness = await storage.getPrimaryBusinessForUser(userId);
-        const hasAccess = (ownedBusiness && ownedBusiness.id === timesheet.businessId) || 
-                         accessibleBusinessIds.includes(timesheet.businessId);
-        
-        if (!hasAccess) {
-          return res.status(403).json({ message: "Unauthorized to view attachments for this timesheet" });
-        }
-      } else if (userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Unauthorized to view attachments" });
-      }
-      
+      const access = await resolveTimesheetAccess(req.user, timesheet, 'read');
+      if (!access.allowed) return res.status(access.status).json({ message: access.message });
+
       const attachments = await storage.getTimesheetAttachments(timesheetId);
       res.json(attachments);
     } catch (error: any) {
@@ -7977,8 +7609,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete('/api/timesheets/:timesheetId/attachments/:attachmentId', authMiddleware, async (req: any, res) => {
     try {
       const { timesheetId, attachmentId } = req.params;
-      const userId = req.user?.id;
-      const userType = req.user?.userType;
       
       // Get the timesheet to verify access
       const timesheet = await storage.getTimesheetById(timesheetId);
@@ -7986,26 +7616,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Timesheet not found" });
       }
       
-      // Authorization check
-      if (userType === 'worker') {
-        const worker = await storage.getWorkerByUserId(userId);
-        if (!worker || worker.id !== timesheet.workerId) {
-          return res.status(403).json({ message: "Unauthorized to delete attachments from this timesheet" });
-        }
-      } else if (userType === 'business_user') {
-        // Check if user has access to the business via ownership or accessibleBusinessIds
-        const accessibleBusinessIds = req.user?.accessibleBusinessIds || [];
-        const ownedBusiness = await storage.getPrimaryBusinessForUser(userId);
-        const hasAccess = (ownedBusiness && ownedBusiness.id === timesheet.businessId) || 
-                         accessibleBusinessIds.includes(timesheet.businessId);
-        
-        if (!hasAccess) {
-          return res.status(403).json({ message: "Unauthorized to delete attachments from this timesheet" });
-        }
-      } else if (userType !== 'sdp_internal') {
-        return res.status(403).json({ message: "Unauthorized to delete attachments" });
+      const access = await resolveTimesheetAccess(req.user, timesheet, 'manage');
+      if (!access.allowed) return res.status(access.status).json({ message: access.message });
+
+      const attachments = await storage.getTimesheetAttachments(timesheetId);
+      if (!attachments.some((a) => a.id === attachmentId)) {
+        return res.status(404).json({ message: "Attachment not found on this timesheet" });
       }
-      
       await storage.deleteTimesheetAttachment(attachmentId);
       res.json({ message: "Attachment deleted successfully" });
     } catch (error: any) {
@@ -8049,6 +7666,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (Number.isNaN(Number(amount)) || Number.isNaN(new Date(date).getTime())) {
         return res.status(400).json({ message: "amount must be a number and date a valid date" });
       }
+      let receiptPath: string | null = null;
+      if (receiptUrl) {
+        const claimed = await claimUploadedObject(req.user?.id, receiptUrl, DOCUMENT_LIMITS);
+        if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+        receiptPath = claimed.data.objectPath;
+      }
       const expense = await storage.createTimesheetExpense({
         timesheetId: req.params.id,
         date,
@@ -8056,7 +7679,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         description,
         amount: String(amount),
         currency: currency || 'AUD',
-        receiptUrl: receiptUrl || null,
+        receiptUrl: receiptPath,
         notes: notes || null,
       });
       res.json(expense);
@@ -8071,8 +7694,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!(await loadTimesheetForExpenses(req, res, 'manage'))) return;
       const body = req.body ?? {};
       const patch: Record<string, unknown> = {};
-      for (const key of ['category', 'description', 'currency', 'receiptUrl', 'notes'] as const) {
+      for (const key of ['category', 'description', 'currency', 'notes'] as const) {
         if (body[key] !== undefined) patch[key] = body[key];
+      }
+      if (body.receiptUrl === null || body.receiptUrl === '') {
+        patch.receiptUrl = null;
+      } else if (body.receiptUrl !== undefined) {
+        const claimed = await claimUploadedObject(req.user?.id, body.receiptUrl, DOCUMENT_LIMITS);
+        if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+        patch.receiptUrl = claimed.data.objectPath;
       }
       if (body.amount !== undefined) {
         if (Number.isNaN(Number(body.amount))) return res.status(400).json({ message: "amount must be a number" });
@@ -8120,7 +7750,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       if (userType === 'sdp_internal') {
         // SDP internal users can see all leave requests
-        const allLeaveRequests = await storage.getAllLeaveRequests();
+        const allLeaveRequests = (await storage.getAllLeaveRequests()).filter((lr: any) => sdpCanAccessAny(req.user, lr.businessId));
         res.json(allLeaveRequests);
         return;
       }
@@ -8160,7 +7790,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Coerce date fields. The client sends "YYYY-MM-DD" strings from the
       // <input type="date">; drizzle's timestamp adapter calls .toISOString()
       // on the value and crashes if it's still a string.
-      const body = { ...req.body };
+      const body: any = pick(req.body, ['contractId', 'workerId', 'businessId', 'leaveType', 'startDate', 'endDate', 'totalDays', 'reason']);
+      if (body.totalDays !== undefined) body.totalDays = String(body.totalDays);
       if (typeof body.startDate === 'string') body.startDate = new Date(body.startDate);
       if (typeof body.endDate === 'string') body.endDate = new Date(body.endDate);
 
@@ -8207,8 +7838,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const leaveRequest = await storage.createLeaveRequest(leaveRequestData);
         res.json(leaveRequest);
       } else {
-        // Business users and SDP internal
-        const leaveRequest = await storage.createLeaveRequest(body);
+        // On behalf of a worker: the business must be the caller's (or in the
+        // SDP user's scope) and must employ the worker or hold a contract with them.
+        const { contractId: _contractId, ...leaveBody } = body;
+        const ownBusiness = userType === 'business_user' ? await storage.getPrimaryBusinessForUser(userId) : null;
+        const worker = leaveBody.workerId ? await storage.getWorkerById(leaveBody.workerId) : undefined;
+        const businessId = userType === 'business_user' ? ownBusiness?.id : leaveBody.businessId;
+        const allowed = !!worker && !!businessId
+          && (userType === 'business_user' || (userType === 'sdp_internal' && sdpCanAccessAny(req.user, businessId)))
+          && (worker.businessId === businessId
+            || await isWorkerLinkedToBusiness(worker.id, businessId)
+            || (await storage.getContractsByWorker(worker.id)).some((c: any) => c.businessId === businessId));
+        if (!allowed) return res.status(403).json({ message: "You cannot create leave for this worker" });
+        const leaveRequest = await storage.createLeaveRequest({ ...leaveBody, businessId });
         res.json(leaveRequest);
       }
     } catch (error: any) {
@@ -8236,6 +7878,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.user?.id;
       const userType = req.user?.userType;
 
+      if (!['approved', 'rejected', 'cancelled'].includes(status)) {
+        return res.status(400).json({ message: "Invalid status" });
+      }
+
       const existing = await storage.getLeaveRequestById(id);
       if (!existing) return res.status(404).json({ message: "Leave request not found" });
 
@@ -8245,7 +7891,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (userType === 'business_user') {
         const ok = await isBusinessAuthorizedForLeave(userId, existing);
         if (!ok) return res.status(403).json({ message: "Unauthorized to action this leave request" });
-      } else if (userType !== 'sdp_internal') {
+      } else if (userType !== 'sdp_internal' || !sdpCanAccessAny(req.user, existing.businessId)) {
         return res.status(403).json({ message: "Unauthorized" });
       }
 
@@ -8282,7 +7928,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } else if (userType === 'business_user') {
         const ok = await isBusinessAuthorizedForLeave(userId, existing);
         if (!ok) return res.status(403).json({ message: "Unauthorized to edit this leave request" });
-      } else if (userType !== 'sdp_internal') {
+      } else if (userType !== 'sdp_internal' || !sdpCanAccessAny(req.user, existing.businessId)) {
         return res.status(403).json({ message: "Unauthorized" });
       }
 
@@ -8304,41 +7950,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error: any) {
       console.error("Error editing leave request:", error);
       res.status(400).json({ message: "Failed to edit leave request" });
-    }
-  });
-
-  app.post('/api/timesheet-entries', authMiddleware, async (req: any, res) => {
-    try {
-      const data = insertTimesheetEntrySchema.parse(req.body);
-      const entry = await storage.createTimesheetEntry(data);
-      res.json(entry);
-    } catch (error: any) {
-      console.error("Error creating timesheet entry:", error);
-      res.status(400).json({ message: "Failed to create timesheet entry" });
-    }
-  });
-
-  app.patch('/api/timesheet-entries/:id', authMiddleware, async (req: any, res) => {
-    try {
-      const { id } = req.params;
-      const { hoursWorked, description } = req.body;
-      
-      await storage.updateTimesheetEntry(id, hoursWorked, description);
-      res.json({ message: "Timesheet entry updated successfully" });
-    } catch (error: any) {
-      console.error("Error updating timesheet entry:", error);
-      res.status(400).json({ message: "Failed to update timesheet entry" });
-    }
-  });
-
-  app.get('/api/leave-requests/worker/:workerId', authMiddleware, async (req: any, res) => {
-    try {
-      const { workerId } = req.params;
-      const leaveRequests = await storage.getLeaveRequestsByWorker(workerId);
-      res.json(leaveRequests);
-    } catch (error: any) {
-      console.error("Error fetching worker leave requests:", error);
-      res.status(500).json({ message: "Failed to fetch worker leave requests" });
     }
   });
 
@@ -8393,7 +8004,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Workers: return only their own payslips. The /payslips page on the
       // worker sidebar reuses this endpoint so we don't need a separate route.
-      if (user.userType === 'worker') {
+      if (req.user.userType === 'worker') {
         const worker = await storage.getWorkerByUserId(user.id);
         if (!worker) return res.status(404).json({ message: "Worker profile not found" });
         const payslips = await storage.getPayslipsByWorker(worker.id);
@@ -8413,11 +8024,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // narrowed to their `accessibleCountries`. (Previously the gate ALSO
       // required `accessibleCountries.length > 0`, which 403'd super-admins
       // whose list is empty by design.)
-      if (user.userType !== 'sdp_internal') {
+      if (req.user.userType !== 'sdp_internal') {
         return res.status(403).json({ message: "Access denied." });
       }
 
-      const isAgent = user.sdpRole === 'sdp_agent';
+      const isAgent = !isSdpAdmin(req.user);
       const countryIds = isAgent ? (user.accessibleCountries || []) : [];
 
       // Agent with no country access still gets a 403 — otherwise they'd see
@@ -8426,7 +8037,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "No accessible countries assigned to this agent." });
       }
 
-      const payslips = await storage.getPayslipsByCountries(countryIds);
+      const payslips = (await storage.getPayslipsByCountries(countryIds)).filter((p) => sdpCanAccessAny(req.user, p.businessId));
       res.json(await presentPayslips(payslips));
     } catch (error: any) {
       console.error("Error fetching payslips:", error?.message ?? error);
@@ -8460,7 +8071,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // the payslips were issued for (rows of other businesses are filtered out).
       let payslips = await storage.getPayslipsByWorker(workerId);
       if (userType === 'sdp_internal') {
-        // all
+        payslips = payslips.filter((p: any) => sdpCanAccessAny(req.user, p.businessId));
       } else if (userType === 'worker') {
         const me = await storage.getWorkerByUserId(req.user.id);
         if (!me || me.id !== workerId) return res.status(403).json({ message: "Access denied" });
@@ -8496,12 +8107,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Access policy: SDP internal users, the owning worker's account,
       // and the employing business owner can fetch the URL.
       let allowed = false;
-      if (user.userType === 'sdp_internal') {
-        allowed = true;
-      } else if (user.userType === 'worker') {
+      if (req.user.userType === 'sdp_internal') {
+        allowed = sdpCanAccessAny(req.user, payslip.businessId);
+      } else if (req.user.userType === 'worker') {
         const worker = await storage.getWorkerByUserId(user.id);
         if (worker && worker.id === payslip.workerId) allowed = true;
-      } else if (user.userType === 'business_user') {
+      } else if (req.user.userType === 'business_user') {
         const business = await storage.getPrimaryBusinessForUser(user.id);
         if (business && business.id === payslip.businessId) allowed = true;
       }
@@ -8511,6 +8122,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const url = await objectStorageService.getDownloadURL(String(payslip.payslipFileUrl));
       res.json({ url });
     } catch (error: any) {
+      if (error instanceof ObjectNotFoundError) return res.status(404).json({ message: "The document is not available. Upload it again." });
       console.error("Error generating payslip download URL:", error?.message ?? error);
       res.status(500).json({ message: "Failed to generate download URL" });
     }
@@ -8522,7 +8134,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(userId);
       const isBusinessUploader = req.user?.userType === 'business_user';
 
-      if (!user || (user.userType !== 'sdp_internal' && !isBusinessUploader)) {
+      if (!user || (req.user.userType !== 'sdp_internal' && !isBusinessUploader)) {
         return res.status(403).json({ message: "Access denied." });
       }
 
@@ -8543,6 +8155,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         issuer = { businessId: business.id, businessEntityId: entityId };
       } else if (req.body?.workerId && req.body?.businessId) {
+        // Business in the SDP user's scope, and the worker works for it.
+        const worker = await storage.getWorkerById(String(req.body.workerId));
+        const businessId = String(req.body.businessId);
+        const allowed = !!worker && sdpCanAccessAny(req.user, businessId)
+          && (worker.businessId === businessId
+            || await isWorkerLinkedToBusiness(worker.id, businessId)
+            || (await storage.getContractsByWorker(worker.id)).some((c: any) => c.businessId === businessId));
+        if (!allowed) return res.status(403).json({ message: "You cannot upload a payslip for this worker and business." });
         issuer = {
           businessEntityId: await businessEntitiesService.ownEntityIdForWorker(String(req.body.workerId), String(req.body.businessId)),
         };
@@ -8552,24 +8172,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // `payslipFileUrl`. Map it before Zod-parsing so the upload URL
       // actually persists. Without this, the field is silently dropped
       // and the row saves with `payslipFileUrl = null`.
-      const { documentURL, ...rest } = req.body || {};
+      const { documentURL, payslipFileUrl: _ignored, ...rest } = req.body || {};
 
-      // Normalize the raw upload URL to the stable `/objects/<id>` path.
-      // The signed URL we just used is a PUT-only signature with a short
-      // TTL — using it later for GET produces a `SignatureDoesNotMatch`
-      // error from GCS. The proxy route (`GET /objects/:objectPath(*)`)
-      // streams via the GCS SDK with ACL checks, so it works for the
-      // lifetime of the file regardless of original signing method.
+      // Only a file the caller uploaded can be attached: the download route
+      // signs whatever path is stored here.
       let normalizedFileUrl: string | null = null;
       if (documentURL) {
-        try {
-          const objectStorageService = new ObjectStorageService();
-          normalizedFileUrl = objectStorageService.normalizeObjectEntityPath(String(documentURL));
-        } catch (normErr: any) {
-          // Local-dev fallback URLs (/api/dev-uploads/…) aren't on GCS, so
-          // they aren't normalizable — keep them as-is.
-          normalizedFileUrl = String(documentURL);
-        }
+        const claimed = await claimUploadedObject(userId, documentURL, DOCUMENT_LIMITS);
+        if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+        normalizedFileUrl = claimed.data.objectPath;
       }
 
       const data = insertPayslipSchema.parse({
@@ -8601,7 +8212,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Surface the validation message so the toast tells the user WHY.
       const message = error?.issues
         ? `Validation error: ${error.issues.map((i: any) => `${i.path?.join('.')}: ${i.message}`).join('; ')}`
-        : (error?.message || 'Failed to create payslip');
+        : (clientErrorMessage(error, 'Failed to create payslip'));
       res.status(400).json({ message });
     }
   });
@@ -8619,17 +8230,22 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const existing = await storage.getPayslipById(id);
       if (!existing) return res.status(404).json({ message: "Payslip not found" });
 
-      const isSdp = user.userType === 'sdp_internal';
+      const isSdp = req.user.userType === 'sdp_internal';
+      if (isSdp && !sdpCanAccessAny(req.user, existing.businessId)) return res.status(403).json({ message: "This business is outside your access." });
       if (!isSdp && !(req.user?.userType === 'business_user' && await businessOwnsPayslip(userId, existing as any))) {
         return res.status(403).json({ message: "Access denied." });
       }
 
-      const { documentURL, businessId: _b, workerId: _w, businessEntityId: _e, uploadedBy: _u, id: _i, ...rest } = req.body || {};
-      const updates: any = isSdp ? { ...req.body } : { ...rest };
-      delete updates.documentURL;
-      delete updates.businessEntityId;
-      delete updates.uploadedBy;
-      delete updates.id;
+      const { documentURL } = req.body || {};
+      const editable = [
+        'payDate', 'payPeriodStart', 'payPeriodEnd', 'grossTaxableWages', 'tax', 'netPay',
+        'superannuation', 'providentFund', 'kiwiSaver', 'currency', 'notes',
+        ...(isSdp ? ['workerId', 'businessId'] : []),
+      ];
+      const updates: any = {};
+      for (const key of editable) if (req.body?.[key] !== undefined) updates[key] = req.body[key];
+
+      if (updates.businessId && !sdpCanAccessAny(req.user, updates.businessId)) return res.status(403).json({ message: "This business is outside your access." });
 
       // Coerce date strings → Date so drizzle doesn't crash on the timestamp column.
       for (const k of ['payDate', 'payPeriodStart', 'payPeriodEnd']) {
@@ -8640,18 +8256,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      // Normalize uploaded file URL to /objects/<id> form (or pass through
-      // local-dev URLs).
-      if (documentURL !== undefined) {
+      // Keep the stored file, clear it, or attach one the caller uploaded.
+      if (documentURL !== undefined && documentURL !== existing.payslipFileUrl) {
         if (!documentURL) {
           updates.payslipFileUrl = null;
         } else {
-          try {
-            const svc = new ObjectStorageService();
-            updates.payslipFileUrl = svc.normalizeObjectEntityPath(String(documentURL));
-          } catch {
-            updates.payslipFileUrl = String(documentURL);
-          }
+          const claimed = await claimUploadedObject(userId, documentURL, DOCUMENT_LIMITS);
+          if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+          updates.payslipFileUrl = claimed.data.objectPath;
         }
       }
 
@@ -8662,7 +8274,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       try { console.error("Error updating payslip:", JSON.stringify(safe)); } catch {}
       const message = error?.issues
         ? `Validation error: ${error.issues.map((i: any) => `${i.path?.join('.')}: ${i.message}`).join('; ')}`
-        : (error?.message || 'Failed to update payslip');
+        : (clientErrorMessage(error, 'Failed to update payslip'));
       res.status(400).json({ message });
     }
   });
@@ -8677,15 +8289,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const existing = await storage.getPayslipById(id);
       if (!existing) return res.status(404).json({ message: "Payslip not found" });
 
-      if (user.userType !== 'sdp_internal' && !(req.user?.userType === 'business_user' && await businessOwnsPayslip(userId, existing as any))) {
+      if (req.user.userType !== 'sdp_internal' && !(req.user?.userType === 'business_user' && await businessOwnsPayslip(userId, existing as any))) {
         return res.status(403).json({ message: "Access denied." });
+      }
+
+      if (req.user.userType === 'sdp_internal' && !sdpCanAccessAny(req.user, existing.businessId)) {
+        return res.status(403).json({ message: "This business is outside your access." });
       }
 
       await storage.deletePayslip(id);
       res.json({ ok: true });
     } catch (error: any) {
       console.error("Error deleting payslip:", error?.message ?? error);
-      res.status(400).json({ message: error?.message || 'Failed to delete payslip' });
+      res.status(400).json({ message: clientErrorMessage(error, 'Failed to delete payslip') });
     }
   });
 
@@ -8700,15 +8316,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       let invoices: any[] = [];
-      if (user.userType === 'sdp_internal') {
-        invoices = await storage.getAllInvoices();
-      } else if (user.userType === 'business_user') {
+      if (req.user.userType === 'sdp_internal') {
+        invoices = (await storage.getAllInvoices()).filter((inv: any) => sdpCanAccessAny(req.user, inv.businessId));
+      } else if (req.user.userType === 'business_user') {
         const business = await storage.getPrimaryBusinessForUser(userId);
         if (!business) {
           return res.status(404).json({ message: 'Business not found' });
         }
         invoices = await storage.getInvoicesByBusiness(business.id);
-      } else if (user.userType === 'worker') {
+      } else if (req.user.userType === 'worker') {
         const worker = await storage.getWorkerByUserId(userId);
         if (!worker) {
           return res.status(404).json({ message: 'Worker profile not found' });
@@ -8771,14 +8387,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let contractorId: string;
       let businessId: string;
+      let invoiceWorker: Worker;
 
       // Worker users creating their own invoices
-      if (user.userType === 'worker') {
+      if (req.user.userType === 'worker') {
         const worker = await storage.getWorkerByUserId(userId);
         if (!worker || worker.workerType !== 'contractor') {
           return res.status(403).json({ message: 'Only contractors can create invoices' });
         }
         contractorId = worker.id;
+        invoiceWorker = worker;
         businessId = req.body.businessId;
         
         if (!businessId) {
@@ -8786,7 +8404,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       } 
       // Business users creating invoices for their third-party workers
-      else if (user.userType === 'business_user' || user.userType === 'sdp_internal') {
+      else if (req.user.userType === 'business_user' || req.user.userType === 'sdp_internal') {
         contractorId = req.body.contractorId;
         businessId = req.body.businessId;
         
@@ -8803,10 +8421,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!worker) {
           return res.status(404).json({ message: 'Worker not found' });
         }
+        invoiceWorker = worker;
+        if (req.user.userType === 'sdp_internal' && !sdpCanAccessAny(req.user, businessId)) {
+          return res.status(403).json({ message: "This business is outside your access." });
+        }
 
         // Verify business user has access to this worker — own worker OR a
         // worker shared into this business via an active association.
-        if (user.userType === 'business_user') {
+        if (req.user.userType === 'business_user') {
           const businesses = await storage.getBusinessesForUser(userId);
           const isOwnerOfTarget = businesses.some((b: Business) => b.id === businessId);
           if (!isOwnerOfTarget) {
@@ -8822,8 +8444,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: 'Unauthorized to create invoices' });
       }
 
+      // The business, contract and timesheet named must all be this worker's.
+      const workerContracts = await storage.getContractsByWorker(contractorId);
+      const { contractId, timesheetId } = req.body;
+      const timesheet = timesheetId ? await storage.getTimesheetById(timesheetId) : null;
+      const linkedToBusiness = invoiceWorker.businessId === businessId
+        || workerContracts.some((c: any) => c.businessId === businessId)
+        || await isWorkerLinkedToBusiness(contractorId, businessId);
+      const contractOk = !contractId || workerContracts.some((c: any) => c.id === contractId && c.businessId === businessId);
+      const timesheetOk = !timesheetId || (timesheet?.workerId === contractorId && timesheet?.businessId === businessId);
+      if (!linkedToBusiness || !contractOk || !timesheetOk) {
+        return res.status(403).json({ message: 'The business, contract or timesheet does not belong to this worker' });
+      }
+
       const data = insertInvoiceSchema.parse({
-        ...req.body,
+        ...pick(req.body, [
+          'invoiceNumber', 'invoiceDate', 'dueDate', 'periodStart', 'periodEnd', 'description', 'hoursWorked', 'hourlyRate',
+          'subtotal', 'taxAmount', 'totalAmount', 'currency', 'notes', 'contractId', 'timesheetId',
+        ]),
+        // Approval and payment go through PATCH /api/invoices/:id/status.
+        status: req.body.status === 'submitted' ? 'submitted' : 'draft',
         contractorId,
         businessId,
       });
@@ -8832,7 +8472,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json(invoice);
     } catch (error: any) {
       console.error('Error creating invoice:', error?.message || String(error));
-      res.status(400).json({ message: error?.message || 'Failed to create invoice' });
+      res.status(400).json({ message: clientErrorMessage(error, 'Failed to create invoice') });
     }
   });
 
@@ -8842,7 +8482,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(userId);
       const { timesheetId } = req.params;
       
-      if (!user || user.userType !== 'worker') {
+      if (!user || req.user.userType !== 'worker') {
         return res.status(403).json({ message: 'Only worker users can create invoices from timesheets' });
       }
 
@@ -8851,7 +8491,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: 'Only contractors can create invoices' });
       }
 
-      const invoice = await storage.createInvoiceFromTimesheet(timesheetId, req.body);
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet || timesheet.workerId !== worker.id) {
+        return res.status(404).json({ message: 'Timesheet not found' });
+      }
+
+      // Amounts, business and status always come from the timesheet.
+      const invoice = await storage.createInvoiceFromTimesheet(timesheetId, pick(req.body, ['currency', 'notes']));
       res.json(invoice);
     } catch (error: any) {
       console.error('Error creating invoice from timesheet:', error);
@@ -8866,6 +8512,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const userId = req.user?.id;
       const user = await storage.getUser(userId);
 
+      if (!(invoiceStatusEnum.enumValues as readonly string[]).includes(status)) {
+        return res.status(400).json({ message: 'Invalid status' });
+      }
+
       if (!user) {
         return res.status(403).json({ message: 'Access denied' });
       }
@@ -8878,14 +8528,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Workers may only flip their OWN draft invoice to "submitted" (i.e. send for approval).
       // Anything else (approve/reject/paid) stays restricted to business / SDP users.
-      if (user.userType === 'worker') {
+      if (req.user.userType === 'worker') {
         const worker = await storage.getWorkerByUserId(userId);
         const isOwn = !!worker && worker.id === invoice.contractorId;
         const isSendForApproval = invoice.status === 'draft' && status === 'submitted';
         if (!isOwn || !isSendForApproval) {
           return res.status(403).json({ message: 'Workers can only submit their own draft invoices' });
         }
-      } else if (user.userType !== 'business_user' && user.userType !== 'sdp_internal') {
+      } else if (req.user.userType === 'business_user') {
+        const business = await storage.getPrimaryBusinessForUser(userId);
+        if (!business || business.id !== invoice.businessId) {
+          return res.status(403).json({ message: 'This invoice belongs to another business' });
+        }
+      } else if (!sdpCanAccessAny(req.user, invoice.businessId)) {
         return res.status(403).json({ message: 'Access denied' });
       }
 
@@ -8926,6 +8581,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Keeps the SDP invoices an agent may see: billed to an assigned business or
+  // its host client, or raised by an assigned business. Admins: all.
+  const filterSdpInvoices = async <T extends { toBusinessId: string; fromBusinessId?: string | null }>(req: any, rows: T[]): Promise<T[]> => {
+    const billable = await sdpBillableBusinessIds(req.user);
+    return billable ? rows.filter((r) => billable.has(r.toBusinessId) || (!!r.fromBusinessId && billable.has(r.fromBusinessId))) : rows;
+  };
+  const canBillBusiness = async (req: any, businessId: string): Promise<boolean> => {
+    const billable = await sdpBillableBusinessIds(req.user);
+    return !billable || billable.has(businessId);
+  };
+  // A purchase order may be put on an invoice only when its contract is the billed business's (or its host client's).
+  const poMatchesBusiness = async (purchaseOrderId: string, toBusinessId: string): Promise<boolean> => {
+    const po = await storage.getPurchaseOrderById(purchaseOrderId);
+    const contract = po ? await storage.getContractById(po.contractId) : undefined;
+    return !!contract && (contract.businessId === toBusinessId || contract.customerBusinessId === toBusinessId);
+  };
+
   // SDP Invoice routes (for billing businesses)
   app.get('/api/sdp-invoices', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
     try {
@@ -8940,6 +8612,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         invoices = await storage.getAllSdpInvoices();
       }
       
+      invoices = await filterSdpInvoices(req, invoices);
+
       // Attach line items, contract info, and timesheet info to all invoices
       const enrichedInvoices = await Promise.all(
         invoices.map(async (inv) => {
@@ -9068,7 +8742,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
               if (fb) fromBusiness = { id: fb.id, name: fb.name };
             } catch {}
           }
-          return { ...inv, lineItems, contract, timesheet, payPeriod, worker, fromBusiness };
+          // The margin is between SDP and the employing business, never for the billed host client.
+          return { ...inv, suggestedMargin: null, lineItems, contract, timesheet, payPeriod, worker, fromBusiness };
         })
       );
 
@@ -9128,8 +8803,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
       
+      // Public page: keep SDP's margin, the author and the raw ids of our people off it.
+      const { suggestedMargin: _margin, createdBy: _createdBy, approvedBy: _approvedBy, ...publicInvoice } = invoiceRow as any;
+      void _margin; void _createdBy; void _approvedBy;
       res.json({
-        ...invoiceRow,
+        ...publicInvoice,
         lineItems,
         toBusiness: toBusiness ? { id: toBusiness.id, name: toBusiness.name } : null,
         fromBusiness: fromBusiness ? { id: fromBusiness.id, name: fromBusiness.name } : null,
@@ -9209,7 +8887,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       if (userType === 'sdp_internal') {
-        const allInvoices = await storage.getAllSdpInvoices();
+        const allInvoices = await filterSdpInvoices(req, await storage.getAllSdpInvoices());
         const clientInvoices = allInvoices.filter(inv =>
           inv.invoiceCategory === 'business_to_client' || inv.invoiceCategory === 'customer_billing'
         );
@@ -9267,6 +8945,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!toBusinessId || !description || !subtotal || !totalAmount || !currency || !invoiceDate || !dueDate || !fromCountryId) {
         return res.status(400).json({ message: 'Missing required fields: toBusinessId, description, subtotal, totalAmount, currency, invoiceDate, dueDate, fromCountryId' });
+      }
+
+      // Bill only this business's own host clients, for its own contracts.
+      const ownContracts = await storage.getContractsByBusiness(business.id);
+      const toBusiness = await storage.getBusinessById(toBusinessId);
+      if (!toBusiness || (toBusiness.parentBusinessId !== business.id && !ownContracts.some((c: any) => c.customerBusinessId === toBusinessId))) {
+        return res.status(403).json({ message: 'You can only invoice your own host clients' });
+      }
+      if (contractId && !ownContracts.some((c: any) => c.id === contractId)) {
+        return res.status(403).json({ message: 'This contract belongs to another business' });
       }
 
       // Generate invoice number
@@ -9329,12 +9017,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
         dueDate,
         periodStart,
         periodEnd,
-        ...otherFields
+        notes,
       } = req.body;
 
       // Validate basic fields
       if (!fromCountryId || !toBusinessId || !serviceType || !description || !subtotal || !currency) {
         return res.status(400).json({ message: 'Missing required fields' });
+      }
+
+      if (!(await canBillBusiness(req, toBusinessId))) return res.status(403).json({ message: "This business is outside your access." });
+      if (rawContractId) {
+        const contract = await storage.getContractById(rawContractId);
+        if (!contract || (contract.businessId !== toBusinessId && contract.customerBusinessId !== toBusinessId)) {
+          return res.status(400).json({ message: 'The contract does not belong to the selected business' });
+        }
+      }
+      if (req.body.purchaseOrderId && !(await poMatchesBusiness(req.body.purchaseOrderId, toBusinessId))) {
+        return res.status(400).json({ message: 'The purchase order does not belong to the selected business' });
       }
 
       // Get business and country data for cross-border determination
@@ -9397,10 +9096,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         businessCountry,
         status: 'draft' as const,
         createdBy: userId,
-        ...otherFields,
+        notes: notes || null,
       };
 
-      const invoice = await storage.createSdpInvoice(invoiceData);
+      const invoice = await storage.createSdpInvoice(invoiceData as any);
       
       // Handle line items if provided
       const { lineItems, purchaseOrderId } = req.body;
@@ -9441,8 +9140,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { timesheetId } = req.params;
       const { purchaseOrderId } = req.body;
       
+      const timesheet = await storage.getTimesheetById(timesheetId);
+      if (!timesheet) return res.status(404).json({ message: 'Timesheet not found' });
+      if (!sdpCanAccessAny(req.user, timesheet.businessId)) return res.status(403).json({ message: "This business is outside your access." });
+      if (purchaseOrderId && !(await poMatchesBusiness(purchaseOrderId, timesheet.businessId))) {
+        return res.status(400).json({ message: 'The purchase order does not belong to this business' });
+      }
+
       const invoice = await storage.createSdpInvoiceFromTimesheet(timesheetId, {
-        ...req.body,
+        ...pick(req.body, ['currency', 'notes']),
         createdBy: userId,
       });
 
@@ -9474,6 +9180,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!fromCountryId || !toBusinessId || !Array.isArray(timesheetIds) || timesheetIds.length === 0 || !currency || !invoiceDate || !dueDate) {
         return res.status(400).json({ message: 'Missing required fields: fromCountryId, toBusinessId, timesheetIds, currency, invoiceDate, dueDate' });
+      }
+
+      if (!sdpCanAccessAny(req.user, toBusinessId)) return res.status(403).json({ message: "This business is outside your access." });
+      if (purchaseOrderId && !(await poMatchesBusiness(purchaseOrderId, toBusinessId))) {
+        return res.status(400).json({ message: 'The purchase order does not belong to the selected business' });
       }
 
       // Check none of the timesheets are already linked to an active (non-void) SDP invoice
@@ -9601,7 +9312,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Get timesheets linked to an SDP invoice
-  app.get('/api/sdp-invoices/:id/timesheets', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.get('/api/sdp-invoices/:id/timesheets', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const rows = await storage.getSdpInvoiceTimesheets(id);
@@ -9612,7 +9323,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Retract (void) an SDP invoice — frees linked timesheets for re-consolidation
-  app.post('/api/sdp-invoices/:id/retract', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-invoices/:id/retract', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const invoice = await storage.getSdpInvoiceById(id);
@@ -9636,7 +9347,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Delete an SDP invoice — blocked if paid
-  app.delete('/api/sdp-invoices/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.delete('/api/sdp-invoices/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const invoice = await storage.getSdpInvoiceById(id);
@@ -9658,11 +9369,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.patch('/api/sdp-invoices/:id/status', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.patch('/api/sdp-invoices/:id/status', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const { status, notes } = req.body;
       
+      if (!(sdpInvoiceStatusEnum.enumValues as readonly string[]).includes(status)) {
+        return res.status(400).json({ message: 'Invalid status' });
+      }
+
       await storage.updateSdpInvoiceStatus(id, status, notes);
       
       // Get updated invoice for response
@@ -9674,7 +9389,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get('/api/sdp-invoices/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.get('/api/sdp-invoices/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const invoice = await storage.getSdpInvoiceById(id);
@@ -9747,7 +9462,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error('Error creating payment intent for SDP invoice:', error);
-      res.status(500).json({ message: 'Error creating payment intent: ' + error.message });
+      res.status(500).json({ message: 'Error creating payment intent' });
     }
   });
 
@@ -9826,14 +9541,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     } catch (error: any) {
       console.error('Error confirming payment for SDP invoice:', error);
-      res.status(500).json({ message: 'Error confirming payment: ' + error.message });
+      res.status(500).json({ message: clientErrorMessage(error, 'Error confirming payment') });
     }
   });
 
   // New SDP Invoice management endpoints
   
   // Edit SDP Invoice (only draft and issued status allowed)
-  app.patch('/api/sdp-invoices/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.patch('/api/sdp-invoices/:id', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const updates = req.body;
@@ -9852,7 +9567,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // Extract line items from updates (if present)
-      const { lineItems, ...invoiceUpdates } = updates;
+      const { lineItems } = updates;
+      // Status, payment, numbering, file and view-link columns have their own routes.
+      const invoiceUpdates = pick(updates, [
+        'fromCountryId', 'toBusinessId', 'contractId', 'serviceType', 'description', 'subtotal', 'gstVatRate', 'gstVatAmount',
+        'totalAmount', 'currency', 'invoiceDate', 'dueDate', 'periodStart', 'periodEnd', 'isCrossBorder', 'businessCountry', 'notes',
+      ]);
+      if (invoiceUpdates.toBusinessId && !(await canBillBusiness(req, invoiceUpdates.toBusinessId))) {
+        return res.status(403).json({ message: "This business is outside your access." });
+      }
       
       // Coerce date fields. Three states a timestamp column may receive:
       //   - non-empty string → Date object (parsed)
@@ -9896,7 +9619,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Send SDP Invoice via email
-  app.post('/api/sdp-invoices/:id/send', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-invoices/:id/send', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       
@@ -9941,7 +9664,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
       // Build secure view link for this invoice
-      const baseUrl = process.env.FRONTEND_URL || 'https://sdpglobalpay.com';
+      const baseUrl = getEmailBaseUrl();
       const viewLink = (invoice as any).viewToken ? `${baseUrl}/invoice/view/${(invoice as any).viewToken}` : null;
       
       // For unregistered host clients (no platform access), generate Stripe Payment Link
@@ -10016,7 +9739,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Mark SDP Invoice as paid (manual payment tracking)
-  app.post('/api/sdp-invoices/:id/mark-paid', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-invoices/:id/mark-paid', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const { paidAmount, paidDate } = req.body;
@@ -10059,7 +9782,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Reverse a "mark as paid". Clears paidAt/paidAmount and demotes the invoice
   // to `sent` / `issued` / `overdue` so the admin can edit it and mark paid
   // again later.
-  app.post('/api/sdp-invoices/:id/mark-unpaid', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-invoices/:id/mark-unpaid', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
       const invoice = await storage.getSdpInvoiceById(id);
@@ -10079,7 +9802,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Resend SDP Invoice (re-sends email for already-sent invoices)
-  app.post('/api/sdp-invoices/:id/resend', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-invoices/:id/resend', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
 
@@ -10103,7 +9826,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         year: 'numeric', month: 'long', day: 'numeric'
       });
 
-      const baseUrl = process.env.FRONTEND_URL || 'https://sdpglobalpay.com';
+      const baseUrl = getEmailBaseUrl();
       const viewLink = (invoice as any).viewToken ? `${baseUrl}/invoice/view/${(invoice as any).viewToken}` : null;
 
       let stripePaymentLink: string | null = (invoice as any).stripePaymentLink || null;
@@ -10155,7 +9878,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Revise SDP Invoice (resets a sent invoice back to draft for re-editing)
-  app.post('/api/sdp-invoices/:id/revise', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
+  app.post('/api/sdp-invoices/:id/revise', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), guardSdpInvoice, async (req: any, res) => {
     try {
       const { id } = req.params;
 
@@ -10222,7 +9945,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         payments = await storage.getAllMarginPayments();
       }
 
-      res.json(payments);
+      const billable = await sdpBillableBusinessIds(req.user);
+      res.json(billable ? payments.filter((p: any) => billable.has(p.businessId)) : payments);
     } catch (error: any) {
       console.error('Error fetching margin payments:', error);
       res.status(500).json({ message: 'Failed to fetch margin payments' });
@@ -10249,6 +9973,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: 'Business ID does not match invoice business' });
       }
       
+      if (!(await canBillBusiness(req, businessId))) return res.status(403).json({ message: "This business is outside your access." });
+
       // Validate that the invoice is a customer billing invoice
       if (invoice.invoiceCategory !== 'customer_billing') {
         return res.status(400).json({ message: 'Margin payments can only be created for customer billing invoices' });
@@ -10285,7 +10011,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       const { id } = req.params;
       const userId = req.user?.id;
-      const updates = req.body;
+      const updates: any = pick(req.body, ['marginAmount', 'currency', 'status', 'paidDate', 'referenceNumber', 'notes']);
       
       // Get all payments to find the current one (needed to determine invoice ID)
       const allPayments = await storage.getAllMarginPayments();
@@ -10295,9 +10021,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: 'Margin payment not found' });
       }
       
-      // If invoice ID or currency is being updated, validate
-      if (updates.sdpInvoiceId || updates.currency) {
-        const invoiceId = updates.sdpInvoiceId || currentPayment.sdpInvoiceId;
+      if (!(await canBillBusiness(req, currentPayment.businessId))) return res.status(403).json({ message: "This business is outside your access." });
+
+      // If the currency is being updated, validate
+      if (updates.currency) {
+        const invoiceId = currentPayment.sdpInvoiceId;
         const invoice = await storage.getSdpInvoiceById(invoiceId);
         
         if (!invoice) {
@@ -10317,7 +10045,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       
       // If marking as paid, set paidByUserId
-      if (updates.status === 'paid' && !updates.paidByUserId) {
+      if (updates.status === 'paid') {
         updates.paidByUserId = userId;
       }
       
@@ -10346,6 +10074,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: 'Margin payment not found' });
       }
       
+      if (!(await canBillBusiness(req, payment.businessId))) return res.status(403).json({ message: "This business is outside your access." });
+
       // Prevent deletion of paid margin payments for auditability
       if (payment.status === 'paid' || payment.paidByUserId) {
         return res.status(400).json({ message: 'Cannot delete paid margin payments. This would undermine financial auditability.' });
@@ -10360,40 +10090,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Worker Profile routes for onboarding
-  app.get('/api/worker-profile', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const worker = await storage.getWorkerByUserId(userId);
-      
-      if (!worker) {
-        return res.status(404).json({ message: 'Worker profile not found' });
-      }
-
-      res.json(worker);
-    } catch (error: any) {
-      console.error('Error fetching worker profile:', error);
-      res.status(500).json({ message: 'Failed to fetch worker profile' });
-    }
-  });
-
-  app.patch('/api/worker-profile', authMiddleware, async (req: any, res) => {
-    try {
-      const userId = req.user?.id;
-      const worker = await storage.getWorkerByUserId(userId);
-      
-      if (!worker) {
-        return res.status(404).json({ message: 'Worker profile not found' });
-      }
-
-      const updates = req.body;
-      const updatedWorker = await storage.updateWorkerProfile(worker.id, updates);
-      
-      res.json(updatedWorker);
-    } catch (error: any) {
-      console.error('Error updating worker profile:', error);
-      res.status(500).json({ message: 'Failed to update worker profile' });
-    }
-  });
+  // Agents: assigned businesses and their host clients. Admins: no limit.
+  const reportBusinessIds = async (req: any): Promise<string[] | undefined> => {
+    const ids = await sdpBillableBusinessIds(req.user);
+    return ids ? Array.from(ids) : undefined;
+  };
 
   // Reports routes for SDP internal users
   app.get('/api/reports/sdp-invoices', authMiddleware, requireSdpRole(['sdp_super_admin', 'sdp_admin', 'sdp_agent']), async (req: any, res) => {
@@ -10406,7 +10107,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
       const filters = reportFiltersSchema.parse(req.query);
-      const reportData = await storage.getSdpInvoiceReport(filters);
+      const reportData = await storage.getSdpInvoiceReport({ ...filters, businessIds: await reportBusinessIds(req) });
       res.json(reportData);
     } catch (error: any) {
       if (error instanceof z.ZodError) {
@@ -10427,7 +10128,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
       const filters = reportFiltersSchema.parse(req.query);
-      const reportData = await storage.getTimesheetReport(filters);
+      const reportData = await storage.getTimesheetReport({ ...filters, businessIds: await reportBusinessIds(req) });
       res.json(reportData);
     } catch (error: any) {
       if (error instanceof z.ZodError) {
@@ -10448,7 +10149,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       
       const filters = reportFiltersSchema.parse(req.query);
-      const reportData = await storage.getPayslipReport(filters);
+      const reportData = await storage.getPayslipReport({ ...filters, businessIds: await reportBusinessIds(req) });
       res.json(reportData);
     } catch (error: any) {
       if (error instanceof z.ZodError) {
@@ -10480,7 +10181,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Get report data based on type
       let reportData;
-      const reportFilters = filters || {};
+      const reportFilters = { ...(filters || {}), businessIds: await reportBusinessIds(req) };
       
       switch (type) {
         case 'sdp-invoices':
@@ -10542,23 +10243,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
         req.path,
       );
 
-      // For profile pictures, try to set public ACL if it hasn't been set yet
-      if (req.path.includes('/profile-pictures/')) {
-        try {
-          const currentAcl = await import('./objectAcl').then(m => m.getObjectAclPolicy(objectFile));
-          if (!currentAcl) {
-            console.log("Setting public ACL for profile picture:", req.path);
-            await import('./objectAcl').then(m => m.setObjectAclPolicy(objectFile, {
-              owner: userId || 'system',
-              visibility: 'public'
-            }));
-          }
-        } catch (aclError: any) {
-          console.log("Could not set ACL for profile picture:", aclError.message);
-          // Continue anyway - maybe it's already public or access will be checked below
-        }
-      }
-
       const canAccess = await objectStorageService.canAccessObjectEntity({
         objectFile,
         userId: userId,
@@ -10588,23 +10272,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
     const user = await storage.getUser(userId);
 
-    if (!user || user.userType !== 'sdp_internal') {
-      return res.status(403).json({ message: "Access denied. SDP internal users only." });
+    if (!user || (user.userType !== 'sdp_internal' && req.user?.userType !== 'business_user')) {
+      return res.status(403).json({ message: "Access denied." });
     }
 
     try {
-      const objectStorageService = new ObjectStorageService();
-      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(
-        req.body.payslipURL,
-        {
-          owner: userId,
-          visibility: "private", // Payslips are private documents
-        },
-      );
-
-      res.status(200).json({
-        objectPath: objectPath,
-      });
+      const claimed = await claimUploadedObject(userId, req.body.payslipURL, DOCUMENT_LIMITS);
+      if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+      res.status(200).json({ objectPath: claimed.data.objectPath });
     } catch (error: any) {
       console.error("Error setting payslip document:", error);
       res.status(500).json({ error: "Internal server error" });
@@ -10655,22 +10330,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ error: "Country not found" });
       }
 
-      const objectStorageService = new ObjectStorageService();
-
-      // Set ACL policy for the uploaded document (private, only accessible to SDP users)
-      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(
-        documentURL,
-        {
-          owner: userId ?? '',
-          visibility: "private", // Country documents are private
-          aclRules: [
-            {
-              group: { type: "user_type", values: ["sdp_internal"] } as any,
-              permission: "readwrite" as any
-            }
-          ]
-        }
-      );
+      const claimed = await claimUploadedObject(userId!, documentURL, DOCUMENT_LIMITS);
+      if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+      const objectPath = claimed.data.objectPath;
 
       // Save document metadata to database
       const document = await storage.createCountryDocument({
@@ -10678,6 +10340,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         category: documentType,
         name: fileName,
         objectKey: objectPath,
+        uploadedByUserId: userId,
       } as any);
 
       res.status(200).json({
@@ -10731,20 +10394,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const objectStorageService = new ObjectStorageService();
       const objectFile = await objectStorageService.getObjectEntityFile(document.objectKey);
 
-      // Check if user can access this document
-      const canAccess = await objectStorageService.canAccessObjectEntity({
-        userId,
-        objectFile,
-        requestedPermission: 'read' as any,
-      });
-
-      if (!canAccess) {
-        return res.status(403).json({ error: "Access denied" });
-      }
-
       // Set appropriate headers for file download
       res.set({
-        'Content-Disposition': `attachment; filename="${document.name}"`,
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(document.name)}`,
         'X-Document-Type': document.category,
       });
 
@@ -10815,7 +10467,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         documentsCount: documents.length.toString(),
         complianceNotes: country.entityNotes || 'No specific compliance notes recorded',
         lastUpdated: new Date().toLocaleDateString(),
-        accessLink: `${process.env.FRONTEND_URL || 'https://sdpglobalpay.com'}/country-management`,
+        accessLink: `${getEmailBaseUrl()}/country-management`,
         supportEmail: 'support@sdpglobalpay.com'
       };
 
@@ -10918,6 +10570,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({ message: "Failed to fetch benefits package" });
     }
   });
+
+  // An unknown API path is a JSON 404, not the app's HTML page.
+  app.use('/api', (_req, res) => res.status(404).json({ message: "Not found" }));
 
   const httpServer = createServer(app);
   return httpServer;

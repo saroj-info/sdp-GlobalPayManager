@@ -15,6 +15,7 @@
 import { createHash } from "crypto";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { storage } from "../../../storage";
+import { filterBusinessesForSdp } from "../../../lib/agentScope";
 import { chatExtract, AiUpstreamError, isAiEnabled } from "../openaiClient";
 import { checkAiTokenBudget, TOKEN_LIMIT_CODE, TOKEN_LIMIT_MESSAGE } from "../usage";
 import { resolveDraftScope } from "./authorize";
@@ -414,7 +415,7 @@ async function loadTenantContext(user: AuthUser, businessId: string | undefined,
   const [countries, businessesForUser, recentContracts] = await Promise.all([
     storage.getCountries().catch(() => []),
     needFullBusinessList
-      ? storage.getBusinesses().catch(() => [])
+      ? storage.getBusinesses().then(rows => filterBusinessesForSdp(user, rows)).catch(() => [])
       : businessId
         ? storage.getBusinessById(businessId).then(b => (b ? [b] : [])).catch(() => [])
         : storage.getBusinessesForUser(user.id).catch(() => []),

@@ -40,6 +40,7 @@ import {
   SIGNED_ON_BEHALF,
 } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
+import { sdpCanAccessAny } from "../../lib/agentScope";
 import { isUploadOwnedBy } from "../../uploadClaims";
 import { checkBusinessProfileForContract, type ContractProfileBlock } from "../businesses";
 import { businessEntitiesService, type EmployerCheckBlock } from "../businessEntities";
@@ -144,7 +145,10 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
 
   // PUT semantics: SDP may change any contract; a business user only their own.
   async function authorizeWrite(user: AuthUser, contract: Contract): Promise<Result<true>> {
-    if (user.userType === 'sdp_internal') return { ok: true, data: true };
+    if (user.userType === 'sdp_internal') {
+      if (sdpCanAccessAny(user, contract.businessId)) return { ok: true, data: true };
+      return fail(403, "You do not have access to this contract's business.", 'BUSINESS_NOT_ACCESSIBLE');
+    }
     if (user.userType === 'business_user') {
       const business = await deps.getPrimaryBusinessForUser(user.id);
       if (business && business.id === contract.businessId) return { ok: true, data: true };
@@ -157,9 +161,7 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
   // worker must still be on their workforce (home or shared).
   async function authorizeCreate(user: AuthUser, source: Contract): Promise<Result<{ business: Business; worker: Worker }>> {
     if (user.userType === 'sdp_internal') {
-      const isAdmin = user.sdpRole === 'sdp_super_admin' || user.sdpRole === 'sdp_admin';
-      const accessible = user.accessibleBusinessIds ?? [];
-      if (!isAdmin && accessible.length > 0 && !accessible.includes(source.businessId)) {
+      if (!sdpCanAccessAny(user, source.businessId)) {
         return fail(403, "You do not have access to this contract's business.", 'BUSINESS_NOT_ACCESSIBLE');
       }
       const business = await deps.getBusinessById(source.businessId);
@@ -184,15 +186,11 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
 
   // Deletion is destructive, so it is stricter than authorizeWrite: SDP
   // admins may delete any contract; an SDP agent only one on a business in
-  // their accessibleBusinessIds (an empty list refuses, as POST /api/contracts
-  // does, unlike canAccessBusiness which reads empty as "all"); a business user
-  // only their own contract (the host-client view never matches businessId).
+  // their accessibleBusinessIds (an empty list refuses); a business user only
+  // their own contract (the host-client view never matches businessId).
   async function authorizeDelete(user: AuthUser, contract: Contract): Promise<Result<true>> {
     if (user.userType === 'sdp_internal') {
-      const isAdmin = user.sdpRole === 'sdp_super_admin' || user.sdpRole === 'sdp_admin';
-      if (isAdmin) return { ok: true, data: true };
-      const accessible = user.accessibleBusinessIds ?? [];
-      if (!accessible.includes(contract.businessId)) {
+      if (!sdpCanAccessAny(user, contract.businessId)) {
         return fail(403, "You do not have access to this contract's business.", 'BUSINESS_NOT_ACCESSIBLE');
       }
       return { ok: true, data: true };
@@ -347,6 +345,7 @@ export function createContractLifecycleService(deps: ContractLifecycleDeps) {
       signingLocation: null,
       signingUserAgent: null,
       signingToken: null,
+      signingTokenExpiresAt: null,
       signatureText: null,
       signedVia: null,
       signedOnBehalfByUserId: null,

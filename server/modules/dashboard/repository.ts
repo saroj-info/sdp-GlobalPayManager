@@ -72,6 +72,31 @@ function businessContractsWhere(businessId: string): SQL | undefined {
 }
 
 // ---------------------------------------------------------------------------
+// SDP slice
+// ---------------------------------------------------------------------------
+
+/** `businessIds` null = the whole platform (admins); otherwise an agent's businesses ([] = none). */
+export interface SdpSlice { kind: "sdp"; businessIds: string[] | null }
+
+const agentContractsWhere = (ids: string[] | null): SQL | undefined =>
+  ids === null ? undefined : inArray(contracts.businessId, ids);
+
+/** Workers employed by, shared with, or contracted to an agent's businesses. */
+function agentWorkforceWhere(ids: string[] | null): SQL | undefined {
+  if (ids === null) return undefined;
+  return or(
+    inArray(workers.businessId, ids),
+    inArray(workers.id, db.select({ workerId: contracts.workerId }).from(contracts).where(inArray(contracts.businessId, ids))),
+    inArray(workers.id, db.select({ workerId: workerBusinessAssociations.workerId }).from(workerBusinessAssociations)
+      .where(and(inArray(workerBusinessAssociations.businessId, ids), eq(workerBusinessAssociations.status, "active")))),
+  );
+}
+
+/** Invoices raised to, or by, an agent's businesses. */
+const agentInvoicesWhere = (ids: string[] | null | undefined): SQL | undefined =>
+  ids == null ? undefined : or(inArray(sdpInvoices.toBusinessId, ids), inArray(sdpInvoices.fromBusinessId, ids));
+
+// ---------------------------------------------------------------------------
 // Workforce
 // ---------------------------------------------------------------------------
 
@@ -83,9 +108,9 @@ export interface WorkforceCountryRow {
 }
 
 export async function fetchWorkforceByCountry(
-  scope: { kind: "sdp" } | { kind: "business"; businessId: string },
+  scope: SdpSlice | { kind: "business"; businessId: string },
 ): Promise<WorkforceCountryRow[]> {
-  const where = scope.kind === "business" ? businessWorkforceWhere(scope.businessId) : undefined;
+  const where = scope.kind === "business" ? businessWorkforceWhere(scope.businessId) : agentWorkforceWhere(scope.businessIds);
   return db
     .select({
       countryId: workers.countryId,
@@ -104,12 +129,12 @@ export async function fetchWorkforceByCountry(
 // ---------------------------------------------------------------------------
 
 export async function fetchContractsByStatus(
-  scope: { kind: "sdp" } | { kind: "business"; businessId: string } | { kind: "worker"; workerId: string },
+  scope: SdpSlice | { kind: "business"; businessId: string } | { kind: "worker"; workerId: string },
 ): Promise<Array<{ status: string | null; count: number }>> {
   const where =
     scope.kind === "business" ? businessContractsWhere(scope.businessId) :
     scope.kind === "worker" ? eq(contracts.workerId, scope.workerId) :
-    undefined;
+    agentContractsWhere(scope.businessIds);
   return db
     .select({ status: contracts.status, count: countInt })
     .from(contracts)
@@ -118,7 +143,7 @@ export async function fetchContractsByStatus(
 }
 
 /** SDP only: contract counts per country per status (pivoted in the service). */
-export async function fetchContractsByCountryStatus(): Promise<
+export async function fetchContractsByCountryStatus(businessIds: string[] | null): Promise<
   Array<{ countryId: string; countryName: string | null; status: string | null; count: number }>
 > {
   return db
@@ -130,14 +155,15 @@ export async function fetchContractsByCountryStatus(): Promise<
     })
     .from(contracts)
     .leftJoin(countries, eq(contracts.countryId, countries.id))
+    .where(agentContractsWhere(businessIds))
     .groupBy(contracts.countryId, countries.name, contracts.status);
 }
 
 export async function fetchContractsMonthly(
-  scope: { kind: "sdp" } | { kind: "business"; businessId: string },
+  scope: SdpSlice | { kind: "business"; businessId: string },
   windowStart: Date,
 ): Promise<Array<{ month: string; count: number }>> {
-  const scopeWhere = scope.kind === "business" ? businessContractsWhere(scope.businessId) : undefined;
+  const scopeWhere = scope.kind === "business" ? businessContractsWhere(scope.businessId) : agentContractsWhere(scope.businessIds);
   const month = monthOf(contracts.createdAt);
   return db
     .select({ month, count: countInt })
@@ -177,7 +203,7 @@ export async function fetchWorkerContracts(workerId: string) {
 // ---------------------------------------------------------------------------
 
 export async function fetchTimesheetStatusCounts(
-  scope: { kind: "sdp" } | { kind: "business"; businessId: string } | { kind: "worker"; workerId: string },
+  scope: SdpSlice | { kind: "business"; businessId: string } | { kind: "worker"; workerId: string },
 ): Promise<Array<{ status: string | null; count: number }>> {
   if (scope.kind === "business") {
     // Own timesheets OR timesheets on contracts where we're the host client —
@@ -193,7 +219,8 @@ export async function fetchTimesheetStatusCounts(
       ))
       .groupBy(timesheets.status);
   }
-  const where = scope.kind === "worker" ? eq(timesheets.workerId, scope.workerId) : undefined;
+  const where = scope.kind === "worker" ? eq(timesheets.workerId, scope.workerId) :
+    scope.businessIds === null ? undefined : inArray(timesheets.businessId, scope.businessIds);
   return db
     .select({ status: timesheets.status, count: countInt })
     .from(timesheets)
@@ -230,6 +257,7 @@ export async function fetchWorkerWorkMonthly(
 export async function fetchSdpInvoicesMonthly(
   windowStart: Date,
   toBusinessId?: string,
+  agentBusinessIds?: string[] | null,
 ): Promise<Array<{ month: string; currency: string; total: number }>> {
   const month = monthOf(sdpInvoices.invoiceDate);
   return db
@@ -243,12 +271,14 @@ export async function fetchSdpInvoicesMonthly(
       gte(sdpInvoices.invoiceDate, windowStart),
       ne(sdpInvoices.status, "cancelled"),
       toBusinessId ? eq(sdpInvoices.toBusinessId, toBusinessId) : undefined,
+      agentInvoicesWhere(agentBusinessIds),
     ))
     .groupBy(month, sdpInvoices.currency);
 }
 
 export async function fetchOutstandingByCurrency(
   toBusinessId?: string,
+  agentBusinessIds?: string[] | null,
 ): Promise<Array<{ currency: string; total: number; count: number }>> {
   return db
     .select({
@@ -260,6 +290,7 @@ export async function fetchOutstandingByCurrency(
     .where(and(
       inArray(sdpInvoices.status, ["issued", "sent", "overdue"]),
       toBusinessId ? eq(sdpInvoices.toBusinessId, toBusinessId) : undefined,
+      agentInvoicesWhere(agentBusinessIds),
     ))
     .groupBy(sdpInvoices.currency);
 }

@@ -20,6 +20,8 @@ export function registerDashboardRoutes(
         userType: req.user?.userType,
         activeRole: req.user?.activeRole,
         availableRoles: req.user?.availableRoles,
+        sdpRole: req.user?.sdpRole ?? null,
+        accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [],
       });
       if (!result.ok) return res.status(result.status).json({ message: result.message });
       return res.json(result.data);

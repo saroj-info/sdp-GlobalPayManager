@@ -142,15 +142,16 @@ export async function getDashboardSummary(user: AuthUser): Promise<SummaryResult
   const keys = monthKeys(windowStart);
 
   if (scope.kind === "sdp") {
+    const sdpScope = { kind: "sdp" as const, businessIds: scope.businessIds };
     const [workforce, byStatus, byCountryStatus, monthly, invoicesMonthly, outstanding, pipelineRows] =
       await Promise.all([
-        repo.fetchWorkforceByCountry({ kind: "sdp" }),
-        repo.fetchContractsByStatus({ kind: "sdp" }),
-        repo.fetchContractsByCountryStatus(),
-        repo.fetchContractsMonthly({ kind: "sdp" }, windowStart),
-        repo.fetchSdpInvoicesMonthly(windowStart),
-        repo.fetchOutstandingByCurrency(),
-        repo.fetchTimesheetStatusCounts({ kind: "sdp" }),
+        repo.fetchWorkforceByCountry(sdpScope),
+        repo.fetchContractsByStatus(sdpScope),
+        repo.fetchContractsByCountryStatus(scope.businessIds),
+        repo.fetchContractsMonthly(sdpScope, windowStart),
+        repo.fetchSdpInvoicesMonthly(windowStart, undefined, scope.businessIds),
+        repo.fetchOutstandingByCurrency(undefined, scope.businessIds),
+        repo.fetchTimesheetStatusCounts(sdpScope),
       ]);
 
     const workforceByCountry = pivotWorkforce(workforce);

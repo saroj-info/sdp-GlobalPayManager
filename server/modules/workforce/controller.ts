@@ -49,7 +49,7 @@ export function registerWorkforceRoutes(
       if (!userId) return res.status(401).json({ message: "Unauthorized" });
 
       const result = await listWorkers(
-        { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles },
+        { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles, sdpRole: req.user?.sdpRole ?? null, accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [] },
         parseQuery(req),
       );
       if (!result.ok) return res.status(result.status).json({ message: result.message });

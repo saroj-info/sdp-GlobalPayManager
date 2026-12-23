@@ -8,6 +8,8 @@ export interface AuthUser {
   userType: string;
   activeRole?: string;        // Dual-role: the role this session is acting as (defaults to userType)
   availableRoles?: string[];
+  sdpRole?: string | null;
+  accessibleBusinessIds?: string[] | null;
 }
 
 export type SortKey = "recent" | "period_end" | "period_start" | "status" | "submitted" | "worker";
@@ -34,7 +36,8 @@ export interface TimesheetListResult {
 }
 
 export type TimesheetListScope =
-  | { kind: "all" }                                  // SDP
+  | { kind: "all" }                                  // SDP super admin / admin
+  | { kind: "businesses"; businessIds: string[] }    // SDP agent — assigned businesses only ([] = none)
   | { kind: "business"; businessId: string }         // business — both own + provided
   | { kind: "by_worker"; workerId: string }          // worker
   | { kind: "denied"; status: number; message: string };

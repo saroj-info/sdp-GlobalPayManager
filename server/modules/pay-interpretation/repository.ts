@@ -1,4 +1,5 @@
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import {
   timesheetInterpretations,
   timesheetInterpretationLines,
@@ -313,7 +314,7 @@ export const payInterpretationRepository = {
       );
     }
     if (filters.search?.trim()) {
-      const q = `%${filters.search.trim()}%`;
+      const q = containsPattern(filters.search.trim());
       conditions.push(
         or(
           ilike(workers.firstName, q),

@@ -1,3 +1,4 @@
+import { escapeHtml } from "@shared/escapeHtml";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { FileText, Printer, Download, X } from "lucide-react";
@@ -31,12 +32,11 @@ const SUMMARY_FIELDS: Array<{ key: keyof ContractDocumentSummary; label: string 
 function handlePrint(content: string, summary: ContractDocumentSummary) {
   const w = window.open("", "_blank", "width=900,height=700,scrollbars=yes,resizable=yes");
   if (!w) return;
-  const safe = (s: string) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]!));
   const heading = [summary.workerName, summary.roleTitle, summary.countryName].filter(Boolean).join(" · ");
   w.document.write(`
     <html>
       <head>
-        <title>Contract Document${heading ? ` — ${safe(heading)}` : ""}</title>
+        <title>Contract Document${heading ? ` — ${escapeHtml(heading)}` : ""}</title>
         <style>
           @page { margin: 0.75in; }
           body {
@@ -54,12 +54,14 @@ function handlePrint(content: string, summary: ContractDocumentSummary) {
         </style>
       </head>
       <body>
-        <div class="contract-body">${safe(content || "")}</div>
-        <script>window.onload = () => { window.focus(); window.print(); };</script>
+        <div class="contract-body">${escapeHtml(content)}</div>
       </body>
     </html>
   `);
   w.document.close();
+  // Printed from here, not by an inline script, which the content security policy blocks.
+  w.focus();
+  w.print();
 }
 
 function handleDownload(content: string, summary: ContractDocumentSummary) {

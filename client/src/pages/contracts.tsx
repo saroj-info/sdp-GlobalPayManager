@@ -1,3 +1,4 @@
+import { escapeHtml } from "@shared/escapeHtml";
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, keepPreviousData } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -1626,6 +1627,15 @@ export default function ContractsPage() {
     },
   });
 
+  // The worker's Sign button: the server only stores a hash of the link, so ask for a new one.
+  const openSigningMutation = useMutation({
+    mutationFn: async (contractId: string) =>
+      (await apiRequest('POST', `/api/contracts/${contractId}/signing-link`)).json(),
+    onSuccess: (data: { path: string }) => setLocation(data.path),
+    onError: (error: any) =>
+      toast({ title: "Could not open the contract", description: extractApiErrorMessage(error, "Please try again."), variant: "destructive" }),
+  });
+
   const recallContractMutation = useMutation({
     mutationFn: async (contractId: string) => {
       return await apiRequest("POST", `/api/contracts/${contractId}/recall`);
@@ -1982,7 +1992,8 @@ export default function ContractsPage() {
                         <Button
                           size="sm"
                           className="w-full bg-primary-600 hover:bg-primary-700 text-white"
-                          onClick={() => setLocation(`${getSigningVocabulary((contract as any).signingMode).publicRoute}/${(contract as any).signingToken}`)}
+                          disabled={openSigningMutation.isPending}
+                          onClick={() => openSigningMutation.mutate(contract.id)}
                           data-testid={`button-sign-contract-${contract.id}`}
                         >
                           <CheckCircle className="mr-2 h-4 w-4" />
@@ -2921,7 +2932,7 @@ export default function ContractsPage() {
                       printWindow.document.write(`
                         <html>
                           <head>
-                            <title>Contract - ${selectedContract.contractName || selectedContract.customRoleTitle || selectedContract.roleTitle?.title || 'Contract'}</title>
+                            <title>Contract - ${escapeHtml(selectedContract.contractName || selectedContract.customRoleTitle || selectedContract.roleTitle?.title || 'Contract')}</title>
                             <style>
                               body { font-family: Arial, sans-serif; padding: 40px; line-height: 1.6; }
                               h1 { color: #333; }
@@ -2930,13 +2941,13 @@ export default function ContractsPage() {
                             </style>
                           </head>
                           <body>
-                            <h1>${selectedContract.contractName || selectedContract.customRoleTitle || selectedContract.roleTitle?.title || 'Contract'}</h1>
+                            <h1>${escapeHtml(selectedContract.contractName || selectedContract.customRoleTitle || selectedContract.roleTitle?.title || 'Contract')}</h1>
                             <div class="metadata">
-                              <p><strong>Worker:</strong> ${selectedContract.worker?.firstName} ${selectedContract.worker?.lastName}</p>
-                              <p><strong>Business:</strong> ${selectedContract.business?.name}</p>
+                              <p><strong>Worker:</strong> ${escapeHtml(selectedContract.worker?.firstName)} ${escapeHtml(selectedContract.worker?.lastName)}</p>
+                              <p><strong>Business:</strong> ${escapeHtml(selectedContract.business?.name)}</p>
                               <p><strong>Date:</strong> ${new Date().toLocaleDateString()}</p>
                             </div>
-                            <div class="content">${selectedContract.contractDocument}</div>
+                            <div class="content">${escapeHtml(selectedContract.contractDocument)}</div>
                           </body>
                         </html>
                       `);

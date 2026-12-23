@@ -2,6 +2,7 @@
 
 import { storage } from "../../storage";
 import { effectiveRole } from "../../jwtAuth";
+import { sdpBusinessIds } from "../../lib/agentScope";
 
 export interface InterpretationAccess {
   userId: string;
@@ -22,13 +23,12 @@ export async function resolveInterpretationAccess(user: any): Promise<Interpreta
   const role = effectiveRole(user);
 
   if (role === "sdp_internal") {
-    // An agent's `accessibleBusinessIds` limits them; an empty list means every business.
-    const ids: string[] = Array.isArray(user.accessibleBusinessIds) ? user.accessibleBusinessIds : [];
+    // Admins see every business; an agent only the assigned ones (none when empty).
     return {
       allowed: true,
       access: {
         userId: user.id,
-        businessIds: ids.length > 0 ? ids : null,
+        businessIds: sdpBusinessIds(user),
         canWrite: true,
         canEditRules: user.sdpRole === "sdp_super_admin" || user.sdpRole === "sdp_admin",
       },

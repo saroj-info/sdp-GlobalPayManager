@@ -17,6 +17,7 @@
 
 import { storage } from "../../../storage";
 import { effectiveRole } from "../../../jwtAuth";
+import { sdpCanAccessAny } from "../../../lib/agentScope";
 import type { AuthUser, DraftScope } from "./types";
 
 export interface ResolveDraftScopeOpts {
@@ -38,9 +39,7 @@ export async function resolveDraftScope(
     }
     // super-admin / admin can operate across all businesses; other sdp_internal
     // roles must have the business in their access list.
-    const bypass = user.sdpRole === "sdp_super_admin" || user.sdpRole === "sdp_admin";
-    const accessible = Array.isArray(user.accessibleBusinessIds) ? user.accessibleBusinessIds : [];
-    if (!bypass && accessible.length > 0 && !accessible.includes(requested)) {
+    if (!sdpCanAccessAny(user, requested)) {
       return { kind: "denied", status: 403, message: "Selected business is outside your accessible scope" };
     }
     // Cheap existence check so a stale/hallucinated id can't corrupt the

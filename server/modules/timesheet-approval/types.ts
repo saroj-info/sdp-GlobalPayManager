@@ -14,6 +14,7 @@ export interface AuthUser {
   activeRole?: string;        // Dual-role: the role this session is acting as (defaults to userType)
   sdpRole?: string | null;    // sdp_super_admin | sdp_admin | sdp_agent (SDP users only)
   availableRoles?: string[];
+  accessibleBusinessIds?: string[] | null; // limits an SDP agent
 }
 
 /**

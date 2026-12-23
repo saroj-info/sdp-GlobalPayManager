@@ -1,4 +1,5 @@
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import {
   fwcAwards,
   fwcClassifications,
@@ -96,7 +97,7 @@ export const auAwardsRepository = {
   }): Promise<FwcAwardRow[]> {
     const conditions: any[] = [];
     if (filters?.search?.trim()) {
-      const q = `%${filters.search.trim()}%`;
+      const q = containsPattern(filters.search.trim());
       conditions.push(
         or(
           ilike(fwcAwards.code, q),
@@ -579,7 +580,7 @@ export const auAwardsRepository = {
       conditions.push(lte(publicHolidays.holidayDate, filters.toDate));
     }
     if (filters?.search?.trim()) {
-      const q = `%${filters.search.trim()}%`;
+      const q = containsPattern(filters.search.trim());
       conditions.push(
         or(ilike(publicHolidays.name, q), ilike(publicHolidays.regionalNote, q)),
       );

@@ -61,6 +61,9 @@ export function registerAiContractRoutes(app: Express, authMiddleware: RequestHa
       userType: req.user?.userType,
       activeRole: req.user?.activeRole,
       availableRoles: req.user?.availableRoles,
+      sdpRole: req.user?.sdpRole,
+      accessibleBusinessIds: req.user?.accessibleBusinessIds,
+      accessibleCountries: req.user?.accessibleCountries,
     };
     if (!user.id) return res.status(401).json({ message: "Unauthorized" });
 
@@ -116,6 +119,8 @@ export function registerAiContractRoutes(app: Express, authMiddleware: RequestHa
       userType: req.user?.userType,
       activeRole: req.user?.activeRole,
       availableRoles: req.user?.availableRoles,
+      sdpRole: req.user?.sdpRole ?? null,
+      accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [],
     };
     if (!user.id) return res.status(401).json({ message: "Unauthorized" });
 
@@ -128,7 +133,7 @@ export function registerAiContractRoutes(app: Express, authMiddleware: RequestHa
     }
 
     try {
-      const scope = await resolveDraftScope(user);
+      const scope = await resolveDraftScope(user, { requestedBusinessId: body.businessId });
       if (scope.kind === "denied") {
         return res.status(scope.status).json({ message: scope.message, code: "FORBIDDEN" });
       }

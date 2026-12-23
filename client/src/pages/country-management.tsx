@@ -1111,8 +1111,8 @@ export default function CountryManagement() {
         const category = form.getValues("category") || "other";
         
         // Get upload URL from backend
-        const response = await apiRequest('GET', `/api/countries/${countryId}/documents/upload-url?documentType=${category}`);
-        const { url } = await response.json();
+        const response = await apiRequest('GET', `/api/countries/${countryId}/documents/upload-url?documentType=${encodeURIComponent(category)}`);
+        const { uploadURL: url } = await response.json();
         
         // Upload file directly to object storage
         const uploadResponse = await fetch(url, {
@@ -1127,15 +1127,12 @@ export default function CountryManagement() {
           throw new Error('File upload failed');
         }
 
-        // Extract object key from the signed URL
-        const urlObj = new URL(url);
-        const objectKey = urlObj.pathname.slice(1); // Remove leading slash
 
         setUploadedFile({
           name: file.name,
           size: file.size,
           contentType: file.type,
-          objectKey: objectKey
+          objectKey: url // the server turns the signed URL into the stored path
         });
 
         // Auto-fill document name if not set

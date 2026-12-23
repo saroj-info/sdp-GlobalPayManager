@@ -3,8 +3,10 @@ import QRCode from 'qrcode';
 import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import { db } from './db';
+import { createTotpCipher } from './lib/totpCrypto';
+import { hashToken, newToken } from './lib/tokens';
 import { userTwoFactorAuth, twoFactorAuditLog, trustedDevices } from '@shared/schema';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, desc, gt } from 'drizzle-orm';
 
 // SECURITY: Encryption key MUST be set in environment variables
 // Fail immediately if not provided - no insecure fallback
@@ -23,34 +25,7 @@ if (process.env.TOTP_ENCRYPTION_KEY.length < 32) {
   );
 }
 
-// Encryption key from environment (32 bytes for AES-256)
-const ENCRYPTION_KEY = Buffer.from(process.env.TOTP_ENCRYPTION_KEY, 'utf8').slice(0, 32);
-const ENCRYPTION_ALGORITHM = 'aes-256-cbc';
-const IV_LENGTH = 16;
-
-/**
- * Encrypt sensitive data (TOTP secrets)
- */
-export function encrypt(text: string): string {
-  const iv = crypto.randomBytes(IV_LENGTH);
-  const cipher = crypto.createCipheriv(ENCRYPTION_ALGORITHM, ENCRYPTION_KEY, iv);
-  let encrypted = cipher.update(text, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
-  return iv.toString('hex') + ':' + encrypted;
-}
-
-/**
- * Decrypt sensitive data (TOTP secrets)
- */
-export function decrypt(encryptedData: string): string {
-  const parts = encryptedData.split(':');
-  const iv = Buffer.from(parts[0], 'hex');
-  const encryptedText = parts[1];
-  const decipher = crypto.createDecipheriv(ENCRYPTION_ALGORITHM, ENCRYPTION_KEY, iv);
-  let decrypted = decipher.update(encryptedText, 'hex', 'utf8');
-  decrypted += decipher.final('utf8');
-  return decrypted;
-}
+export const { encrypt, decrypt } = createTotpCipher(process.env.TOTP_ENCRYPTION_KEY);
 
 /**
  * Generate a new TOTP secret for a user
@@ -136,9 +111,9 @@ export function verifyTOTPCode(secret: string, token: string, window: number = 2
 export function generateBackupCodes(count: number = 10): string[] {
   const codes: string[] = [];
   for (let i = 0; i < count; i++) {
-    // Generate 8-character alphanumeric codes
-    const code = crypto.randomBytes(4).toString('hex').toUpperCase();
-    codes.push(`${code.slice(0, 4)}-${code.slice(4)}`);
+    // 64 random bits, shown as XXXX-XXXX-XXXX-XXXX
+    const code = crypto.randomBytes(8).toString('hex').toUpperCase();
+    codes.push(code.match(/.{4}/g)!.join('-'));
   }
   return codes;
 }
@@ -161,10 +136,16 @@ export async function verifyBackupCode(
   code: string,
   hashedCodes: string[]
 ): Promise<{ valid: boolean; usedIndex: number }> {
+  // Dashes and spaces are optional when typing. Codes made at enrolment were hashed with their
+  // dashes, codes from an SDP invite without them (and those hashes were also encrypted).
+  const plain = String(code).replace(/[^0-9a-z]/gi, '').toUpperCase();
+  if (plain.length !== 8 && plain.length !== 16) return { valid: false, usedIndex: -1 };
+  const dashed = plain.match(/.{4}/g)!.join('-');
+  const forms = plain.length === 8 ? [dashed, plain] : [dashed];
   for (let i = 0; i < hashedCodes.length; i++) {
-    const isValid = await bcrypt.compare(code, hashedCodes[i]);
-    if (isValid) {
-      return { valid: true, usedIndex: i };
+    const hash = hashedCodes[i].startsWith('$2') ? hashedCodes[i] : decrypt(hashedCodes[i]);
+    for (const form of forms) {
+      if (await bcrypt.compare(form, hash)) return { valid: true, usedIndex: i };
     }
   }
   return { valid: false, usedIndex: -1 };
@@ -218,79 +199,49 @@ export async function is2FAEnabled(userId: string): Promise<boolean> {
   return twoFactorAuth?.isEnabled || false;
 }
 
-/**
- * Generate device fingerprint from request
- */
-export function generateDeviceFingerprint(ipAddress: string, userAgent: string): string {
-  console.log(`Generating device fingerprint - IP: ${ipAddress}, User-Agent: ${userAgent}`);
-  const data = `${ipAddress}:${userAgent}`;
-  return crypto.createHash('sha256').update(data).digest('hex');
+/** "Trust this device" lasts this long, on this browser only. */
+export const TRUSTED_DEVICE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** One cookie per account, so two people can trust the same browser. */
+export function trustedDeviceCookieName(userId: string): string {
+  return `sdp_td_${hashToken(userId).slice(0, 16)}`;
 }
 
-/**
- * Check if device is trusted
- */
-export async function isDeviceTrusted(
-  userId: string,
-  deviceFingerprint: string
-): Promise<boolean> {
+/** Is the browser holding this cookie value trusted for the user, and not expired? */
+export async function isDeviceTrusted(userId: string, cookieValue: unknown): Promise<boolean> {
+  if (typeof cookieValue !== 'string' || !/^[0-9a-f]{64}$/.test(cookieValue)) return false;
   const [device] = await db
-    .select()
-    .from(trustedDevices)
+    .update(trustedDevices)
+    .set({ lastUsedAt: new Date() })
     .where(
       and(
         eq(trustedDevices.userId, userId),
-        eq(trustedDevices.deviceFingerprint, deviceFingerprint),
-        eq(trustedDevices.isTrusted, true)
+        eq(trustedDevices.deviceFingerprint, hashToken(cookieValue)),
+        eq(trustedDevices.isTrusted, true),
+        gt(trustedDevices.expiresAt, new Date()),
       )
-    );
-  
+    )
+    .returning({ id: trustedDevices.id });
   return !!device;
 }
 
-/**
- * Trust a device
- */
+/** Records a trusted browser and returns the value for its cookie; only the hash is stored. */
 export async function trustDevice(params: {
   userId: string;
-  deviceFingerprint: string;
-  deviceName?: string;
   ipAddress?: string;
   userAgent?: string;
-}): Promise<void> {
-  // Check if device already exists
-  const [existingDevice] = await db
-    .select()
-    .from(trustedDevices)
-    .where(
-      and(
-        eq(trustedDevices.userId, params.userId),
-        eq(trustedDevices.deviceFingerprint, params.deviceFingerprint)
-      )
-    );
-
-  if (existingDevice) {
-    // Update last used timestamp
-    await db
-      .update(trustedDevices)
-      .set({ 
-        lastUsedAt: new Date(),
-        isTrusted: true 
-      })
-      .where(eq(trustedDevices.id, existingDevice.id));
-  } else {
-    // Create new trusted device
-    await db.insert(trustedDevices).values({
-      id: crypto.randomUUID(),
-      userId: params.userId,
-      deviceFingerprint: params.deviceFingerprint,
-      deviceName: params.deviceName,
-      ipAddress: params.ipAddress,
-      userAgent: params.userAgent,
-      isTrusted: true,
-      lastUsedAt: new Date(),
-    });
-  }
+}): Promise<string> {
+  const value = newToken();
+  await db.insert(trustedDevices).values({
+    userId: params.userId,
+    deviceFingerprint: hashToken(value),
+    expiresAt: new Date(Date.now() + TRUSTED_DEVICE_TTL_MS),
+    ipAddress: params.ipAddress,
+    userAgent: params.userAgent,
+    isTrusted: true,
+    lastUsedAt: new Date(),
+  });
+  return value;
 }
 
 /**

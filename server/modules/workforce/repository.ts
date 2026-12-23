@@ -9,6 +9,7 @@
  */
 
 import { db } from "../../db";
+import { containsPattern } from "../../lib/like";
 import { workers, countries, businesses, contracts, workerBusinessAssociations } from "@shared/schema";
 import { and, or, eq, ilike, inArray, sql, asc, desc, type SQL } from "drizzle-orm";
 import type { WorkerListQuery, WorkerListResult, WorkerListScope, SortKey } from "./types";
@@ -30,6 +31,28 @@ function buildWhere(scope: WorkerListScope, query: WorkerListQuery): SQL | undef
   // Scope clause (always applied — can't be overridden by query params)
   if (scope.kind === "own_business") conditions.push(eq(workers.businessId, scope.businessId));
   if (scope.kind === "self")         conditions.push(eq(workers.id, scope.workerId));
+  if (scope.kind === "businesses") {
+    // SDP agent: workers employed by, shared with, or contracted to an assigned business.
+    // The sharing picker (includeSdpCandidates) may also offer SDP-direct workers, for an
+    // assigned business only.
+    const contracted = db.select({ workerId: contracts.workerId }).from(contracts)
+      .where(inArray(contracts.businessId, scope.businessIds));
+    const shared = db.select({ workerId: workerBusinessAssociations.workerId }).from(workerBusinessAssociations)
+      .where(and(
+        inArray(workerBusinessAssociations.businessId, scope.businessIds),
+        eq(workerBusinessAssociations.status, 'active'),
+      ));
+    const branches: SQL[] = [
+      inArray(workers.businessId, scope.businessIds),
+      inArray(workers.id, contracted),
+      inArray(workers.id, shared),
+    ];
+    if (query.includeSdpCandidates && query.businessId && scope.businessIds.includes(query.businessId)) {
+      branches.push(eq(businesses.isSdpOwned, true));
+    }
+    const agentClause = or(...branches);
+    if (agentClause) conditions.push(agentClause);
+  }
   if (scope.kind === "own_business_or_host_client") {
     // Workers we employ OR workers placed at us via a contract's customerBusinessId
     // OR workers shared into us via a worker_business_associations row (used
@@ -59,7 +82,7 @@ function buildWhere(scope: WorkerListScope, query: WorkerListQuery): SQL | undef
   // specific business. For business_user scopes the caller is already limited
   // by their scope — applying an extra AND on businessId would defeat the OR
   // in `own_business_or_host_client` (filtering out host-client workers).
-  if (query.businessId && scope.kind === "all") {
+  if (query.businessId && (scope.kind === "all" || scope.kind === "businesses")) {
     // Default: strictly "workers who belong to this business" — home business
     // matches, OR they've been actively shared in via a worker_business_
     // associations row. This is what admin browse (SDP Businesses page)
@@ -87,7 +110,7 @@ function buildWhere(scope: WorkerListScope, query: WorkerListQuery): SQL | undef
   if (query.countryId)   conditions.push(eq(workers.countryId, query.countryId));
   if (query.workerType)  conditions.push(eq(workers.workerType, query.workerType as any));
   if (query.search) {
-    const term = `%${query.search}%`;
+    const term = containsPattern(query.search);
     const searchClause = or(
       ilike(workers.firstName, term),
       ilike(workers.lastName, term),
@@ -137,7 +160,7 @@ export async function fetchWorkerList(
   const currentBusinessId =
     scope.kind === "own_business" ? scope.businessId :
     scope.kind === "own_business_or_host_client" ? scope.businessId :
-    (scope.kind === "all" && query.businessId) ? query.businessId :
+    ((scope.kind === "all" || scope.kind === "businesses") && query.businessId) ? query.businessId :
     null;
 
   const items = rows.map(r => {

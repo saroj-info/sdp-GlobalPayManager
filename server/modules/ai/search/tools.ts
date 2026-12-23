@@ -13,6 +13,7 @@
 import { createHash } from "crypto";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import { storage } from "../../../storage";
+import { filterBusinessesForSdp, sdpCanAccessAny } from "../../../lib/agentScope";
 import { listWorkers } from "../../workforce";
 import { listContracts } from "../../contracts";
 import { listTimesheets } from "../../timesheets";
@@ -434,6 +435,8 @@ export async function runTool(
     userType: ctx.user.userType,
     activeRole: ctx.user.activeRole,
     availableRoles: ctx.user.availableRoles,
+    sdpRole: ctx.user.sdpRole,
+    accessibleBusinessIds: ctx.user.accessibleBusinessIds,
   };
 
   switch (name) {
@@ -506,7 +509,7 @@ export async function runTool(
       const limit = clampLimit(args.limit);
       let invoices: any[] = [];
       if (ctx.role === "sdp_internal") {
-        invoices = await storage.getAllInvoices().catch(() => []);
+        invoices = (await storage.getAllInvoices().catch(() => [])).filter((i: any) => sdpCanAccessAny(ctx.user, i.businessId));
       } else if (ctx.role === "business_user" && ctx.businessId) {
         invoices = await storage.getInvoicesByBusiness(ctx.businessId).catch(() => []);
       } else if (ctx.role === "worker" && ctx.workerId) {
@@ -552,7 +555,7 @@ export async function runTool(
       const limit = clampLimit(args.limit);
       let rows: any[] = [];
       if (ctx.role === "sdp_internal") {
-        rows = await storage.getAllLeaveRequests().catch(() => []);
+        rows = (await storage.getAllLeaveRequests().catch(() => [])).filter((l: any) => sdpCanAccessAny(ctx.user, l.businessId));
       } else if (ctx.role === "business_user" && ctx.businessId) {
         const [own, hosted] = await Promise.all([
           storage.getLeaveRequestsByBusiness(ctx.businessId).catch(() => []),
@@ -592,7 +595,7 @@ export async function runTool(
       const limit = clampLimit(args.limit);
       let candidates: any[] = [];
       if (ctx.role === "sdp_internal") {
-        candidates = await storage.getBusinesses().catch(() => []);
+        candidates = filterBusinessesForSdp(ctx.user, await storage.getBusinesses().catch(() => []));
       } else if (ctx.role === "business_user" && ctx.businessId) {
         const [own, hosted] = await Promise.all([
           storage.getBusinessesForUser(ctx.user.id).catch(() => []),
@@ -671,7 +674,7 @@ export async function runTool(
       // company name in a user query could be either.
       let candidates: any[] = [];
       if (ctx.role === "sdp_internal") {
-        candidates = await storage.getBusinesses().catch(() => []);
+        candidates = filterBusinessesForSdp(ctx.user, await storage.getBusinesses().catch(() => []));
       } else if (ctx.role === "business_user" && ctx.businessId) {
         const [own, hosted] = await Promise.all([
           storage.getBusinessesForUser(ctx.user.id).catch(() => []),

@@ -4,6 +4,7 @@
  * inside the transaction uses the pooled `db` (it would not see the
  * uncommitted delete).
  */
+import { pgErrorCode } from "../../lib/dbError";
 import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../../db";
 import {
@@ -101,7 +102,7 @@ export async function deleteContractWithLinks(contractId: string): Promise<Delet
     });
   } catch (error: any) {
     if (error instanceof ContractMissing) return { outcome: "missing" };
-    if (error?.code === "23503") return { outcome: "in_use" };
+    if (pgErrorCode(error) === "23503") return { outcome: "in_use" };
     throw error;
   }
 }
