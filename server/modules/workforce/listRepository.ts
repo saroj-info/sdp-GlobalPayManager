@@ -3,8 +3,8 @@
  * workforce listing screen. Every operation is one round-trip to Postgres; no
  * in-memory filtering, no fetching-everything-then-slicing.
  *
- * Keep query construction here (not in storage.ts) — these queries are specific
- * to this list view and bloating storage.ts with view-specific SQL was the
+ * Keep query construction here (not in server/storage) — these queries are specific
+ * to this list view and bloating server/storage with view-specific SQL was the
  * original problem we're walking away from.
  */
 

@@ -5,8 +5,8 @@
  * from internals like `./repository` or `./authorize`.
  */
 
-export { registerWorkforceRoutes } from "./controller";
-export { listWorkers } from "./service";
+export { registerWorkforceRoutes } from "./routes";
+export { listWorkers } from "./listService";
 export type { WorkerListQuery, WorkerListResult } from "./types";
 export { findEmailConflict, describeEmailConflict, normalizeEmail } from "./emailConflicts";
 export type { EmailConflict, EmailConflictKind } from "./emailConflicts";

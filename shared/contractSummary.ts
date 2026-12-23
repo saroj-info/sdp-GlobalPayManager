@@ -2,7 +2,7 @@
  * The contract summary a worker is asked to acknowledge when the contract was
  * signed outside the platform (`contracts.signingMode = 'acknowledgment'`).
  *
- * One pure builder, used by the acknowledgment email (server/emailService.ts)
+ * One pure builder, used by the acknowledgment email (server/emailService)
  * and by the public /acknowledge/:token page, so both show the same rows from
  * the same data. The types are structural so the raw `contracts` row on the
  * server and the enriched `ContractWithDerived` on the client both fit.

@@ -1,5 +1,5 @@
 // Augment Express.User with the shape that `jwtAuthMiddleware` attaches to req.user.
-// See server/jwtAuth.ts.
+// See server/middleware/jwtAuth.ts.
 
 import 'express';
 

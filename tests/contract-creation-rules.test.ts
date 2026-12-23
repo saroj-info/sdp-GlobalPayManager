@@ -21,7 +21,7 @@ import {
 } from "../shared/billingTerms";
 import { isBillingModeAllowedFor, normaliseEmployerType } from "../shared/employerEntity";
 import { getMissingBusinessDetails, requiresBusinessProfile } from "../shared/businessProfile";
-import { checkBusinessProfileForContract } from "../server/modules/businesses";
+import { checkBusinessProfileForContract } from "../server/modules/businessProfile";
 import { employmentTypeEnum, insertContractSchema } from "../shared/schema";
 import {
   categoryForEngagementType,

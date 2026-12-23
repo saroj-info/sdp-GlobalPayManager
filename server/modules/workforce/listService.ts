@@ -10,7 +10,7 @@
  */
 
 import { resolveWorkerListScope } from "./authorize";
-import { fetchWorkerList } from "./repository";
+import { fetchWorkerList } from "./listRepository";
 import type { AuthUser, ListWorkersResult, WorkerListQuery } from "./types";
 
 export async function listWorkers(user: AuthUser, query: WorkerListQuery): Promise<ListWorkersResult> {

@@ -1,136 +1,206 @@
-/**
- * HTTP layer for business profile details and the business logo.
- *
- *   PATCH  /api/businesses/me              own business (business user)
- *   PATCH  /api/businesses/:id/profile     any customer business (SDP admin) or own ("me")
- *   PUT    /api/businesses/:id/logo        raw image body → stored, returns the business
- *   DELETE /api/businesses/:id/logo        returns the business
- *   GET    /api/businesses/:id/logo        public image (an <img> cannot send a bearer)
- *
- * `/me` literals register before the `/:id/...` paths. Never add a bare
- * `/api/businesses/:id` here: it would shadow `/me` and `/host-clients` in
- * routes.ts for that verb.
- */
+/** Customer businesses and their host clients. */
+import type { Response } from "express";
+import bcrypt from "bcrypt";
+import crypto from "crypto";
+import { insertBusinessSchema } from "@shared/schema";
+import { emailService } from "../../emailService";
+import { filterBusinessesForSdp, isSdpAdmin, sdpCanAccessAny } from "../../lib/agentScope";
+import { pick } from "../../lib/fields";
+import { storage } from "../../storage";
 
-import express, { type Express, type RequestHandler, type Request, type Response, type NextFunction } from "express";
-import { BUSINESS_LOGO_MAX_BYTES, BUSINESS_LOGO_TYPES } from "@shared/businessLogo";
-import { businessesService as defaultService } from "./service";
-import type { AuthUser, Result } from "./types";
+// Contract signing endpoints
+// Business routes
+export async function createBusiness(req: any, res: Response) {
+  try {
+    const userId = req.user?.id;
+    // A business user sets up its first business. Everything but the name and
+    // countries is decided here (never isSdpOwned, isRegistered or parentBusinessId).
+    if (req.user?.userType !== 'business_user' && !isSdpAdmin(req.user)) {
+      return res.status(403).json({ message: "Access denied" });
+    }
+    if (req.user.userType === 'business_user' && await storage.getPrimaryBusinessForUser(userId)) {
+      return res.status(409).json({ message: "Your account already has a business." });
+    }
+    const data = insertBusinessSchema.parse({
+      ...pick(req.body, ['name', 'accessibleCountries', 'contactEmail', 'contactName', 'address']),
+      ownerId: userId,
+    });
 
-function toAuthUser(req: any): AuthUser | null {
-  const u = req.user;
-  if (!u?.id) return null;
-  return {
-    id: u.id,
-    userType: u.userType,
-    sdpRole: u.sdpRole ?? null,
-    accessibleBusinessIds: Array.isArray(u.accessibleBusinessIds) ? u.accessibleBusinessIds : null,
-  };
-}
-
-function sendResult<T>(res: Response, result: Result<T>) {
-  if (!result.ok) {
-    return res.status(result.status).json(result.code ? { message: result.message, code: result.code } : { message: result.message });
+    const business = await storage.createBusiness(data);
+    res.json(business);
+  } catch (error: any) {
+    console.error("Error creating business:", error);
+    res.status(400).json({ message: "Failed to create business" });
   }
-  return res.json(result.data);
 }
 
-function logError(where: string, error: any) {
-  console.error(`[businesses] ${where}: ${error?.message ?? String(error)}`);
-}
+export async function listBusinesses(req: any, res: Response) {
+  try {
+    const userType = req.user?.userType;
+    const userId = req.user?.id;
+    // The SDP-owned "employer of record" row is filtered out by default —
+    // it's not a customer business and shouldn't show up in on-behalf
+    // pickers, contract wizard business selects, or the &Business
+    // mention popover. Admin-only management surfaces that legitimately
+    // need it can opt in with ?includeSdp=true.
+    const includeSdp = req.query?.includeSdp === 'true';
 
-/**
- * Buffers an `image/*` body for the logo upload. `express.json()` never sees
- * these requests (the body is not JSON), so its 100 KB limit does not apply.
- * Parser errors are answered here because the global handler rethrows.
- */
-const rawImageBody: RequestHandler = (req, res, next) => {
-  const parser = express.raw({ type: [...BUSINESS_LOGO_TYPES], limit: BUSINESS_LOGO_MAX_BYTES + 1024 });
-  parser(req, res, (err?: any) => {
-    if (!err) return next();
-    if (err.type === "entity.too.large") {
-      return res.status(413).json({ message: "The logo must be 1 MB or smaller", code: "LOGO_TOO_LARGE" });
-    }
-    logError("logo body", err);
-    return res.status(400).json({ message: "Could not read the uploaded image", code: "LOGO_BODY_INVALID" });
-  });
-};
+    // SDP internal users can fetch all businesses, business users can fetch their own
+    if (userType === 'sdp_internal') {
+      const allBusinesses = await storage.getBusinesses();
 
-export type BusinessesService = typeof defaultService;
+      // Agents: assigned businesses and their host clients only.
+      let accessibleBusinesses = filterBusinessesForSdp(req.user, allBusinesses);
 
-/** `service` is a seam for tests; production uses the wired singleton. */
-export function registerBusinessProfileRoutes(
-  app: Express,
-  authMiddleware: RequestHandler,
-  businessesService: BusinessesService = defaultService,
-): void {
-  app.patch("/api/businesses/me", authMiddleware, async (req: any, res) => {
-    try {
-      const user = toAuthUser(req);
-      if (!user) return res.status(401).json({ message: "Unauthorized" });
-      return sendResult(res, await businessesService.updateBusinessProfile(user, "me", req.body));
-    } catch (error: any) {
-      logError("Error saving profile details", error);
-      return res.status(500).json({ message: "Failed to save business details" });
-    }
-  });
-
-  app.patch("/api/businesses/:id/profile", authMiddleware, async (req: any, res) => {
-    try {
-      const user = toAuthUser(req);
-      if (!user) return res.status(401).json({ message: "Unauthorized" });
-      return sendResult(res, await businessesService.updateBusinessProfile(user, req.params.id, req.body));
-    } catch (error: any) {
-      logError("Error saving profile details", error);
-      return res.status(500).json({ message: "Failed to save business details" });
-    }
-  });
-
-  app.put("/api/businesses/:id/logo", authMiddleware, rawImageBody, async (req: any, res) => {
-    try {
-      const user = toAuthUser(req);
-      if (!user) return res.status(401).json({ message: "Unauthorized" });
-      if (!Buffer.isBuffer(req.body)) {
-        return res.status(415).json({ message: "The logo must be a PNG, JPEG or WebP image", code: "LOGO_INVALID_TYPE" });
+      if (!includeSdp) {
+        accessibleBusinesses = accessibleBusinesses.filter(b => !(b as any).isSdpOwned);
       }
-      return sendResult(res, await businessesService.setBusinessLogo(user, req.params.id, req.body));
-    } catch (error: any) {
-      logError("Error saving logo", error);
-      return res.status(500).json({ message: "Failed to save the logo" });
-    }
-  });
 
-  app.delete("/api/businesses/:id/logo", authMiddleware, async (req: any, res) => {
-    try {
-      const user = toAuthUser(req);
-      if (!user) return res.status(401).json({ message: "Unauthorized" });
-      return sendResult(res, await businessesService.removeBusinessLogo(user, req.params.id));
-    } catch (error: any) {
-      logError("Error removing logo", error);
-      return res.status(500).json({ message: "Failed to remove the logo" });
+      return res.json(accessibleBusinesses);
+    } else if (userType === 'business_user') {
+      // Business users can only fetch their own businesses
+      const userBusinesses = await storage.getBusinessesForUser(userId);
+      const filtered = includeSdp
+        ? userBusinesses
+        : userBusinesses.filter(b => !(b as any).isSdpOwned);
+      return res.json(filtered);
+    } else {
+      return res.status(403).json({ message: "Access denied" });
     }
-  });
+  } catch (error: any) {
+    console.error("Error fetching businesses:", error);
+    res.status(500).json({ message: "Failed to fetch businesses" });
+  }
+}
 
-  // Public on purpose: the sidebar <img> cannot send Authorization. Ids are
-  // UUIDs and the response is a logo the business chose to show.
-  app.get("/api/businesses/:id/logo", async (req: Request, res: Response, _next: NextFunction) => {
-    try {
-      const row = await businessesService.getBusinessLogo(req.params.id);
-      if (!row) return res.status(404).json({ message: "No logo", code: "LOGO_NOT_FOUND" });
-      res.set({
-        "Content-Type": row.contentType,
-        "Cache-Control": "public, max-age=86400",
-        ETag: `"${row.sha256}"`,
-        "X-Content-Type-Options": "nosniff",
-        "Content-Disposition": "inline",
-      });
-      if (req.fresh) return res.status(304).end();
-      const bytes = Buffer.from(row.data, "base64");
-      res.set("Content-Length", String(bytes.length));
-      return res.send(bytes);
-    } catch (error: any) {
-      logError("Error reading logo", error);
-      return res.status(500).json({ message: "Failed to load the logo" });
+export async function listHostClients(req: any, res: Response) {
+  try {
+    const userType = req.user?.userType;
+    const userId = req.user?.id;
+
+    if (userType === 'sdp_internal') {
+      const allBusinesses = await storage.getBusinesses();
+      const hostClients = allBusinesses.filter((b: any) => !b.isRegistered);
+      const accessible = filterBusinessesForSdp(req.user, hostClients);
+      return res.json(accessible);
+    } else if (userType === 'business_user') {
+      const primaryBusiness = await storage.getPrimaryBusinessForUser(userId);
+      if (!primaryBusiness) {
+        return res.json([]);
+      }
+      const hostClients = await storage.getHostClientsForBusiness(primaryBusiness.id);
+      return res.json(hostClients);
+    } else {
+      return res.status(403).json({ message: "Access denied" });
     }
-  });
+  } catch (error: any) {
+    console.error("Error fetching host clients:", error);
+    res.status(500).json({ message: "Failed to fetch host clients" });
+  }
+}
+
+export async function createHostClient(req: any, res: Response) {
+  try {
+    const userId = req.user?.id;
+    const userType = req.user?.userType;
+    const { name, contactEmail, contactName, address, parentBusinessId } = req.body;
+    // The "Send login details to this host client" checkbox. Anything but `true` means no
+    // login and no email; the contact email is still stored for approval emails.
+    const sendLogin = req.body?.sendLogin === true;
+
+    if (!name || !name.trim()) {
+      return res.status(400).json({ message: "Host client name is required" });
+    }
+
+    let parentId = parentBusinessId;
+
+    if (userType === 'business_user') {
+      const primaryBusiness = await storage.getPrimaryBusinessForUser(userId);
+      if (!primaryBusiness) {
+        return res.status(400).json({ message: "No business found for user" });
+      }
+      parentId = primaryBusiness.id;
+    } else if (userType === 'sdp_internal') {
+      if (!parentBusinessId) {
+        return res.status(400).json({ message: "parentBusinessId is required for SDP users" });
+      }
+      const parentBusiness = await storage.getBusinessById(parentBusinessId);
+      if (!parentBusiness) {
+        return res.status(404).json({ message: "Parent business not found" });
+      }
+      if (!sdpCanAccessAny(req.user, parentBusinessId)) {
+        return res.status(403).json({ message: "You do not have access to this business" });
+      }
+    } else {
+      return res.status(403).json({ message: "Access denied" });
+    }
+
+    const hostClient = await storage.createHostClient({
+      name: name.trim(),
+      contactEmail: contactEmail?.trim() || undefined,
+      contactName: contactName?.trim() || undefined,
+      address: address?.trim() || undefined,
+      parentBusinessId: parentId,
+      ownerId: userId,
+    });
+
+    // Only when asked to: provision a login for the contact email and email the credentials.
+    // Failures here must not roll back the host client creation.
+    let loginCreated = false;
+    let loginEmailSent = false;
+    if (sendLogin && contactEmail?.trim()) {
+      try {
+        const cleanedEmail = contactEmail.trim().toLowerCase();
+        const existing = await storage.getUserByEmail(cleanedEmail);
+        if (!existing) {
+          const tempPassword = crypto.randomBytes(8).toString('base64').replace(/[+/=]/g, '').slice(0, 12);
+          const passwordHash = await bcrypt.hash(tempPassword, 10);
+          const nameParts = (contactName || '').trim().split(/\s+/);
+          const firstName = nameParts[0] || hostClient.name;
+          const lastName = nameParts.slice(1).join(' ') || '';
+          const newUser = await storage.createUser({
+            email: cleanedEmail,
+            firstName,
+            lastName,
+            userType: 'business_user',
+            accessibleBusinessIds: [hostClient.id],
+            passwordHash,
+            emailVerified: true,
+            isActive: true,
+          } as any);
+          // Make the new user the owner so getBusinessByOwnerId resolves on login
+          try {
+            await storage.updateBusiness(hostClient.id, { ownerId: newUser.id } as any);
+          } catch (ownerErr: any) {
+            console.warn('Could not update host client ownerId to new user:', ownerErr);
+          }
+          loginCreated = true;
+          loginEmailSent = await emailService.sendHostClientCredentialsEmail(cleanedEmail, firstName, hostClient.name, tempPassword);
+        }
+      } catch (loginErr: any) {
+        console.error('Host client login provisioning failed (host client still created):', loginErr);
+      }
+    }
+
+    res.status(201).json({ ...hostClient, loginCreated, loginEmailSent });
+  } catch (error: any) {
+    console.error("Error creating host client:", error);
+    res.status(500).json({ message: "Failed to create host client" });
+  }
+}
+
+export async function getMyBusiness(req: any, res: Response) {
+  try {
+    const userId = req.user?.id;
+    const business = await storage.getPrimaryBusinessForUser(userId);
+    
+    if (!business) {
+      return res.status(404).json({ message: "Business not found" });
+    }
+    
+    res.json(business);
+  } catch (error: any) {
+    console.error("Error fetching business:", error);
+    res.status(500).json({ message: "Failed to fetch business" });
+  }
 }

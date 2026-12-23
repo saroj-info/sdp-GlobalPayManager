@@ -1,6 +1,6 @@
 /**
  * The rules `POST /api/contracts` applies before it writes anything, kept out
- * of routes.ts so they can be exercised without a database
+ * of the controller so they can be exercised without a database
  * (tests/contract-creation-target.test.ts):
  *   - the control fields of the body (`onBehalf`, `selectedBusinessId`, `workerId`);
  *   - who the contract is for: which business and worker the caller may use;

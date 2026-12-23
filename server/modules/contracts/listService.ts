@@ -14,7 +14,7 @@ import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
 import { contractForViewer } from "../../lib/access";
 import { resolveContractListScope } from "./authorize";
-import { fetchContractList } from "./repository";
+import { fetchContractList } from "./listRepository";
 import {
   addBillingLinesToContracts,
   addDerivedStatusToContracts,

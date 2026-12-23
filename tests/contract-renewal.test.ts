@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createContractLifecycleService } from "../server/modules/contractLifecycle";
-import { checkBusinessProfileForContract } from "../server/modules/businesses";
+import { checkBusinessProfileForContract } from "../server/modules/businessProfile";
 import {
   canUseContractActions,
   getDefaultRenewalDates,

@@ -1,6 +1,6 @@
 /**
  * Who may see or change a contract, a worker or an SDP invoice, for the routes
- * in server/routes.ts. The decisions are pure (tested without a database); the
+ * in server/modules. The decisions are pure (tested without a database); the
  * guards at the bottom load the row and answer 404 / 403 before the handler.
  */
 import { named } from "../middleware/named";

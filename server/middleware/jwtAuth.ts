@@ -166,7 +166,7 @@ export const jwtAuthMiddleware: RequestHandler = async (req, res, next) => {
   // Attach user to request (matching expected format with userId field).
   //
   // Dual-role: `userType` is OVERLOADED with the EFFECTIVE (active) role so that
-  // every existing authorization branch in routes.ts (`req.user.userType === ...`)
+  // every existing authorization branch (`req.user.userType === ...`)
   // transparently follows the active view with no per-branch edits. This enforces
   // strict isolation — in worker view the user is treated exactly as a worker
   // everywhere; in business view, exactly as a business. `primaryRole` preserves

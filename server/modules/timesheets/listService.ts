@@ -3,7 +3,7 @@
 import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { storage } from "../../storage";
 import { resolveTimesheetListScope } from "./authorize";
-import { fetchTimesheetList } from "./repository";
+import { fetchTimesheetList } from "./listRepository";
 import type { AuthUser, ListTimesheetsResult, TimesheetListQuery } from "./types";
 import {
   doesContractRequireInterpretation,

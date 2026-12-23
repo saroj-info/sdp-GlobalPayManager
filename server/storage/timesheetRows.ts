@@ -1,6 +1,6 @@
 import type { InsertTimesheetEntry } from "@shared/schema";
 
-/** Body of PATCH /api/timesheets/:id after validation (modules/timesheets + routes.ts). */
+/** Body of PATCH /api/timesheets/:id after validation. */
 export interface UpdateTimesheetInput {
   periodStart?: string | Date;
   periodEnd?: string | Date;

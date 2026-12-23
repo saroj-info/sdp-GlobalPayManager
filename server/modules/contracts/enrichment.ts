@@ -2,7 +2,7 @@
  * Contract enrichment helpers. Attach derived/related data to contract rows so
  * the listing UI can render them without follow-up requests.
  *
- * Originally lived inline in routes.ts. Moved here so the contracts module owns
+ * Kept here so the contracts module owns
  * them and other consumers (including the legacy `GET /api/contracts`) import
  * from `server/modules/contracts`.
  *
@@ -14,7 +14,7 @@
 import { businessEntitiesService } from "../businessEntities";
 import { storage } from "../../storage";
 import { getDerivedContractStatus } from "@shared/contractHelpers";
-import { fetchContractLinkSummaries, fetchRenewalsOf } from "./repository";
+import { fetchContractLinkSummaries, fetchRenewalsOf } from "./listRepository";
 
 /** Wire shape of a linked contract (renewal source or renewal). */
 export interface ContractLinkSummary {

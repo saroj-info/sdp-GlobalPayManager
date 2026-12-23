@@ -42,7 +42,7 @@ import {
 import { storage } from "../../storage";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { isUploadOwnedBy } from "../../uploadClaims";
-import { checkBusinessProfileForContract, type ContractProfileBlock } from "../businesses";
+import { checkBusinessProfileForContract, type ContractProfileBlock } from "../businessProfile";
 import { businessEntitiesService, type EmployerCheckBlock } from "../businessEntities";
 import { deactivateAssociation, isWorkerLinkedToBusiness, upsertContractAssociation } from "../workforce/associations";
 import { logContractChanges } from "../contracts/changeLog";
@@ -670,7 +670,7 @@ export const contractLifecycleService = createContractLifecycleService({
   getTierDiscounts: (id) => storage.getContractTierDiscounts(id),
   replaceTierDiscounts: (id, rows) => storage.replaceContractTierDiscounts(id, rows),
   upsertContractAssociation,
-  // Same arguments as POST /api/contracts/:id/refresh-document in routes.ts.
+  // Same arguments as POST /api/contracts/:id/refresh-document.
   generateContractDocument: async (contract) => {
     if (!contract.templateId) return null;
     const regen = await storage.generateUniversalContract(contract.templateId, contract.businessId, contract.workerId, {

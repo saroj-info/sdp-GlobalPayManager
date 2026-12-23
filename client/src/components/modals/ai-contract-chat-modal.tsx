@@ -993,7 +993,7 @@ export function AiContractChatModal({ open, onOpenChange }: AiContractChatModalP
     // but the AI drafts under `roleDescription`. The wizard maps at submit
     // (contract-wizard-modal.tsx:695); mirror that here so the description
     // actually persists to contracts.jobDescription AND flows into the
-    // server's role_titles.description on upsert (server/routes.ts:6168).
+    // server's role_titles.description on upsert.
     if (hasValue(contractPayload.roleDescription) && !hasValue(contractPayload.jobDescription)) {
       contractPayload.jobDescription = contractPayload.roleDescription;
     }

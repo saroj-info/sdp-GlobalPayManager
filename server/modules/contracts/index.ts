@@ -1,13 +1,13 @@
 /**
  * Public surface of the contracts module.
- * External callers (including legacy route handlers in routes.ts) import from here.
+ * External callers import from here.
  */
 
-export { registerContractsRoutes } from "./controller";
-export { listContracts } from "./service";
+export { registerContractsRoutes } from "./routes";
+export { listContracts } from "./listService";
 export type { ContractListQuery, ContractListResult } from "./types";
 
-// Enrichment helpers — also consumed by the legacy `GET /api/contracts` handler in routes.ts
+// Enrichment helpers — also consumed by the legacy `GET /api/contracts` handler
 // and by other routes that need to attach derived data to a list of contracts.
 export {
   addDerivedStatusToContracts,
