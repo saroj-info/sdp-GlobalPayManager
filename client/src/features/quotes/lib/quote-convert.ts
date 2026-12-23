@@ -9,7 +9,7 @@
  */
 import type { Quote } from "@shared/schema";
 import { deriveContractFields } from "@shared/quotes";
-import { QUOTE_WORKER_ID, type ContractWizardPrefill } from "@/features/contracts/components/contract-wizard-modal";
+import { QUOTE_WORKER_ID, type ContractWizardPrefill } from "@/features/contracts/lib/contractWizard";
 import { draftToInput, quoteRowToDraft } from "./quote-draft";
 
 export function quoteToWizardPrefill(q: Quote): ContractWizardPrefill {
