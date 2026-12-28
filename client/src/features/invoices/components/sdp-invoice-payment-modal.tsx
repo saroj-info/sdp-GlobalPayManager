@@ -137,7 +137,6 @@ export function SdpInvoicePaymentModal({ invoice, onClose, onSuccess }: SdpInvoi
   const [clientSecret, setClientSecret] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const { toast } = useToast();
 
   useEffect(() => {
     if (!import.meta.env.VITE_STRIPE_PUBLIC_KEY) {

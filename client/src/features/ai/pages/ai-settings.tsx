@@ -9,8 +9,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { AlertCircle } from "lucide-react";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface AiSettingsPayload {
   dailyTokenLimit: number | null;

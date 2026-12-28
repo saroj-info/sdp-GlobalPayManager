@@ -20,9 +20,10 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorBody, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { listContractDeleteBlockers, type ContractDeleteBlockers, type ContractDeletionCheck } from "@shared/contractLifecycle";
 import { getSigningVocabulary } from "@shared/contractHelpers";
+import { extractApiErrorBody, extractApiErrorMessage } from "@/lib/apiError";
 
 interface DeleteContractDialogProps {
   open: boolean;

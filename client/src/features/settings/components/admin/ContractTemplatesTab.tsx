@@ -17,7 +17,7 @@ export function ContractTemplatesTab({
   getEmploymentTypeBadge: (type: string) => ReactElement;
 }) {
   const {
-    setIsTemplateDialogOpen, countries, isLoadingTemplates, templates, handleEdit, handleDelete,
+    setIsTemplateDialogOpen, isLoadingTemplates, templates, handleEdit, handleDelete,
   } = page;
 
   return (

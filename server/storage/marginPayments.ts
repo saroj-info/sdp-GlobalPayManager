@@ -7,6 +7,7 @@ import {
   type InsertMarginPaymentType,
   type SelectMarginPaymentType,
 } from "@shared/schema";
+import { notFound } from "../lib/errors";
 import { db } from "../db";
 
 // Margin Payment operations
@@ -79,7 +80,7 @@ export async function updateMarginPayment(id: string, updates: Partial<InsertMar
     .returning();
   
   if (!updated) {
-    throw new Error(`Margin payment ${id} not found`);
+    throw notFound("Margin payment not found");
   }
   
   return updated;

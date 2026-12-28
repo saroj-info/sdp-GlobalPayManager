@@ -13,7 +13,7 @@ import { PeriodPreviewDialog } from "@/features/contracts/components/contract-wi
 export function ContractWizardModal(props: ContractWizardModalProps) {
   const wizard = useContractWizard(props);
   const {
-    step, user, formData, setBillingTermsAcceptance, setBillingTermsVersion,
+    step, formData, setBillingTermsAcceptance, setBillingTermsVersion,
     billingTermsDialogOpen, setBillingTermsDialogOpen, billingTermsViewOpen,
     setBillingTermsViewOpen, setBillingTermsSkipped, termsMode, termsBusinessId,
     termsBusinessName, existingTermsAcceptance, handleSubmit, open, onOpenChange, editMode,

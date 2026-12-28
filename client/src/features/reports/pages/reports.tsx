@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -18,14 +18,9 @@ import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { 
-  Download, 
   Mail, 
   FileSpreadsheet, 
   FileText, 
-  Calendar,
-  Building2,
-  Globe,
-  BarChart3,
   Clock,
   Receipt,
   DollarSign
@@ -96,7 +91,6 @@ interface PayslipReport {
 export default function Reports() {
   const [selectedTab, setSelectedTab] = useState("sdp-invoices");
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
-  const [currentReportData, setCurrentReportData] = useState<any[]>([]);
   const [currentReportType, setCurrentReportType] = useState("");
   
   // Filters
@@ -294,7 +288,6 @@ export default function Reports() {
       return;
     }
     
-    setCurrentReportData(data);
     setCurrentReportType(reportType);
     setEmailDialogOpen(true);
   };

@@ -6,8 +6,9 @@ import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { useMissingBusinessDetails } from "@/features/businesses/hooks/useBusinessProfile";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, queryClient, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { getSigningVocabulary } from "@shared/contractHelpers";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export function useContractsPage() {
   const [showContractWizard, setShowContractWizard] = useState(false);
@@ -110,7 +111,7 @@ export function useContractsPage() {
 
   // Server-paginated contract list. Filters / sort / page travel via queryKey so
   // React Query refetches on any change.
-  const { data: contractListData, isLoading: isLoadingContracts } = useQuery<{
+  const { data: contractListData, isLoading: isLoadingContracts, error: contractsError, refetch: refetchContracts } = useQuery<{
     items: any[]; total: number; page: number; pageSize: number;
   }>({
     queryKey: ['/api/contracts/list', contractsListParams],
@@ -355,6 +356,8 @@ export function useContractsPage() {
     businesses,
     contractListData,
     isLoadingContracts,
+    contractsError,
+    refetchContracts,
     allContracts,
     selectedContract,
     totalContracts,

@@ -21,6 +21,8 @@ import {
 } from "@shared/businessProfile";
 import { DataPagination } from "@/components/ui/data-pagination";
 import { PageLoader } from "@/components/ui/loader";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 const PAGE_SIZE = 20;
 
@@ -114,7 +116,7 @@ export default function SdpBusinessesPage() {
   // Fetch all businesses INCLUDING the SDP-owned "employer of record" row so
   // the admin can drill into it too. The escape hatch was added in the
   // previous round exactly for admin surfaces like this.
-  const { data: businesses = [], isLoading: businessesLoading } = useQuery<BusinessRow[]>({
+  const { data: businesses = [], isLoading: businessesLoading, error: businessesError, refetch: refetchBusinesses } = useQuery<BusinessRow[]>({
     queryKey: ["/api/businesses", { includeSdp: true }],
     queryFn: async () => {
       const res = await apiRequest("GET", "/api/businesses?includeSdp=true");
@@ -614,6 +616,8 @@ export default function SdpBusinessesPage() {
 
       {businessesLoading ? (
         <PageLoader label="Loading businesses" />
+      ) : isLoadFailure(businessesError) ? (
+        <LoadError error={businessesError} fallback="Could not load businesses." onRetry={() => refetchBusinesses()} />
       ) : filteredBusinesses.length === 0 ? (
         <Card>
           <CardContent className="text-center py-12">

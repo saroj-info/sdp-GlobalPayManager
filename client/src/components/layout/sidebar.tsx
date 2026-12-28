@@ -5,7 +5,6 @@ import { SDPLogo } from "@/components/ui/logo";
 import { useBrandLogo } from "@/hooks/useBrandLogo";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Building2, Briefcase, Check, ChevronsUpDown } from "lucide-react";
-import sampleUserPhoto from "@assets/generated_images/Professional_business_headshot_8ca64f96.png";
 import { apiRequest, handleLogout } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";

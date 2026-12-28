@@ -3,6 +3,8 @@
  * in server/modules. The decisions are pure (tested without a database); the
  * guards at the bottom load the row and answer 404 / 403 before the handler.
  */
+import { logError } from "./logger";
+import { sendError } from "./result";
 import { named } from "../middleware/named";
 import type { RequestHandler } from "express";
 import { filterBusinessesForSdp, sdpBusinessIds, sdpCanAccessAny, type ScopedUser } from "./agentScope";
@@ -151,17 +153,17 @@ export function guardContract(access: ContractAccess): RequestHandler {
   return named(`guardContract(${access})`, async (req: any, res, next) => {
     try {
       const contract = await (await db()).getContractById(req.params.id);
-      if (!contract) return res.status(404).json({ message: "Contract not found" });
+      if (!contract) return sendError(res, 404, { message: "Contract not found" });
       const viewer = await resolveContractViewer(req.user, contract as any);
       if (!viewerAllows(viewer, access)) {
-        return res.status(403).json({ message: "You do not have access to this contract", code: "CONTRACT_FORBIDDEN" });
+        return sendError(res, 403, { message: "You do not have access to this contract", code: "CONTRACT_FORBIDDEN" });
       }
       req.contract = contract;
       req.contractViewer = viewer;
       next();
     } catch (error: any) {
-      console.error("[access] contract check failed:", error?.message ?? String(error));
-      res.status(500).json({ message: "Failed to check access" });
+      logError("[access] contract check failed", error);
+      sendError(res, 500, { message: "Failed to check access" });
     }
   });
 }
@@ -180,17 +182,17 @@ export const guardSdpInvoice: RequestHandler = async (req: any, res, next) => {
   try {
     const storage = await db();
     const invoice: any = await storage.getSdpInvoiceById(req.params.id);
-    if (!invoice) return res.status(404).json({ message: "SDP invoice not found" });
+    if (!invoice) return sendError(res, 404, { message: "SDP invoice not found" });
     let inScope = sdpInvoiceInScope(req.user, invoice);
     if (!inScope) inScope = !!(await sdpBillableBusinessIds(req.user))?.has(invoice.toBusinessId);
     if (!inScope && invoice.contractId) {
       const contract = await storage.getContractById(invoice.contractId);
       inScope = sdpInvoiceInScope(req.user, invoice, contract?.businessId);
     }
-    if (!inScope) return res.status(403).json({ message: "This invoice belongs to a business outside your access." });
+    if (!inScope) return sendError(res, 403, { message: "This invoice belongs to a business outside your access." });
     next();
   } catch (error: any) {
-    console.error("[access] invoice check failed:", error?.message ?? String(error));
-    res.status(500).json({ message: "Failed to check access" });
+    logError("[access] invoice check failed", error);
+    sendError(res, 500, { message: "Failed to check access" });
   }
 };

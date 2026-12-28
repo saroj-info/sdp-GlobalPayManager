@@ -1,148 +1,43 @@
 /** Shareholders, directors and tax advisors of a country's entity, their contacts and fees. */
-import type { Response } from "express";
+import { handle } from "../../../middleware/errorHandler";
 import { sendResult } from "../../../lib/result";
 import * as service from "./service";
 
-export async function listParties(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listParties({ params: req.params, query: req.query }));
-  } catch (error: any) {
-    console.error("Error fetching country parties:", error);
-    res.status(500).json({ message: "Failed to fetch country parties" });
-  }
-}
+export const listParties = handle("Failed to fetch country parties", async (req, res) =>
+  sendResult(res, await service.listParties({ params: req.params, query: req.query })));
 
-export async function createParty(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createParty({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating country party:", error);
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ message: "Invalid data format", errors: error.errors });
-    }
-    res.status(500).json({ message: "Failed to create country party" });
-  }
-}
+export const createParty = handle("Failed to create country party", async (req, res) =>
+  sendResult(res, await service.createParty({ params: req.params, body: req.body })));
 
-export async function getParty(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.getParty({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error fetching country party:", error);
-    res.status(500).json({ message: "Failed to fetch country party" });
-  }
-}
+export const getParty = handle("Failed to fetch country party", async (req, res) =>
+  sendResult(res, await service.getParty({ params: req.params })));
 
-export async function updateParty(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.updateParty({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error updating country party:", error);
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ message: "Invalid data format", errors: error.errors });
-    }
-    if (error.message?.includes('not found')) {
-      return res.status(404).json({ message: "Country party not found" });
-    }
-    res.status(500).json({ message: "Failed to update country party" });
-  }
-}
+export const updateParty = handle("Failed to update country party", async (req, res) =>
+  sendResult(res, await service.updateParty({ params: req.params, body: req.body })));
 
-export async function deleteParty(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.deleteParty({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error deleting country party:", error);
-    res.status(500).json({ message: "Failed to delete country party" });
-  }
-}
+export const deleteParty = handle("Failed to delete country party", async (req, res) =>
+  sendResult(res, await service.deleteParty({ params: req.params })));
 
-export async function listContacts(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listContacts({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error fetching party contacts:", error);
-    res.status(500).json({ message: "Failed to fetch party contacts" });
-  }
-}
+export const listContacts = handle("Failed to fetch party contacts", async (req, res) =>
+  sendResult(res, await service.listContacts({ params: req.params })));
 
-export async function createContact(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createContact({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating party contact:", error);
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ message: "Invalid data format", errors: error.errors });
-    }
-    res.status(500).json({ message: "Failed to create party contact" });
-  }
-}
+export const createContact = handle("Failed to create party contact", async (req, res) =>
+  sendResult(res, await service.createContact({ params: req.params, body: req.body })));
 
-export async function updateContact(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.updateContact({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error updating party contact:", error);
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ message: "Invalid data format", errors: error.errors });
-    }
-    if (error.message?.includes('not found')) {
-      return res.status(404).json({ message: "Party contact not found" });
-    }
-    res.status(500).json({ message: "Failed to update party contact" });
-  }
-}
+export const updateContact = handle("Failed to update party contact", async (req, res) =>
+  sendResult(res, await service.updateContact({ params: req.params, body: req.body })));
 
-export async function deleteContact(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.deleteContact({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error deleting party contact:", error);
-    res.status(500).json({ message: "Failed to delete party contact" });
-  }
-}
+export const deleteContact = handle("Failed to delete party contact", async (req, res) =>
+  sendResult(res, await service.deleteContact({ params: req.params })));
 
-export async function listFees(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listFees({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error fetching advisor fees:", error);
-    res.status(500).json({ message: "Failed to fetch advisor fees" });
-  }
-}
+export const listFees = handle("Failed to fetch advisor fees", async (req, res) =>
+  sendResult(res, await service.listFees({ params: req.params })));
 
-export async function createFee(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createFee({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating advisor fee:", error);
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ message: "Invalid data format", errors: error.errors });
-    }
-    res.status(500).json({ message: "Failed to create advisor fee" });
-  }
-}
+export const createFee = handle("Failed to create advisor fee", async (req, res) =>
+  sendResult(res, await service.createFee({ params: req.params, body: req.body })));
 
-export async function updateFee(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.updateFee({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error updating advisor fee:", error);
-    if (error.name === 'ZodError') {
-      return res.status(400).json({ message: "Invalid data format", errors: error.errors });
-    }
-    if (error.message?.includes('not found')) {
-      return res.status(404).json({ message: "Advisor fee not found" });
-    }
-    res.status(500).json({ message: "Failed to update advisor fee" });
-  }
-}
+export const updateFee = handle("Failed to update advisor fee", async (req, res) =>
+  sendResult(res, await service.updateFee({ params: req.params, body: req.body })));
 
-export async function deleteFee(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.deleteFee({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error deleting advisor fee:", error);
-    res.status(500).json({ message: "Failed to delete advisor fee" });
-  }
-}
+export const deleteFee = handle("Failed to delete advisor fee", async (req, res) =>
+  sendResult(res, await service.deleteFee({ params: req.params })));

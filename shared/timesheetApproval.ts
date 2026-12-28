@@ -31,7 +31,7 @@ export function approverLabel(approverRole: string | null | undefined): string {
 /**
  * Whether the signed-in viewer gets Approve / Reject on a submitted timesheet in the app.
  * `provided` = the row is shown to the viewer as a host client ("Workers Provided to You").
- * The server decides again (modules/timesheet-approval/authorize.ts); this only avoids
+ * The server decides again (modules/timesheetApproval/authorize.ts); this only avoids
  * offering a button that would be refused.
  */
 export function canDecideTimesheetInApp(

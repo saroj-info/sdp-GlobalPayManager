@@ -9,12 +9,13 @@ import {
   type InsertRemunerationLineType,
   type Worker,
 } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { db as drizzleDb } from "../../db";
 import { emailService } from "../../emailService";
 import { contractForViewer, withoutClientBilling } from "../../lib/access";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { stripContractControlFields } from "../../lib/fields";
-import { fail, ok, type Result } from "../../lib/result";
+import { fail, failValidation, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
 import { auAwardsService } from "../auAwards";
 import {
@@ -116,7 +117,6 @@ export async function listAllContracts({ actor }: { actor: any }): Promise<Resul
 
 // Get contracts by specific business (for SDP internal filtering)
 export async function listContractsByBusiness({ actor, params }: { actor: any; params: Record<string, string> }): Promise<Result> {
-  const userId = actor?.id;
   const userType = actor?.userType;
   const { businessId } = params;
   
@@ -243,8 +243,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
     businessId: targetBusinessId, // Explicitly override any incoming businessId
   });
   if (!parseResult.success) {
-    const firstError = parseResult.error.errors[0];
-    return fail(400, { message: firstError?.message || 'Invalid contract data', errors: parseResult.error.errors });
+    return failValidation(parseResult.error);
   }
   const data = parseResult.data;
   // On internal work this is the rate SDP charges the business: SDP only.
@@ -395,7 +394,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
         userAgent: userAgent,
       });
     } catch (termsErr: any) {
-      console.error("[billing-terms] acceptance insert failed, removing contract:", termsErr?.message ?? String(termsErr));
+      logError("[billing-terms] acceptance insert failed, removing contract", termsErr);
       await hardDeleteContract(contract.id).catch(() => {});
       return fail(500, { message: "Could not record the billing terms acceptance; the contract was not created.", code: "BILLING_TERMS_RECORD_FAILED" });
     }
@@ -410,7 +409,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
       const marked = await quotesService.markConverted(sourceQuoteId, contract.id);
       if (!marked) console.error(`[quotes] quote ${sourceQuoteId} not found when linking contract ${contract.id}`);
     } catch (quoteErr: any) {
-      console.error(`[quotes] could not link quote ${sourceQuoteId} to contract ${contract.id}:`, quoteErr?.message ?? String(quoteErr));
+      logError(`[quotes] could not link quote ${sourceQuoteId} to contract ${contract.id}`, quoteErr);
     }
     // The quote's employee (created by POST /api/quotes/:id/worker) gets a
     // login and a temporary-password email. Best effort, never throws.
@@ -431,7 +430,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
         userId,
       );
     } catch (assocError: any) {
-      console.error('Failed to upsert worker-business association:', assocError?.message ?? assocError);
+      logError('Failed to upsert worker-business association', assocError);
       // Non-fatal — the contract exists. The next contract or an SDP-admin
       // repair action can re-establish the association.
     }
@@ -453,7 +452,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
         await storage.createRemunerationLines(validLines);
       }
     } catch (remunError: any) {
-      console.error('Failed to create remuneration lines:', remunError);
+      logError('Failed to create remuneration lines', remunError);
     }
   }
 
@@ -467,7 +466,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
         sortOrder: i,
       })));
     } catch (tierErr: any) {
-      console.error('Failed to create tier discounts:', tierErr?.message ?? tierErr);
+      logError('Failed to create tier discounts', tierErr);
     }
   }
 
@@ -507,7 +506,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
         }
       }
     } catch (emailError: any) {
-      console.error('Failed to send new contract notification email:', emailError);
+      logError('Failed to send new contract notification email', emailError);
       // Don't fail the contract creation if email fails
     }
   }
@@ -520,7 +519,7 @@ export async function createContract({ actor, body, ip, userAgent }: { actor: an
         await emailService.sendSalaryContractNotification(contract, business, notifyWorker);
       }
     } catch (salaryEmailError: any) {
-      console.error('Failed to send salary contract notification email:', salaryEmailError);
+      logError('Failed to send salary contract notification email', salaryEmailError);
     }
   }
 
@@ -707,7 +706,7 @@ export async function updateContract({
         userAgent: userAgent,
       });
     } catch (termsErr: any) {
-      console.error("[billing-terms] acceptance insert failed on update:", termsErr?.message ?? String(termsErr));
+      logError("[billing-terms] acceptance insert failed on update", termsErr);
     }
   }
 
@@ -721,7 +720,7 @@ export async function updateContract({
       changedBy: userId ?? null,
     });
   } catch (logErr) {
-    console.error("Failed to write contract change-log:", logErr);
+    logError("Failed to write contract change-log", logErr);
   }
 
   // Remuneration lines: replace in one transaction (a failed insert keeps the
@@ -732,7 +731,7 @@ export async function updateContract({
     try {
       await storage.replaceRemunerationLines(id, replacementLines);
     } catch (remunError: any) {
-      console.error('[contracts] remuneration lines not replaced, previous lines kept:', remunError?.message ?? String(remunError));
+      logError('[contracts] remuneration lines not replaced, previous lines kept', remunError);
     }
   } else if (!existingContract.signedAt && rateChanged(existingContract.rate, (updatedContract as any)?.rate)) {
     try {
@@ -744,7 +743,7 @@ export async function updateContract({
         }
       }
     } catch (remunError: any) {
-      console.error('[contracts] base pay line did not follow the new rate:', remunError?.message ?? String(remunError));
+      logError('[contracts] base pay line did not follow the new rate', remunError);
     }
   }
 
@@ -768,10 +767,10 @@ export async function updateContract({
           before: { tierDiscounts: oldSerialized },
           after: { tierDiscounts: newSerialized },
           changedBy: userId ?? null,
-        }).catch((e: any) => console.error("Failed to log tier discount change:", e?.message ?? e));
+        }).catch((e: any) => logError("Failed to log tier discount change", e));
       }
     } catch (tierErr: any) {
-      console.error('Failed to update tier discounts:', tierErr?.message ?? tierErr);
+      logError('Failed to update tier discounts', tierErr);
     }
   }
 

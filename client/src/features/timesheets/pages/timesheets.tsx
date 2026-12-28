@@ -22,6 +22,8 @@ import { useTimesheetsPage } from "@/features/timesheets/hooks/useTimesheetsPage
 import { TimesheetCard } from "@/features/timesheets/components/timesheets-page/TimesheetCard";
 import { TimesheetRow } from "@/features/timesheets/components/timesheets-page/TimesheetRow";
 import { TimesheetToolbar } from "@/features/timesheets/components/timesheets-page/TimesheetToolbar";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 // ─── Main component ─────────────────────────────────────────────────────────
 
@@ -33,7 +35,7 @@ export default function Timesheets() {
     setReviewTimesheetId, timesheetTab, setTimesheetTab, openTimesheetId, setOpenTimesheetId,
     isLoading, isWorker, showInterpretation, awaitingInterpretationCount, isBusiness,
     timesheetsPage, setTimesheetsPage, TIMESHEETS_PAGE_SIZE, timesheetListData,
-    isLoadingTimesheets, timesheets, totalTimesheets, totalTimesheetPages, workers,
+    isLoadingTimesheets, timesheetsError, refetchTimesheets, timesheets, totalTimesheets, totalTimesheetPages,
     workerTimesheetContracts, activeTimesheetContract, providedTimesheets, statusCounts,
     filteredTimesheets,
   } = page;
@@ -263,7 +265,9 @@ export default function Timesheets() {
 
         {/* Own timesheets list (extracted so it can be used inside the tab and standalone) */}
         {(() => {
-          const ownList = filteredTimesheets.length === 0 ? (
+          const ownList = isLoadFailure(timesheetsError) && !timesheetListData ? (
+            <LoadError error={timesheetsError} fallback="Could not load timesheets." onRetry={() => refetchTimesheets()} />
+          ) : filteredTimesheets.length === 0 ? (
             <Card className="border-dashed">
               <CardContent className="py-16 text-center">
                 <div className="mx-auto mb-4 h-16 w-16 rounded-full bg-primary-50 flex items-center justify-center">

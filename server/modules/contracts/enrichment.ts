@@ -11,6 +11,7 @@
  * Always invoke these AFTER pagination so we enrich the page slice only.
  */
 
+import { logError } from "../../lib/logger";
 import { businessEntitiesService } from "../businessEntities";
 import { storage } from "../../storage";
 import { getDerivedContractStatus } from "@shared/contractHelpers";
@@ -121,7 +122,7 @@ export async function addDerivedStatusToContracts<T extends Record<string, any>>
         sourceInstance: derivedStatus.sourceInstance,
       };
     } catch (error: any) {
-      console.error(`[contracts] Error deriving status for contract ${contract.id}:`, error);
+      logError(`[contracts] Error deriving status for contract ${contract.id}`, error);
       return { ...contract, derivedSignatureStatus: "draft", termExpired: false };
     }
   });

@@ -1,5 +1,6 @@
 /** Email diagnostics for SDP super admins. */
 import type { Request, Response } from "express";
+import { handle } from "../../middleware/errorHandler";
 import { emailService } from "../../emailService";
 import { sendResult } from "../../lib/result";
 import * as service from "./service";
@@ -27,20 +28,8 @@ export function getLastEmailAudit(req: Request, res: Response) {
   });
 }
 
-export async function sendTestEmail(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.sendTestEmail({ body: req.body }));
-  } catch (error) {
-    console.error('Error sending test email:', error);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-}
+export const sendTestEmail = handle("Failed to send the test email", async (req, res) =>
+  sendResult(res, await service.sendTestEmail({ body: req.body })));
 
-export async function testEmailConnection(_req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.testEmailConnection());
-  } catch (error) {
-    console.error('Error testing email connection:', error);
-    res.status(500).json({ error: 'Failed to test email connection' });
-  }
-}
+export const testEmailConnection = handle("Failed to test email connection", async (_req, res) =>
+  sendResult(res, await service.testEmailConnection()));

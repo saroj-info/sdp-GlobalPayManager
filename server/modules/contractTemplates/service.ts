@@ -16,9 +16,7 @@ export async function listTemplatesByCountry({ params, query }: { params: Record
   const { countryId } = params;
   const { employmentType } = query;
 
-  console.log(`[TEMPLATE FILTER] Country: ${countryId}, Employment Type: ${employmentType}`);
   const templates = await storage.getContractTemplatesByCountry(countryId, employmentType as string);
-  console.log(`[TEMPLATE FILTER] Found ${templates.length} templates:`, templates.map(t => ({ name: t.name, employmentType: t.employmentType, countryId: t.countryId })));
   return ok(templates);
 }
 

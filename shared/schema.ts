@@ -1275,7 +1275,7 @@ export const timesheets = pgTable("timesheets", {
   rejectionReason: text("rejection_reason"),
   approvedBy: varchar("approved_by").references(() => users.id),
   // How the submitted timesheet was decided (approved OR rejected): 'app' = a signed-in user,
-  // 'email_link' = the single-use link in the approval email (modules/timesheet-approval/tokens.ts).
+  // 'email_link' = the single-use link in the approval email (modules/timesheetApproval/tokens.ts).
   approvedVia: varchar("approved_via", { length: 20 }),
   approvedByEmail: varchar("approved_by_email", { length: 255 }),
   createdBy: varchar("created_by").references(() => users.id), // Track who created (worker or SDP user)
@@ -1314,7 +1314,7 @@ export const timesheetEntries = pgTable("timesheet_entries", {
 // Single-use approve / reject links in the "timesheet awaiting approval" email. Only the sha256
 // of the raw token is stored; the raw token exists in the email link alone. One live token per
 // submission: re-submitting revokes the earlier ones, and a used or revoked token can never act
-// again. Issued and checked by server/modules/timesheet-approval/tokens.ts.
+// again. Issued and checked by server/modules/timesheetApproval/tokens.ts.
 export const timesheetApprovalTokens = pgTable("timesheet_approval_tokens", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   timesheetId: varchar("timesheet_id").references(() => timesheets.id, { onDelete: 'cascade' }).notNull(),

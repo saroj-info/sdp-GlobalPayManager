@@ -22,7 +22,7 @@ import { DataPagination } from "@/components/ui/data-pagination";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { downloadQuotePdf } from "@/features/quotes/lib/generateQuotePdf";
 import { cn } from "@/lib/utils";
 import type { Country, Quote } from "@shared/schema";
@@ -42,6 +42,8 @@ import { draftFx, draftToInput, quoteRowToDraft } from "@/features/quotes/lib/qu
 import { SendQuoteDialog } from "@/features/quotes/components/send-quote-dialog";
 import { quoteToWizardPrefill } from "@/features/quotes/lib/quote-convert";
 import { ContractWizardModal } from "@/features/contracts/components/contract-wizard-modal";
+import { extractApiErrorMessage, isLoadFailure } from "@/lib/apiError";
+import { LoadError } from "@/components/shared/LoadError";
 
 const QUOTES_PREFIX = "/api/quotes";
 const PAGE_SIZE = 20;
@@ -111,7 +113,7 @@ export default function Quotes() {
   const convertPrefill = useMemo(() => (convertQuote ? quoteToWizardPrefill(convertQuote) : null), [convertQuote]);
 
   const params = { page, pageSize: PAGE_SIZE, search, status: status === "all" ? "" : status, countryId: countryId === "all" ? "" : countryId };
-  const { data, isLoading, isFetching } = useQuery<QuoteListResult<Quote>>({
+  const { data, isLoading, isFetching, error: loadError, refetch } = useQuery<QuoteListResult<Quote>>({
     queryKey: [QUOTES_PREFIX, params],
     enabled: isSdp,
     queryFn: async () => {
@@ -201,6 +203,8 @@ export default function Quotes() {
         <CardContent className="p-0">
           {isLoading ? (
             <div className="flex items-center gap-2 p-6 text-secondary-600"><Loader2 className="h-4 w-4 animate-spin" /> Loading quotes…</div>
+          ) : isLoadFailure(loadError) && !data ? (
+            <LoadError error={loadError} fallback="Could not load quotes." onRetry={() => refetch()} />
           ) : items.length === 0 ? (
             <div className="flex flex-col items-center gap-3 p-10 text-center">
               <FileText className="h-8 w-8 text-secondary-400" />

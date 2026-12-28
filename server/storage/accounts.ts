@@ -156,18 +156,6 @@ export async function resetPassword(token: string, newPasswordHash: string): Pro
   return true;
 }
 
-export async function clearPasswordResetToken(userId: string): Promise<void> {
-  await db
-    .update(users)
-    .set({
-      passwordResetToken: null,
-      passwordResetExpiresAt: null,
-      passwordResetRequestedAt: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(users.id, userId));
-}
-
 /** A new password ends every session and trusted device of the user. */
 export async function updatePasswordHash(userId: string, newPasswordHash: string): Promise<User> {
   const user = await updateUserAndEndSessions(userId, { passwordHash: newPasswordHash });

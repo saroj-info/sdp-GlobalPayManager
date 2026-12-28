@@ -4,6 +4,7 @@
  */
 import type { Contract } from "@shared/schema";
 import type { ContractDeleteBlockers, ContractDeletionCheck } from "@shared/contractLifecycle";
+export type { ServiceResult as Result } from "../../lib/result";
 
 export interface AuthUser {
   id: string;
@@ -11,10 +12,6 @@ export interface AuthUser {
   sdpRole?: string | null;
   accessibleBusinessIds?: string[] | null;
 }
-
-export type Result<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; message: string; code?: string; extra?: Record<string, unknown> };
 
 export interface RenewResult {
   contract: Contract;

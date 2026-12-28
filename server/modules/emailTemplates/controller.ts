@@ -1,130 +1,46 @@
 /** Email templates, their versions and the sender settings (SDP). */
-import type { Request, Response } from "express";
+import { handle } from "../../middleware/errorHandler";
 import { sendResult } from "../../lib/result";
 import * as service from "./service";
 
-export async function listDefinitions(_req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.listDefinitions());
-  } catch (error: any) {
-    console.error('Error fetching email template definitions:', error);
-    res.status(500).json({ error: 'Failed to fetch email template definitions' });
-  }
-}
+export const listDefinitions = handle("Failed to fetch email template definitions", async (_req, res) =>
+  sendResult(res, await service.listDefinitions()));
 
-export async function getDefinition(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.getDefinition({ params: req.params }));
-  } catch (error: any) {
-    console.error('Error fetching email template definition:', error);
-    res.status(500).json({ error: 'Failed to fetch email template definition' });
-  }
-}
+export const getDefinition = handle("Failed to fetch email template definition", async (req, res) =>
+  sendResult(res, await service.getDefinition({ params: req.params })));
 
-export async function listTemplates(_req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.listTemplates());
-  } catch (error: any) {
-    console.error('Error fetching email templates:', error);
-    res.status(500).json({ error: 'Failed to fetch email templates' });
-  }
-}
+export const listTemplates = handle("Failed to fetch email templates", async (_req, res) =>
+  sendResult(res, await service.listTemplates()));
 
-export async function listTemplatesByDefinition(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.listTemplatesByDefinition({ params: req.params }));
-  } catch (error: any) {
-    console.error('Error fetching email templates by definition:', error);
-    res.status(500).json({ error: 'Failed to fetch email templates' });
-  }
-}
+export const listTemplatesByDefinition = handle("Failed to fetch email templates", async (req, res) =>
+  sendResult(res, await service.listTemplatesByDefinition({ params: req.params })));
 
-export async function getPublishedTemplate(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.getPublishedTemplate({ query: req.query, params: req.params }));
-  } catch (error: any) {
-    console.error('Error fetching published email template:', error);
-    res.status(500).json({ error: 'Failed to fetch published email template' });
-  }
-}
+export const getPublishedTemplate = handle("Failed to fetch published email template", async (req, res) =>
+  sendResult(res, await service.getPublishedTemplate({ query: req.query, params: req.params })));
 
-export async function createTemplate(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.createTemplate({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error('Error creating email template:', error);
-    res.status(500).json({ error: 'Failed to create email template' });
-  }
-}
+export const createTemplate = handle("Failed to create email template", async (req, res) =>
+  sendResult(res, await service.createTemplate({ actor: req.user, body: req.body })));
 
-export async function updateTemplate(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.updateTemplate({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error('Error updating email template:', error);
-    res.status(500).json({ error: 'Failed to update email template' });
-  }
-}
+export const updateTemplate = handle("Failed to update email template", async (req, res) =>
+  sendResult(res, await service.updateTemplate({ params: req.params, body: req.body })));
 
-export async function publishTemplate(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.publishTemplate({ actor: req.user, params: req.params }));
-  } catch (error: any) {
-    console.error('Error publishing email template:', error);
-    res.status(500).json({ error: 'Failed to publish email template' });
-  }
-}
+export const publishTemplate = handle("Failed to publish email template", async (req, res) =>
+  sendResult(res, await service.publishTemplate({ actor: req.user, params: req.params })));
 
-export async function listVersions(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.listVersions({ params: req.params }));
-  } catch (error: any) {
-    console.error('Error fetching email template versions:', error);
-    res.status(500).json({ error: 'Failed to fetch email template versions' });
-  }
-}
+export const listVersions = handle("Failed to fetch email template versions", async (req, res) =>
+  sendResult(res, await service.listVersions({ params: req.params })));
 
-export async function createVersion(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.createVersion({ actor: req.user, body: req.body, params: req.params }));
-  } catch (error: any) {
-    console.error('Error creating email template version:', error);
-    res.status(500).json({ error: 'Failed to create email template version' });
-  }
-}
+export const createVersion = handle("Failed to create email template version", async (req, res) =>
+  sendResult(res, await service.createVersion({ actor: req.user, body: req.body, params: req.params })));
 
-export async function getSettings(_req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.getSettings());
-  } catch (error: any) {
-    console.error('Error fetching email settings:', error);
-    res.status(500).json({ error: 'Failed to fetch email settings' });
-  }
-}
+export const getSettings = handle("Failed to fetch email settings", async (_req, res) =>
+  sendResult(res, await service.getSettings()));
 
-export async function updateSettings(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.updateSettings({ body: req.body }));
-  } catch (error: any) {
-    console.error('Error updating email settings:', error);
-    res.status(500).json({ error: 'Failed to update email settings' });
-  }
-}
+export const updateSettings = handle("Failed to update email settings", async (req, res) =>
+  sendResult(res, await service.updateSettings({ body: req.body })));
 
-export async function renderTemplate(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.renderTemplate({ body: req.body, params: req.params }));
-  } catch (error: any) {
-    console.error('Error rendering email template:', error);
-    res.status(500).json({ error: 'Failed to render email template' });
-  }
-}
+export const renderTemplate = handle("Failed to render email template", async (req, res) =>
+  sendResult(res, await service.renderTemplate({ body: req.body, params: req.params })));
 
-export async function sendTestEmail(req: Request, res: Response) {
-  try {
-    return sendResult(res, await service.sendTestEmail({ body: req.body, params: req.params }));
-  } catch (error: any) {
-    console.error('Error sending test email:', error);
-    res.status(500).json({ error: 'Failed to send test email' });
-  }
-}
+export const sendTestEmail = handle("Failed to send test email", async (req, res) =>
+  sendResult(res, await service.sendTestEmail({ body: req.body, params: req.params })));

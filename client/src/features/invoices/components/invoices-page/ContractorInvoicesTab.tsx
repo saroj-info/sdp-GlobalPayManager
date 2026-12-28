@@ -11,13 +11,15 @@ import { InvoiceParties } from "@/features/invoices/components/invoices-page/Inv
 import { statusIcons } from "@/features/invoices/components/invoices-page/statusIcons";
 import { statusColors } from "@/features/invoices/lib/invoicesPage";
 import type { InvoicesPageState } from "@/features/invoices/hooks/useInvoicesPage";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 export function ContractorInvoicesTab({ page }: { page: InvoicesPageState }) {
   const {
     contractorViewMode, setContractorViewMode, contractorSortBy, setContractorSortBy, isLoading,
     contractorPagination, user, formatDate, formatCurrency, canUpdateStatus, handleStatusUpdate,
     updateStatusMutation, sortedContractorInvoices, canCreateInvoices, setShowCreateModal,
-    INVOICES_PAGE_SIZE,
+    INVOICES_PAGE_SIZE, invoicesError, refetchInvoices,
   } = page;
 
   return (
@@ -115,6 +117,8 @@ export function ContractorInvoicesTab({ page }: { page: InvoicesPageState }) {
       {/* Contractor Invoices Grid or List */}
       {isLoading ? (
         <Loader fullPage label="Loading contractor invoices" />
+      ) : isLoadFailure(invoicesError) ? (
+        <LoadError error={invoicesError} fallback="Could not load contractor invoices." onRetry={() => refetchInvoices()} />
       ) : (
         <>
           {contractorViewMode === 'list' ? (

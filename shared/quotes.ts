@@ -339,11 +339,6 @@ export function unitsPerYearOf(input: Pick<QuoteInput, "rateType" | "hoursPerWee
   return 1;
 }
 
-/** One cost line against a base — the Cost Settings maths (shared/countryCosts.ts). */
-export function calcCostLineAmount(line: CostCalcInput, base: number): { amount: number; effectiveBase: number } {
-  return calcCostAmount(line, base);
-}
-
 /**
  * Gross pay such that pay + Σ cost(pay) = target. Closed form when every line
  * is a plain percentage or flat amount; bisection (cost is monotonic in pay)
@@ -426,7 +421,6 @@ export function computeQuote(input: QuoteInput, fx: QuoteFx): QuoteResult {
 
   const annualEntered = round2(annualisePay(input.rateType, input.rate, input.hoursPerWeek, input.daysPerWeek, input.weeksPerYear));
   const sortedLines = [...input.costLines].sort((a, b) => a.sortOrder - b.sortOrder);
-  const applying = sortedLines.filter((l) => l.applies);
 
   const computeLines = (pay: number): { lines: QuoteComputedCostLine[]; statutory: number } => {
     const amounts = evaluateCostDependencies(sortedLines, pay);

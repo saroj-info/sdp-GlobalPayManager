@@ -7,6 +7,7 @@ import { Navigation } from "@/components/layout/navigation";
 import { useToast } from "@/hooks/use-toast";
 import { Link } from "wouter";
 import { ArrowLeft } from "lucide-react";
+import { extractApiErrorMessage, readApiError } from "@/lib/apiError";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
@@ -34,10 +35,10 @@ export default function ForgotPassword() {
           description: "If an account exists with this email, you will receive password reset instructions shortly.",
         });
       } else {
-        const error = await response.json();
+        const error = await readApiError(response);
         toast({
           title: "Request Failed",
-          description: error.message || "Unable to process request. Please try again.",
+          description: extractApiErrorMessage(error, "Unable to process request. Please try again."),
           variant: "destructive",
         });
       }

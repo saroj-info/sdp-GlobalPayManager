@@ -5,6 +5,7 @@
  */
 import type { Express } from "express";
 import { createServer, type Server } from "http";
+import { sendError } from "../lib/result";
 import { jwtAuthMiddleware as auth } from "../middleware/jwtAuth";
 import { sdpAdmins, sdpStaff } from "../middleware/sdpRoles";
 import { registerAiContractRoutes } from "../modules/ai";
@@ -43,7 +44,7 @@ import { registerFileRoutes } from "../modules/files/routes";
 import { registerFxRoutes } from "../modules/fx";
 import { registerLeaveRequestRoutes } from "../modules/leaveRequests/routes";
 import { registerMarginPaymentRoutes } from "../modules/marginPayments/routes";
-import { registerPayInterpretationRoutes } from "../modules/pay-interpretation";
+import { registerPayInterpretationRoutes } from "../modules/payInterpretation";
 import { registerPayItemRoutes } from "../modules/payItems/routes";
 import { registerPayslipRoutes } from "../modules/payslips/routes";
 import { registerProfileRoutes } from "../modules/profile/routes";
@@ -54,7 +55,7 @@ import { registerRoleTitleRoutes } from "../modules/roleTitles/routes";
 import { registerSdpInvoicePaymentRoutes } from "../modules/sdpInvoices/payments/routes";
 import { registerSdpInvoiceRoutes } from "../modules/sdpInvoices/routes";
 import { registerSdpUserRoutes } from "../modules/sdpUsers/routes";
-import { registerTimesheetApprovalRoutes } from "../modules/timesheet-approval";
+import { registerTimesheetApprovalRoutes } from "../modules/timesheetApproval";
 import { registerTimesheetRoutes } from "../modules/timesheets";
 import { registerTimesheetAttachmentRoutes } from "../modules/timesheets/attachments/routes";
 import { registerTimesheetExpenseRoutes } from "../modules/timesheets/expenses/routes";
@@ -130,7 +131,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAiAdminSettingsRoutes(app, auth, sdpAdmins);
 
   // An unknown API path answers JSON, not the client's HTML page.
-  app.use('/api', (_req, res) => res.status(404).json({ message: "Not found" }));
+  app.use('/api', (_req, res) => sendError(res, 404, { message: "Not found" }));
 
   const httpServer = createServer(app);
   return httpServer;

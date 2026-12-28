@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -30,7 +30,7 @@ import { SDPLogo } from "@/components/ui/logo";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { CheckCircle, User, Building, CreditCard, FileText, Phone, Mail, MapPin, Calendar } from "lucide-react";
-import type { Worker, Country } from "@/types/api";
+import type { Worker } from "@/types/api";
 
 // Step schemas
 const personalDetailsSchema = z.object({
@@ -66,14 +66,9 @@ const bankDetailsSchema = z.object({
   swiftCode: z.string().optional(),
 });
 
-const taxDetailsSchema = z.object({
-  taxFileNumber: z.string().min(1, "Tax file number is required"),
-});
-
 type PersonalDetailsForm = z.infer<typeof personalDetailsSchema>;
 type BusinessStructureForm = z.infer<typeof businessStructureSchema>;
 type BankDetailsForm = z.infer<typeof bankDetailsSchema>;
-type TaxDetailsForm = z.infer<typeof taxDetailsSchema>;
 
 interface OnboardingStep {
   id: number;
@@ -93,10 +88,6 @@ export default function WorkerOnboarding() {
   // Get worker profile to pre-populate forms
   const { data: worker } = useQuery<Worker>({
     queryKey: ["/api/workers/profile"],
-  });
-
-  const { data: countries = [] } = useQuery<Country[]>({
-    queryKey: ["/api/countries"],
   });
 
   // Update worker profile mutation
@@ -162,14 +153,6 @@ export default function WorkerOnboarding() {
       accountNumber: worker?.accountNumber || "",
       iban: worker?.iban || "",
       swiftCode: worker?.swiftCode || "",
-    },
-  });
-
-  // Tax details form
-  const taxForm = useForm<TaxDetailsForm>({
-    resolver: zodResolver(taxDetailsSchema),
-    defaultValues: {
-      taxFileNumber: worker?.taxFileNumber || "",
     },
   });
 
@@ -261,14 +244,6 @@ export default function WorkerOnboarding() {
     
     // Redirect to dashboard or worker portal
     window.location.href = "/";
-  };
-
-  // Handle tax details submission
-  const handleTaxDetailsSubmit = async (data: TaxDetailsForm) => {
-    await updateWorkerMutation.mutateAsync({
-      ...data,
-    });
-    setCurrentStep(currentStep + 1);
   };
 
   const getCurrentStepTitle = () => {

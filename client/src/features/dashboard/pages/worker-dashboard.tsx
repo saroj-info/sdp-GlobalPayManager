@@ -30,6 +30,7 @@ import { EmptyState } from "@/features/dashboard/components/empty-state";
 import {
   useDashboardSummary, formatMonthTick, formatMonthLong, formatMoney,
 } from "@/features/dashboard/hooks/use-dashboard-summary";
+import { ApiError } from "@/lib/apiError";
 
 const INVOICE_STATUS_ORDER = ["draft", "submitted", "under_review", "approved", "rejected", "paid"];
 
@@ -47,7 +48,7 @@ export function WorkerDashboard() {
   if (isLoading) return <PageLoader label="Loading dashboard" />;
 
   if (error || !data || data.role !== "worker") {
-    const notSetUp = error instanceof Error && error.message.startsWith("404");
+    const notSetUp = error instanceof ApiError && error.status === 404;
     return (
       <div className="min-h-full bg-muted/30">
         <div className="mx-auto max-w-[1400px] p-6">

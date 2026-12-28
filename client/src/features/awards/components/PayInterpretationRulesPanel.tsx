@@ -30,9 +30,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { CheckCircle2, Edit3, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface AwardOption {
   code: string;

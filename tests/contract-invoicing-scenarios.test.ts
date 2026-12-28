@@ -16,7 +16,7 @@ import {
   computeTierDiscount,
   computeWorkerCost,
   partitionBillingLines,
-} from "../server/modules/timesheet-approval/calculations";
+} from "../server/modules/timesheetApproval/calculations";
 
 const PERIOD = { start: "2027-01-04", end: "2027-01-10" };
 const HOURS = [{ hoursWorked: "8" }, { hoursWorked: "8" }, { hoursWorked: "7.5" }];

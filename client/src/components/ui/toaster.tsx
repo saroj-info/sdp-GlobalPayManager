@@ -1,5 +1,4 @@
 import { useToast } from "@/hooks/use-toast"
-import { extractApiErrorMessage } from "@/lib/queryClient"
 import {
   Toast,
   ToastClose,
@@ -8,6 +7,7 @@ import {
   ToastTitle,
   ToastViewport,
 } from "@/components/ui/toast"
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 // Many call sites pass `error.message` straight through, which for API
 // failures is `"<status>: <raw JSON body>"`. Turn that into the server's

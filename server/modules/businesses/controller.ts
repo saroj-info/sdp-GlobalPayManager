@@ -1,49 +1,19 @@
 /** Customer businesses and their host clients. */
-import type { Response } from "express";
+import { handle } from "../../middleware/errorHandler";
 import { sendResult } from "../../lib/result";
 import * as service from "./service";
 
-export async function createBusiness(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createBusiness({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating business:", error);
-    res.status(400).json({ message: "Failed to create business" });
-  }
-}
+export const createBusiness = handle("Failed to create business", async (req, res) =>
+  sendResult(res, await service.createBusiness({ actor: req.user, body: req.body })));
 
-export async function listBusinesses(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listBusinesses({ actor: req.user, query: req.query }));
-  } catch (error: any) {
-    console.error("Error fetching businesses:", error);
-    res.status(500).json({ message: "Failed to fetch businesses" });
-  }
-}
+export const listBusinesses = handle("Failed to fetch businesses", async (req, res) =>
+  sendResult(res, await service.listBusinesses({ actor: req.user, query: req.query })));
 
-export async function listHostClients(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listHostClients({ actor: req.user }));
-  } catch (error: any) {
-    console.error("Error fetching host clients:", error);
-    res.status(500).json({ message: "Failed to fetch host clients" });
-  }
-}
+export const listHostClients = handle("Failed to fetch host clients", async (req, res) =>
+  sendResult(res, await service.listHostClients({ actor: req.user })));
 
-export async function createHostClient(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createHostClient({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating host client:", error);
-    res.status(500).json({ message: "Failed to create host client" });
-  }
-}
+export const createHostClient = handle("Failed to create host client", async (req, res) =>
+  sendResult(res, await service.createHostClient({ actor: req.user, body: req.body })));
 
-export async function getMyBusiness(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.getMyBusiness({ actor: req.user }));
-  } catch (error: any) {
-    console.error("Error fetching business:", error);
-    res.status(500).json({ message: "Failed to fetch business" });
-  }
-}
+export const getMyBusiness = handle("Failed to fetch business", async (req, res) =>
+  sendResult(res, await service.getMyBusiness({ actor: req.user })));

@@ -6,6 +6,8 @@
 import express, { type Express } from "express";
 import { promises as fsp, createReadStream, existsSync, mkdirSync, statSync } from "fs";
 import path from "path";
+import { logError } from "../../lib/logger";
+import { sendError } from "../../lib/result";
 import { localObjectPath, sniffContentType, verifyLocalUpload } from "../../lib/localUploads";
 import { resolveInside } from "../../lib/safePath";
 
@@ -29,13 +31,13 @@ export function registerDevUploadRoutes(app: Express): void {
     async (req: any, res) => {
       try {
         const filePath = signedLocalPath(req, 'PUT');
-        if (!filePath) return res.status(403).json({ message: 'Invalid or expired upload link' });
+        if (!filePath) return sendError(res, 403, { message: 'Invalid or expired upload link' });
         await fsp.mkdir(path.dirname(filePath), { recursive: true });
         await fsp.writeFile(filePath, req.body);
         return res.status(200).json({ ok: true });
       } catch (err: any) {
-        console.error('[dev-uploads] write failed:', err);
-        return res.status(500).json({ message: 'Failed to save upload' });
+        logError('[dev-uploads] write failed', err);
+        return sendError(res, 500, { message: 'Failed to save upload' });
       }
     },
   );
@@ -44,9 +46,9 @@ export function registerDevUploadRoutes(app: Express): void {
   app.get('/api/dev-uploads/*', async (req: any, res) => {
     try {
       const filePath = signedLocalPath(req, 'GET');
-      if (!filePath) return res.status(403).json({ message: 'Invalid or expired link' });
+      if (!filePath) return sendError(res, 403, { message: 'Invalid or expired link' });
       if (!existsSync(filePath)) {
-        return res.status(404).json({ message: 'Not found' });
+        return sendError(res, 404, { message: 'Not found' });
       }
       const stat = statSync(filePath);
       const handle = await fsp.open(filePath, 'r');
@@ -59,8 +61,8 @@ export function registerDevUploadRoutes(app: Express): void {
       res.setHeader('Content-Length', String(stat.size));
       createReadStream(filePath).pipe(res);
     } catch (err: any) {
-      console.error('[dev-uploads] read failed:', err);
-      return res.status(500).json({ message: 'Failed to read upload' });
+      logError('[dev-uploads] read failed', err);
+      return sendError(res, 500, { message: 'Failed to read upload' });
     }
   });
 

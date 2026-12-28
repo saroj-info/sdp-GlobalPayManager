@@ -1,8 +1,8 @@
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Navigation } from "@/components/layout/navigation";
 import { GlobalScenariosStrips } from "@/components/ui/global-scenarios-strips";
-import { Users, Building2, Globe, Shield, Clock, CheckCircle, ArrowRight, FileText, CreditCard, UserCheck, Briefcase, Target, Award, TrendingUp } from "lucide-react";
+import { Users, Building2, Shield, CheckCircle, ArrowRight, FileText, CreditCard, UserCheck, Briefcase, Target, Award, TrendingUp } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import globalOfficeImage from "@assets/generated_images/Minimal_global_office_collaboration_3dae76cf.png";
 import remoteContractorsImage from "@assets/generated_images/Minimal_remote_contractor_workspace_fca13084.png";

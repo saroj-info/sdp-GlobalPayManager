@@ -12,7 +12,6 @@
  * NO writes ever happen from here. All tools are read-only.
  */
 
-import { createHash } from "crypto";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import { storage } from "../../../storage";
 import { filterBusinessesForSdp } from "../../../lib/agentScope";
@@ -572,10 +571,6 @@ function hasValue(v: unknown): boolean {
   if (typeof v === "string") return v.trim().length > 0;
   if (Array.isArray(v)) return v.length > 0;
   return true;
-}
-
-export function hashPrompt(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
 
 // Deterministic "still needed" checklist for a draft. Kept as pure code

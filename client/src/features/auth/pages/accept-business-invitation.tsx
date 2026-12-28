@@ -5,10 +5,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { CheckCircle, Loader2, Eye, EyeOff, Copy, Check } from "lucide-react";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import QRCode from "qrcode";
 import * as OTPAuth from "otpauth";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export default function AcceptBusinessInvitation() {
   const { token } = useParams<{ token: string }>();

@@ -16,13 +16,6 @@ import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { apiRequest } from "@/lib/queryClient";
 import { ArrowLeft, Plus, Trash2, Building, FileText, DollarSign } from "lucide-react";
 
-const lineItemSchema = z.object({
-  description: z.string().min(1, "Description required"),
-  quantity: z.coerce.number().positive("Must be positive"),
-  unitPrice: z.coerce.number().positive("Must be positive"),
-  amount: z.coerce.number(),
-});
-
 const formSchema = z.object({
   contractId: z.string().min(1, "Please select a contract"),
   description: z.string().min(1, "Description is required"),

@@ -1,11 +1,12 @@
 /** Invoices a worker (contractor) sends to a business. */
 import { insertInvoiceSchema, invoiceStatusEnum, type Business, type Worker } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { emailService } from "../../emailService";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { pick } from "../../lib/fields";
 import { fail, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
-import { loadInvoiceTimesheets } from "../timesheet-approval";
+import { loadInvoiceTimesheets } from "../timesheetApproval";
 import { isWorkerLinkedToBusiness } from "../workforce/associations";
 
 // Invoice routes
@@ -257,7 +258,7 @@ export async function updateInvoiceStatus({ params, body, actor }: { params: Rec
       }
     }
   } catch (emailError: any) {
-    console.error("Failed to send invoice status email:", emailError);
+    logError("Failed to send invoice status email", emailError);
     // Don't fail the request if email fails
   }
 

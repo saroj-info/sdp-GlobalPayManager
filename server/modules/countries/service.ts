@@ -1,6 +1,7 @@
 /** Countries and the SDP entity in each of them. */
 import { z } from "zod";
 import { insertCountryDocumentSchema, insertCountryPartySchema, insertCountrySchema } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../emailService";
 import { fail, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
@@ -108,7 +109,7 @@ export async function createCountry({ body, actor }: { body: any; actor: any }):
         entities: createdEntities
       }, 201);
     } catch (entityError: any) {
-      console.error("Error creating entities for country:", entityError);
+      logError("Error creating entities for country", entityError);
       // Country was created but entities failed - log this but don't fail the request
       // In a production system, you might want to implement cleanup or transaction rollback
       return ok({
@@ -232,19 +233,19 @@ export async function sendEntityInfo({ params, body, actor }: { params: Record<s
 
   const { countryId } = params;
   const validatedBody = sendEntityEmailSchema.parse(body);
-  const { recipientEmail, recipientName, message } = validatedBody;
+  const { recipientEmail, recipientName } = validatedBody;
   const userId = actor?.id;
 
   // Verify country exists
   const country = await storage.getCountryById(countryId);
   if (!country) {
-    return fail(404, { error: "Country not found" });
+    return fail(404, { message: "Country not found" });
   }
 
   // Get sender information
   const sender = userId ? await storage.getUser(userId) : undefined;
   if (!sender) {
-    return fail(404, { error: "Sender not found" });
+    return fail(404, { message: "Sender not found" });
   }
 
   // Gather entity information
@@ -293,7 +294,7 @@ export async function sendEntityInfo({ params, body, actor }: { params: Record<s
   } as any);
 
   // Log the activity
-  console.log(`📧 Entity information email sent for ${country.name} (${country.code}) to ${recipientEmail} by ${sender.email}`);
+  console.log(`Entity information email sent for ${country.name} (${country.code}) by user ${sender.id}`);
 
   return ok({ 
     success: true, 

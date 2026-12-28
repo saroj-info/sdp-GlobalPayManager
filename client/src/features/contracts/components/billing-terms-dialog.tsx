@@ -19,10 +19,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ObjectUploader } from "@/components/shared/ObjectUploader";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { downloadBillingTermsPdf } from "@/features/contracts/lib/generateBillingTermsPdf";
 import type { BillingTermsAcceptanceInput, BillingTermsAcceptanceView, RenderedBillingTerms } from "@shared/billingTerms";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export type BillingTermsDialogMode = "in_app" | "sdp_offline" | "read_only";
 

@@ -14,11 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { apiUpload, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiUpload } from "@/lib/queryClient";
 import { quotePdfBlob } from "@/features/quotes/lib/generateQuotePdf";
 import type { Business, Quote } from "@shared/schema";
 import { QUOTE_RESPONSE_TTL_DAYS, QUOTE_SEND_DEFAULT_MESSAGE, computeQuote } from "@shared/quotes";
 import { draftFx, draftToInput, quoteRowToDraft } from "@/features/quotes/lib/quote-draft";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface SendQuoteDialogProps {
   /** The quote to send; null closes the dialog. */

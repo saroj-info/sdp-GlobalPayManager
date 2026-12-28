@@ -1,6 +1,7 @@
 /** A business's team members and their invitations. */
 import bcrypt from "bcrypt";
 import { insertBusinessUserInviteSchema } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../emailService";
 import { sdpBusinessIds, sdpCanAccessAny } from "../../lib/agentScope";
 import { generateInviteToken } from "../../lib/inviteTokens";
@@ -91,13 +92,7 @@ export async function inviteBusinessUser({ actor, body }: { actor: any; body: an
       business.name
     );
   } catch (emailError: any) {
-    // Manual stringify — Node v25's util.inspect crashes on some
-    // error shapes (Resend SDK / drizzle / Zod) and would take the
-    // process down if passed the raw error.
-    console.error('Failed to send invitation email:', {
-      message: emailError?.message ?? String(emailError),
-      code: emailError?.code,
-    });
+    logError('Failed to send invitation email', emailError);
     // Continue anyway - they can copy the link
   }
 
@@ -179,7 +174,7 @@ export async function acceptBusinessUserInvite({ body }: { body: any }): Promise
 
   const isValidCode = totp.validate({ token: totpVerificationCode, window: 2 }) !== null;
   if (!isValidCode) {
-    return res.status(400).json({ message: "Invalid verification code. Please check your authenticator app and try again." });
+    return sendError(res, 400, { message: "Invalid verification code. Please check your authenticator app and try again." });
   }
 
   // Encrypt the TOTP secret
@@ -228,9 +223,9 @@ export async function acceptBusinessUserInvite({ body }: { body: any }): Promise
         firstName,
         'enterprise' // Business users get enterprise-style welcome
       );
-      console.log('Registration confirmation email sent to business user:', user.email);
+      console.log(`Registration confirmation email sent to business user ${user.id}`);
     } catch (emailError: any) {
-      console.error('Failed to send registration confirmation email to business user:', emailError);
+      logError('Failed to send registration confirmation email to business user', emailError);
       // Don't fail the registration if email sending fails
     }
   }

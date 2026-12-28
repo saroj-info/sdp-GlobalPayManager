@@ -11,8 +11,8 @@
  * NO writes ever happen from here.
  */
 
-import { createHash } from "crypto";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import { logError } from "../../../lib/logger";
 import { storage } from "../../../storage";
 import { chatExtract, AiUpstreamError, isAiSearchEnabled } from "../openaiClient";
 import { checkAiTokenBudget, TOKEN_LIMIT_CODE, TOKEN_LIMIT_MESSAGE } from "../usage";
@@ -291,7 +291,7 @@ export async function runSearch(user: AuthUser, req: SearchRequest): Promise<Sea
       },
     });
   } catch (err) {
-    console.error("[ai/search] persist turn failed:", (err as Error)?.message);
+    logError("[ai/search] persist turn failed", err);
   }
 
   // First turn in a fresh session? Fire-and-forget an LLM titling call so
@@ -509,8 +509,4 @@ function summariseArgs(args: Record<string, any>): string {
     parts.push(`${k}=${display.slice(0, 40)}`);
   }
   return parts.slice(0, 4).join(" ");
-}
-
-export function hashPrompt(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }

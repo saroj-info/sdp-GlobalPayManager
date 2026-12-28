@@ -1,5 +1,5 @@
 /** Countries, their parties, contacts, adviser fees and documents. */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   countries,
   countryAdvisorFees,
@@ -17,16 +17,12 @@ import {
   type SelectCountryPartyContactType,
   type SelectCountryPartyType,
 } from "@shared/schema";
+import { notFound } from "../lib/errors";
 import { db } from "../db";
 
 // Country operations
 export async function getAllCountries(): Promise<Country[]> {
   return await db.select().from(countries).where(eq(countries.isActive, true));
-}
-
-export async function getCountriesByIds(ids: string[]): Promise<Country[]> {
-  if (ids.length === 0) return [];
-  return await db.select().from(countries).where(inArray(countries.id, ids));
 }
 
 export async function initializeCountries(): Promise<void> {
@@ -79,7 +75,7 @@ export async function updateCountry(id: string, data: Partial<InsertCountry>): P
     .returning();
   
   if (!country) {
-    throw new Error(`Country with id ${id} not found`);
+    throw notFound("Country not found");
   }
   
   return country;
@@ -97,7 +93,7 @@ export async function deleteCountry(id: string): Promise<void> {
     .returning();
   
   if (!country) {
-    throw new Error(`Country with id ${id} not found`);
+    throw notFound("Country not found");
   }
 }
 
@@ -112,7 +108,7 @@ export async function activateCountry(id: string): Promise<Country> {
     .returning();
   
   if (!country) {
-    throw new Error(`Country with id ${id} not found`);
+    throw notFound("Country not found");
   }
   
   return country;
@@ -155,7 +151,7 @@ export async function updateCountryParty(id: string, updates: Partial<InsertCoun
     .returning();
   
   if (!party) {
-    throw new Error(`Country party with id ${id} not found`);
+    throw notFound("Country party not found");
   }
   
   return party;
@@ -168,11 +164,6 @@ export async function deleteCountryParty(id: string): Promise<void> {
 // Country party contacts
 export async function getCountryPartyContacts(partyId: string): Promise<SelectCountryPartyContactType[]> {
   return await db.select().from(countryPartyContacts).where(eq(countryPartyContacts.partyId, partyId));
-}
-
-export async function getCountryPartyContactById(id: string): Promise<SelectCountryPartyContactType | undefined> {
-  const [contact] = await db.select().from(countryPartyContacts).where(eq(countryPartyContacts.id, id));
-  return contact;
 }
 
 export async function createCountryPartyContact(contact: InsertCountryPartyContactType): Promise<SelectCountryPartyContactType> {
@@ -195,7 +186,7 @@ export async function updateCountryPartyContact(id: string, updates: Partial<Ins
     .returning();
   
   if (!contact) {
-    throw new Error(`Country party contact with id ${id} not found`);
+    throw notFound("Contact not found");
   }
   
   return contact;
@@ -208,11 +199,6 @@ export async function deleteCountryPartyContact(id: string): Promise<void> {
 // Country advisor fees
 export async function getCountryAdvisorFees(partyId: string): Promise<SelectCountryAdvisorFeeType[]> {
   return await db.select().from(countryAdvisorFees).where(eq(countryAdvisorFees.partyId, partyId));
-}
-
-export async function getCountryAdvisorFeeById(id: string): Promise<SelectCountryAdvisorFeeType | undefined> {
-  const [fee] = await db.select().from(countryAdvisorFees).where(eq(countryAdvisorFees.id, id));
-  return fee;
 }
 
 export async function createCountryAdvisorFee(fee: InsertCountryAdvisorFeeType): Promise<SelectCountryAdvisorFeeType> {
@@ -235,7 +221,7 @@ export async function updateCountryAdvisorFee(id: string, updates: Partial<Inser
     .returning();
   
   if (!fee) {
-    throw new Error(`Country advisor fee with id ${id} not found`);
+    throw notFound("Advisor fee not found");
   }
   
   return fee;
@@ -254,11 +240,6 @@ export async function getCountryDocumentsByCategory(countryId: string, category:
   return await db.select().from(countryDocuments).where(
     and(eq(countryDocuments.countryId, countryId), eq(countryDocuments.category, category))
   );
-}
-
-export async function getCountryDocumentById(id: string): Promise<SelectCountryDocumentType | undefined> {
-  const [document] = await db.select().from(countryDocuments).where(eq(countryDocuments.id, id));
-  return document;
 }
 
 export async function createCountryDocument(document: InsertCountryDocumentType): Promise<SelectCountryDocumentType> {
@@ -325,7 +306,7 @@ export async function updateCountryNotes(countryId: string, notes: string): Prom
     .returning();
   
   if (!country) {
-    throw new Error(`Country with id ${countryId} not found`);
+    throw notFound("Country not found");
   }
   
   return country;

@@ -7,7 +7,7 @@ export async function sendTestEmail({ body }: { body: any }): Promise<Result> {
   const { to, type = 'welcome' } = body;
   
   if (!to) {
-    return fail(400, { error: 'Email address is required' });
+    return fail(400, { message: 'Email address is required' });
   }
 
   let success = false;
@@ -38,13 +38,13 @@ export async function sendTestEmail({ body }: { body: any }): Promise<Result> {
       break;
       
     default:
-      return fail(400, { error: 'Invalid email type' });
+      return fail(400, { message: 'Invalid email type' });
   }
 
   if (success) {
     return ok({ message: 'Test email sent successfully' });
   } else {
-    return fail(500, { error: 'Failed to send test email' });
+    return fail(500, { message: 'Failed to send test email' });
   }
 }
 

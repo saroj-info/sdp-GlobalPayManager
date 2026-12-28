@@ -1,6 +1,6 @@
 /**
  * The raw token in a quote email's Accept / Reject links and its stored sha256.
- * Same construction as modules/timesheet-approval/tokens.ts: the raw value only
+ * Same construction as modules/timesheetApproval/tokens.ts: the raw value only
  * ever exists in the email; the row keeps the hash.
  */
 import crypto from "crypto";

@@ -1,5 +1,6 @@
 /** Request handlers; the URLs and access checks are in routes.ts. */
-import type { RequestHandler, Response } from "express";
+import { sendError, sendFailure } from "../../lib/result";
+import { handle } from "../../middleware/errorHandler";
 import { businessEntitiesService as service } from "./service";
 import type { AuthUser, Result } from "./types";
 
@@ -14,45 +15,30 @@ function toAuthUser(req: any): AuthUser | null {
   };
 }
 
-function send<T>(res: Response, result: Result<T>, okStatus = 200) {
-  if (!result.ok) {
-    return res.status(result.status).json(result.code ? { message: result.message, code: result.code } : { message: result.message });
-  }
-  return res.status(okStatus).json(result.data);
-}
-
-function logError(where: string, error: any) {
-  console.error(`[business-entities] ${where}: ${error?.message ?? String(error)}`);
-}
-
 const q = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
-const handle = (where: string, fallback: string, fn: (user: AuthUser, req: any) => Promise<Result<any>>, okStatus = 200): RequestHandler =>
-  async (req: any, res) => {
-    try {
-      const user = toAuthUser(req);
-      if (!user) return res.status(401).json({ message: "Unauthorized" });
-      return send(res, await fn(user, req), okStatus);
-    } catch (error: any) {
-      logError(where, error);
-      return res.status(500).json({ message: fallback });
-    }
-  };
+const route = (fallback: string, fn: (user: AuthUser, req: any) => Promise<Result<any>>) =>
+  handle(fallback, async (req, res) => {
+    const user = toAuthUser(req);
+    if (!user) return sendError(res, 401, { message: "Unauthorized" });
+    const result = await fn(user, req);
+    return result.ok ? res.json(result.data) : sendFailure(res, result);
+  });
 
-export const getEntities = handle("get", "Failed to load the request", (u, req) => service.getForBusiness(u, q(req.query.businessId)) as any);
+export const getEntities = route("Failed to load the request", (u, req) => service.getForBusiness(u, q(req.query.businessId)) as any);
 
-export const submitEntityRequest = handle("submit", "Failed to submit the request", (u, req) => service.submit(u, req.body));
+export const submitEntityRequest = route("Failed to submit the request", (u, req) => service.submit(u, req.body));
 
-export const storeEntityDocument = handle("document", "Failed to store the file", (u, req) => service.storeDocument(u, req.body));
+export const storeEntityDocument = route("Failed to store the file", (u, req) => service.storeDocument(u, req.body));
 
-export const getEntityDocumentUrl = handle("document-url", "Failed to open the file", (u, req) => service.documentUrl(u, req.params.id, q(req.query.path)));
+export const getEntityDocumentUrl = route("Failed to open the file", (u, req) => service.documentUrl(u, req.params.id, q(req.query.path)));
 
-export const reviewEntityRequest = handle("review", "Failed to save the review", (u, req) => service.review(u, req.params.id, req.body));
+export const reviewEntityRequest = route("Failed to save the review", (u, req) => service.review(u, req.params.id, req.body));
 
-export const revokeEntity = handle("revoke", "Failed to revoke", (u, req) => service.revoke(u, req.params.id, req.body));
+export const revokeEntity = route("Failed to revoke", (u, req) => service.revoke(u, req.params.id, req.body));
 
-export const updateEntityBank = handle("bank", "Failed to save the bank details", (u, req) => service.updateBank(u, req.params.id, req.body));
+export const updateEntityBank = route("Failed to save the bank details", (u, req) => service.updateBank(u, req.params.id, req.body));
 
-export const listUsableEntities = handle("usable", "Failed to load the employing entity", (u, req) => service.listUsable(u, q(req.query.businessId)));
+export const listUsableEntities = route("Failed to load the employing entity", (u, req) => service.listUsable(u, q(req.query.businessId)));
 
-export const listEmployingEntities = handle("admin", "Failed to load employing entities", (u, req) => service.adminOverview(u, { status: q(req.query.status), search: q(req.query.search) }) as any);
+export const listEmployingEntities = route("Failed to load employing entities", (u, req) => service.adminOverview(u, { status: q(req.query.status), search: q(req.query.search) }) as any);

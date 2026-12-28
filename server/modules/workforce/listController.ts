@@ -9,7 +9,8 @@
  * No business logic. No DB calls.
  */
 
-import type { Response } from "express";
+import { sendError, sendFailure } from "../../lib/result";
+import { handle } from "../../middleware/errorHandler";
 import { listWorkers } from "./listService";
 import type { SortKey, WorkerListQuery } from "./types";
 
@@ -38,20 +39,15 @@ function parseQuery(req: any): WorkerListQuery {
   };
 }
 
-export async function listWorkersPage(req: any, res: Response) {
-  try {
-    const userId = req.user?.id;
-    const userType = req.user?.userType;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+export const listWorkersPage = handle("Failed to list workers", async (req, res) => {
+  const userId = req.user?.id;
+  const userType = req.user?.userType;
+  if (!userId) return sendError(res, 401, { message: "Unauthorized" });
 
-    const result = await listWorkers(
-      { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles, sdpRole: req.user?.sdpRole ?? null, accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [] },
-      parseQuery(req),
-    );
-    if (!result.ok) return res.status(result.status).json({ message: result.message });
-    return res.json(result.data);
-  } catch (error: any) {
-    console.error("[workforce] Error listing workers:", error);
-    return res.status(500).json({ message: "Failed to list workers" });
-  }
-}
+  const result = await listWorkers(
+    { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles, sdpRole: req.user?.sdpRole ?? null, accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [] },
+    parseQuery(req),
+  );
+  if (!result.ok) return sendFailure(res, result);
+  return res.json(result.data);
+});

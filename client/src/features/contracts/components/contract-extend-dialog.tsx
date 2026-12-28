@@ -11,9 +11,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { addDays, dateToDay, isEndDateLater } from "@shared/contractLifecycle";
 import { getSigningVocabulary } from "@shared/contractHelpers";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface ContractExtendDialogProps {
   open: boolean;

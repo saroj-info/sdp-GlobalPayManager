@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,7 +19,6 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-  FormDescription,
 } from "@/components/ui/form";
 import {
   Select,
@@ -38,6 +36,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PageLoader } from "@/components/ui/loader";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 type LeaveRequestData = {
   leaveType: 'annual' | 'sick' | 'personal' | 'parental' | 'compassionate' | 'unpaid';
@@ -67,7 +67,7 @@ export default function LeavePage() {
     enabled: isAuthenticated && (user as any)?.userType === 'worker',
   });
 
-  const { data: leaveRequests = [], isLoading: requestsLoading } = useQuery<any[]>({
+  const { data: leaveRequests = [], isLoading: requestsLoading, error: requestsError, refetch: refetchRequests } = useQuery<any[]>({
     queryKey: ["/api/leave-requests"],
     enabled: isAuthenticated && (user as any)?.userType === 'worker',
   });
@@ -578,6 +578,8 @@ export default function LeavePage() {
         <div className="space-y-4">
           {requestsLoading ? (
             <div className="text-center py-8">Loading leave requests...</div>
+          ) : isLoadFailure(requestsError) ? (
+            <LoadError error={requestsError} fallback="Could not load leave requests." onRetry={() => refetchRequests()} />
           ) : leaveRequests.length === 0 ? (
             <Card>
               <CardContent className="flex items-center justify-center py-12">

@@ -13,7 +13,7 @@ import type { ContractWizardState } from "@/features/contracts/hooks/useContract
 //   2. Only after Yes: the two flows (Billing Agent / Auto Invoice).
 //   3. Only for the picked flow: its steps, then BillingTermsCard
 //      (picking a flow makes `termsRequired` true).
-// The steps describe server/modules/timesheet-approval (runAutoInvoiceForApproval).
+// The steps describe server/modules/timesheetApproval (runAutoInvoiceForApproval).
 // The flow titles are mirrored by the AI contract chat; keep them verbatim.
 export function CustomerInvoicingCard({ wizard }: { wizard: ContractWizardState }) {
   const {

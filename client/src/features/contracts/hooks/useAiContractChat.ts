@@ -32,9 +32,10 @@ import {
 import { describeHostClientLogin } from "@/features/contracts/lib/hostClientLogin";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { type BillingTermsAcceptanceInput, requiresBillingTerms } from "@shared/billingTerms";
 import { getMissingBusinessDetails, describeMissingBusinessDetails } from "@shared/businessProfile";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export function useAiContractChat({ open, onOpenChange }: AiContractChatModalProps) {
   const { toast } = useToast();

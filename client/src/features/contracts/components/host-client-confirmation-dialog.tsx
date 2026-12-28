@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ObjectUploader } from "@/components/shared/ObjectUploader";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   HOST_CLIENT_CONFIRMATION_LABELS,
   HOST_CLIENT_CONFIRMATION_STATUSES,
@@ -23,6 +23,7 @@ import {
   todayDay,
   type HostClientConfirmationStatus,
 } from "@shared/contractLifecycle";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface HostClientConfirmationDialogProps {
   open: boolean;

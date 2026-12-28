@@ -2,7 +2,8 @@ import express from "express";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
 import { storage } from "./storage";
-import { cors, errorHandler, securityHeaders } from "./lib/httpSecurity";
+import { cors, securityHeaders } from "./lib/httpSecurity";
+import { errorHandler } from "./middleware/errorHandler";
 import { ensureCountryCostDefaults } from "./modules/countryCosts";
 
 const app = express();

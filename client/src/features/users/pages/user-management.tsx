@@ -1,10 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -16,10 +15,10 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertCircle, MapPin, Building2 } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
+import { extractApiErrorMessage, readApiError } from "@/lib/apiError";
 
 const inviteUserSchema = z.object({
   email: z.string().email("Please enter a valid email address"),
@@ -92,7 +91,7 @@ export default function UserManagement() {
       });
       
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        throw await readApiError(response);
       }
       
       return response.json();
@@ -127,9 +126,6 @@ export default function UserManagement() {
   const usersLoading = isBusinessUsersView ? businessUsersLoading : (sdpUsersLoading || pendingInvitesLoading);
   const usersError = isBusinessUsersView ? businessUsersError : sdpUsersError;
   
-  // Legacy alias for compatibility
-  const sdpUsers = !isBusinessUsersView ? users : undefined;
-
   // Fetch countries for scope selection
   const { data: countriesData, isLoading: countriesLoading } = useQuery({
     queryKey: ["/api/countries"],
@@ -160,24 +156,9 @@ export default function UserManagement() {
       });
     },
     onError: (error: any) => {
-      // `apiRequest` throws `new Error(\`${status}: ${rawBody}\`)`. For
-      // server errors the body is JSON like `{"message":"…"}` — strip
-      // the status prefix and pull out `message` so the toast shows
-      // "A user with this email already exists." instead of
-      // `409: {"message":"…"}`.
-      const raw = String(error?.message ?? '');
-      const bodyMatch = raw.match(/^\d{3}:\s*(.+)$/s);
-      const body = bodyMatch ? bodyMatch[1] : raw;
-      let description = body;
-      try {
-        const parsed = JSON.parse(body);
-        if (parsed && typeof parsed.message === 'string') description = parsed.message;
-      } catch {
-        // Non-JSON body — fall through with the raw text.
-      }
       toast({
         title: "Error",
-        description: description || "Failed to send invitation",
+        description: extractApiErrorMessage(error, "Failed to send invitation"),
         variant: "destructive",
       });
     },

@@ -10,7 +10,7 @@ import {
   tokenFieldsFor,
 } from "../../middleware/jwtAuth";
 import { storage } from "../../storage";
-import { getUserTwoFactorAuth, isDeviceTrusted, trustedDeviceCookieName } from "../../twoFactorAuth";
+import { getUserTwoFactorAuth, isDeviceTrusted, trustedDeviceCookieName } from "./twoFactor/twoFactorAuth";
 import { isLoginRateLimited, recordLoginAttempt } from "./loginAttempts";
 
 // Password-based login endpoint
@@ -134,7 +134,7 @@ export async function login({ body, ip, cookies }: { body: any; ip: any; cookies
   }
 
   // No 2FA - create auth token (JWT-based)
-  const { token, userData } = createAuthToken(tokenFieldsFor(user, undefined));
+  const { token } = createAuthToken(tokenFieldsFor(user, undefined));
 
   // Return user info with token
   return ok({

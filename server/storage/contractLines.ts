@@ -29,12 +29,6 @@ export async function getRemunerationLinesByContractId(contractId: string): Prom
     .where(eq(remunerationLines.contractId, contractId));
 }
 
-export async function deleteRemunerationLinesByContractId(contractId: string): Promise<void> {
-  await db
-    .delete(remunerationLines)
-    .where(eq(remunerationLines.contractId, contractId));
-}
-
 export async function replaceRemunerationLines(contractId: string, lines: InsertRemunerationLineType[]): Promise<RemunerationLine[]> {
   return await db.transaction(async (tx) => {
     await tx.delete(remunerationLines).where(eq(remunerationLines.contractId, contractId));

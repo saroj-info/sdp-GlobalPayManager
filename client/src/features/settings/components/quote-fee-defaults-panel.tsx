@@ -12,7 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import type { QuoteFeeDefault } from "@shared/schema";
@@ -25,6 +25,7 @@ import {
   type QuoteFeeLine,
 } from "@shared/quotes";
 import { FeeLinesTable } from "@/features/quotes/components/fee-lines-table";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 const ADMIN_KEY = "/api/admin/quote-fee-defaults";
 

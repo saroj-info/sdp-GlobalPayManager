@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import * as React from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -60,7 +60,6 @@ interface CreateInvoiceModalProps {
 
 export function CreateInvoiceModal({ onClose, onSuccess }: CreateInvoiceModalProps) {
   const { toast } = useToast();
-  const [isCalculating, setIsCalculating] = useState(false);
   const [selectedBusinessId, setSelectedBusinessId] = useState<string>("");
 
   const form = useForm<CreateInvoiceForm>({

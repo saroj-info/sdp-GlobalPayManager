@@ -1,5 +1,5 @@
 /** Workers, their links to businesses, and worker approvals. */
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import {
   businesses,
   countries,
@@ -21,50 +21,6 @@ import { db } from "../db";
 export async function createWorkerBusinessAssociation(association: InsertWorkerBusinessAssociation): Promise<WorkerBusinessAssociation> {
   const [created] = await db.insert(workerBusinessAssociations).values(association).returning();
   return created;
-}
-
-export async function getWorkerBusinessAssociations(workerId: string): Promise<WorkerBusinessAssociation[]> {
-  const associations = await db
-    .select()
-    .from(workerBusinessAssociations)
-    .where(and(
-      eq(workerBusinessAssociations.workerId, workerId),
-      eq(workerBusinessAssociations.status, 'active')
-    ));
-  return associations;
-}
-
-export async function getBusinessWorkerAssociations(businessId: string): Promise<WorkerBusinessAssociation[]> {
-  const associations = await db
-    .select()
-    .from(workerBusinessAssociations)
-    .where(and(
-      eq(workerBusinessAssociations.businessId, businessId),
-      eq(workerBusinessAssociations.status, 'active')
-    ));
-  return associations;
-}
-
-export async function updateWorkerBusinessAssociation(id: string, updates: Partial<WorkerBusinessAssociation>): Promise<WorkerBusinessAssociation> {
-  const [updated] = await db
-    .update(workerBusinessAssociations)
-    .set({...updates, updatedAt: new Date()})
-    .where(eq(workerBusinessAssociations.id, id))
-    .returning();
-  return updated;
-}
-
-export async function removeWorkerBusinessAssociation(workerId: string, businessId: string): Promise<void> {
-  await db
-    .update(workerBusinessAssociations)
-    .set({
-      status: 'removed',
-      updatedAt: new Date()
-    })
-    .where(and(
-      eq(workerBusinessAssociations.workerId, workerId),
-      eq(workerBusinessAssociations.businessId, businessId)
-    ));
 }
 
 // Worker Approval operations
@@ -199,11 +155,6 @@ export async function getWorkerByInvitationToken(tokenHash: string): Promise<Wor
   return worker;
 }
 
-export async function getWorkerByEmail(email: string): Promise<Worker | undefined> {
-  const [worker] = await db.select().from(workers).where(eq(workers.email, email));
-  return worker;
-}
-
 export async function updateWorkerProfile(workerId: string, updates: Partial<Worker>): Promise<Worker> {
   const [updated] = await db
     .update(workers)
@@ -214,8 +165,4 @@ export async function updateWorkerProfile(workerId: string, updates: Partial<Wor
     .where(eq(workers.id, workerId))
     .returning();
   return updated;
-}
-
-export async function getWorkers(): Promise<Worker[]> {
-  return await db.select().from(workers);
 }

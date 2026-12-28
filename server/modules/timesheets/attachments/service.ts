@@ -1,7 +1,7 @@
 /** Files attached to a timesheet. */
 import { fail, ok, type Result } from "../../../lib/result";
 import { storage } from "../../../storage";
-import { claimUploadedObject, DOCUMENT_LIMITS, UPLOAD_CODE } from "../../../uploadClaims";
+import { claimUploadedObject, DOCUMENT_LIMITS, UPLOAD_CODE } from "../../../lib/objectStorage/uploadClaims";
 import { resolveTimesheetAccess } from "../authorize";
 
 // Timesheet attachment routes

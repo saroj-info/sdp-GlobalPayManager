@@ -21,6 +21,7 @@ import { MonthlyMoneyChart } from "@/features/dashboard/components/monthly-money
 import { DashboardQuickActions } from "@/features/dashboard/components/quick-actions";
 import { useDashboardSummary } from "@/features/dashboard/hooks/use-dashboard-summary";
 import { EntityRequestCard } from "@/features/dashboard/components/entity-request-card";
+import { ApiError } from "@/lib/apiError";
 
 function leaveTypeTitle(t: string): string {
   return t.replace(/_/g, " ").replace(/\b\w/g, l => l.toUpperCase());
@@ -37,7 +38,7 @@ export function BusinessDashboard() {
   if (isLoading) return <PageLoader label="Loading dashboard" />;
 
   if (error || !summary) {
-    const notSetUp = error instanceof Error && error.message.startsWith("404");
+    const notSetUp = error instanceof ApiError && error.status === 404;
     return (
       <div className="min-h-full bg-muted/30">
         <div className="mx-auto max-w-[1400px] p-6">

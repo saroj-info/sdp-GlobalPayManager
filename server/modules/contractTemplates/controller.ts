@@ -1,76 +1,28 @@
 /** Contract templates, the universal preview and legacy contract instances. */
-import type { Response } from "express";
+import { handle } from "../../middleware/errorHandler";
 import { sendResult } from "../../lib/result";
 import * as service from "./service";
 
-export async function listTemplates(_req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listTemplates());
-  } catch (error: any) {
-    console.error('Error fetching contract templates:', error);
-    res.status(500).json({ message: 'Failed to fetch contract templates' });
-  }
-}
+export const listTemplates = handle("Failed to fetch contract templates", async (_req, res) =>
+  sendResult(res, await service.listTemplates()));
 
-export async function listTemplatesByCountry(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listTemplatesByCountry({ params: req.params, query: req.query }));
-  } catch (error: any) {
-    console.error('Error fetching contract templates by country:', error);
-    res.status(500).json({ message: 'Failed to fetch contract templates' });
-  }
-}
+export const listTemplatesByCountry = handle("Failed to fetch contract templates", async (req, res) =>
+  sendResult(res, await service.listTemplatesByCountry({ params: req.params, query: req.query })));
 
-export async function createTemplate(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createTemplate({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error('Error creating contract template:', error);
-    res.status(400).json({ message: 'Failed to create contract template' });
-  }
-}
+export const createTemplate = handle("Failed to create contract template", async (req, res) =>
+  sendResult(res, await service.createTemplate({ actor: req.user, body: req.body })));
 
-export async function updateTemplate(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.updateTemplate({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error('Error updating contract template:', error);
-    res.status(400).json({ message: 'Failed to update contract template' });
-  }
-}
+export const updateTemplate = handle("Failed to update contract template", async (req, res) =>
+  sendResult(res, await service.updateTemplate({ params: req.params, body: req.body })));
 
-export async function deleteTemplate(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.deleteTemplate({ params: req.params }));
-  } catch (error: any) {
-    console.error('Error deleting contract template:', error);
-    res.status(400).json({ message: 'Failed to delete contract template' });
-  }
-}
+export const deleteTemplate = handle("Failed to delete contract template", async (req, res) =>
+  sendResult(res, await service.deleteTemplate({ params: req.params })));
 
-export async function getUniversalTemplate(_req: any, res: Response) {
-  try {
-    return sendResult(res, await service.getUniversalTemplate());
-  } catch (error: any) {
-    console.error('Error fetching universal contract template:', error);
-    res.status(500).json({ message: 'Failed to fetch universal contract template' });
-  }
-}
+export const getUniversalTemplate = handle("Failed to fetch universal contract template", async (_req, res) =>
+  sendResult(res, await service.getUniversalTemplate()));
 
-export async function previewUniversalContract(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.previewUniversalContract({ body: req.body, actor: req.user }));
-  } catch (error: any) {
-    console.error('Error generating universal contract preview:', error);
-    res.status(400).json({ message: 'Failed to generate contract preview' });
-  }
-}
+export const previewUniversalContract = handle("Failed to generate contract preview", async (req, res) =>
+  sendResult(res, await service.previewUniversalContract({ body: req.body, actor: req.user })));
 
-export async function listContractInstances(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listContractInstances({ actor: req.user }));
-  } catch (error: any) {
-    console.error('Error fetching contract instances:', error);
-    res.status(500).json({ message: 'Failed to fetch contract instances' });
-  }
-}
+export const listContractInstances = handle("Failed to fetch contract instances", async (req, res) =>
+  sendResult(res, await service.listContractInstances({ actor: req.user })));

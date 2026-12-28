@@ -1,6 +1,6 @@
 /** Emails about timesheets: approval request and SDP's decision. */
 import { escapeHtml } from "@shared/escapeHtml";
-import { type ApproverDayRow } from "../modules/timesheet-approval/types";
+import { type ApproverDayRow } from "../modules/timesheetApproval/types";
 import { sendEmail } from "./sender";
 
 /** The per-day table of a timesheet (one row per day, weekends included) used by the timesheet emails. */
@@ -150,7 +150,7 @@ export async function sendTimesheetSubmittedEmail(opts: {
 
 /**
  * Tells the usual approver (host client or employing business) that an SDP admin decided
- * their timesheet (modules/timesheet-approval). Information only: no decision links.
+ * their timesheet (modules/timesheetApproval). Information only: no decision links.
  */
 export async function sendTimesheetDecidedBySdpEmail(opts: {
   to: string;

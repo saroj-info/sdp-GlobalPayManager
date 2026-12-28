@@ -11,7 +11,6 @@ import {
   type ContractInstance,
   type ContractTemplate,
   type Country,
-  type InsertContractInstance,
   type InsertContractTemplate,
   type User,
   type Worker,
@@ -82,21 +81,6 @@ export async function deleteContractTemplate(id: string): Promise<void> {
   await db.delete(contractTemplates).where(eq(contractTemplates.id, id));
 }
 
-export async function getContractTemplateByType(employmentType: string, countryId?: string): Promise<ContractTemplate | undefined> {
-  const conditions = [eq(contractTemplates.employmentType, employmentType as any)];
-  
-  if (countryId) {
-    conditions.push(eq(contractTemplates.countryId, countryId));
-  }
-
-  const [template] = await db
-    .select()
-    .from(contractTemplates)
-    .where(and(...conditions));
-    
-  return template;
-}
-
 // Contract Instance operations
 export async function getContractInstances(): Promise<(ContractInstance & { template: ContractTemplate; worker: Worker; business: Business; country: Country })[]> {
   return await db
@@ -145,11 +129,6 @@ export async function getContractInstancesByWorkerId(workerId: string): Promise<
       business: row.businesses!,
       country: row.countries!
     })));
-}
-
-export async function createContractInstance(instance: InsertContractInstance): Promise<ContractInstance> {
-  const [created] = await db.insert(contractInstances).values(instance).returning();
-  return created;
 }
 
 export async function updateContractInstanceStatus(id: string, updates: Partial<ContractInstance>): Promise<void> {

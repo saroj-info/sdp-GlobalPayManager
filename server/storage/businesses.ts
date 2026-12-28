@@ -297,16 +297,6 @@ export async function removeBusinessMember(businessId: string, userId: string): 
     .where(eq(users.id, userId));
 }
 
-export async function updateBusinessCountryAccess(businessId: string, countryIds: string[]): Promise<void> {
-  await db
-    .update(businesses)
-    .set({
-      accessibleCountries: countryIds,
-      updatedAt: new Date(),
-    })
-    .where(eq(businesses.id, businessId));
-}
-
 export async function getHostClientsForBusiness(parentBusinessId: string): Promise<Business[]> {
   return await db
     .select()
@@ -358,13 +348,6 @@ export async function getThirdPartyBusinessByDetails(
       )
     );
   return business;
-}
-
-export async function getThirdPartyBusinessesByEmployingBusiness(employingBusinessId: string): Promise<ThirdPartyBusiness[]> {
-  return await db
-    .select()
-    .from(thirdPartyBusinesses)
-    .where(eq(thirdPartyBusinesses.employingBusinessId, employingBusinessId));
 }
 
 export async function getThirdPartyBusinessById(id: string): Promise<ThirdPartyBusiness | undefined> {

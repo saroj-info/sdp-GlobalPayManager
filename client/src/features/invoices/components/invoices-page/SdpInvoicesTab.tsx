@@ -16,12 +16,14 @@ import {
   formatLineItemDescription,
 } from "@/features/invoices/lib/invoicesPage";
 import type { InvoicesPageState } from "@/features/invoices/hooks/useInvoicesPage";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 export function SdpInvoicesTab({ page }: { page: InvoicesPageState }) {
   const {
     sdpViewMode, setSdpViewMode, sdpSortBy, setSdpSortBy, isSdpLoading, sdpPagination,
     formatDate, setSelectedInvoiceForPayment, setShowPaymentModal, setSelectedInvoiceForDetails,
-    isHostClientBusiness, formatCurrency, sortedSdpInvoices, INVOICES_PAGE_SIZE,
+    isHostClientBusiness, formatCurrency, sortedSdpInvoices, INVOICES_PAGE_SIZE, sdpInvoicesError, refetchSdpInvoices,
   } = page;
 
   return (
@@ -78,6 +80,8 @@ export function SdpInvoicesTab({ page }: { page: InvoicesPageState }) {
       {/* SDP Invoices Grid or List */}
       {isSdpLoading ? (
         <Loader fullPage label="Loading SDP invoices" />
+      ) : isLoadFailure(sdpInvoicesError) ? (
+        <LoadError error={sdpInvoicesError} fallback="Could not load SDP invoices." onRetry={() => refetchSdpInvoices()} />
       ) : (
         <>
           {sdpViewMode === 'list' ? (

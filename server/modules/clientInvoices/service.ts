@@ -2,7 +2,7 @@
 import { fail, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
 import { filterSdpInvoices } from "../sdpInvoices/access";
-import { loadInvoiceTimesheets } from "../timesheet-approval";
+import { loadInvoiceTimesheets } from "../timesheetApproval";
 
 // Client invoices: invoices raised by a business TO their host clients.
 // Includes both auto-generated customer_billing (from timesheet approval) and

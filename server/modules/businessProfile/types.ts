@@ -5,6 +5,8 @@
 
 import type { Business, BusinessLogo, Country, InsertBusinessLogo, Worker } from "@shared/schema";
 import type { MissingBusinessDetail } from "@shared/businessProfile";
+import type { ServiceResult as Result } from "../../lib/result";
+export type { Result };
 
 export interface AuthUser {
   id: string;
@@ -12,10 +14,6 @@ export interface AuthUser {
   sdpRole?: string | null;
   accessibleBusinessIds?: string[] | null;
 }
-
-export type Result<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; message: string; code?: string };
 
 export type UpdateProfileResult = Result<Business>;
 

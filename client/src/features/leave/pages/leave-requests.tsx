@@ -19,6 +19,8 @@ import { usePagination } from '@/hooks/usePagination';
 import { LeaveRequestDetailsModal } from '@/features/leave/components/leave-request-details-modal';
 import { WorkerCombobox } from '@/components/shared/pickers/WorkerCombobox';
 import { BusinessCombobox } from '@/components/shared/pickers/BusinessCombobox';
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 export default function LeaveRequests() {
   usePageHeader("Leave Requests", "Review and manage employee leave requests");
@@ -30,7 +32,7 @@ export default function LeaveRequests() {
   const isBusinessUser = userType === 'business_user';
   const canCreateOnBehalf = isSdpInternal || isBusinessUser;
 
-  const { data: leaveRequests = [], isLoading } = useQuery<any[]>({
+  const { data: leaveRequests = [], isLoading, error: loadError, refetch } = useQuery<any[]>({
     queryKey: ['/api/leave-requests'],
   });
 
@@ -515,7 +517,9 @@ export default function LeaveRequests() {
             </DialogContent>
           </Dialog>
 
-          {leaveRequests.length === 0 ? (
+          {isLoadFailure(loadError) ? (
+            <LoadError error={loadError} fallback="Could not load leave requests." onRetry={() => refetch()} />
+          ) : leaveRequests.length === 0 ? (
             <Card>
               <CardContent className="py-8 text-center">
                 <Calendar className="w-12 h-12 text-gray-400 mx-auto mb-4" />

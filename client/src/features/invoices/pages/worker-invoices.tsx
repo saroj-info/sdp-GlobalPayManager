@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,10 +28,12 @@ import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { Calendar as CalendarIcon, Plus, FileText, Check, X, AlertCircle, DollarSign, Upload } from "lucide-react";
+import { Calendar as CalendarIcon, Plus, FileText, Check, X, AlertCircle, DollarSign } from "lucide-react";
 import { PageLoader } from "@/components/ui/loader";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 type InvoiceData = {
   invoiceNumber: string;
@@ -61,7 +62,7 @@ export default function WorkerInvoicesPage() {
   });
 
   // Fetch invoices
-  const { data: invoices = [], isLoading: invoicesLoading } = useQuery<any[]>({
+  const { data: invoices = [], isLoading: invoicesLoading, error: invoicesError, refetch: refetchInvoices } = useQuery<any[]>({
     queryKey: ["/api/invoices"],
     enabled: isAuthenticated && (user as any)?.userType === 'worker',
   });
@@ -620,6 +621,8 @@ export default function WorkerInvoicesPage() {
             <div className="space-y-4">
               {invoicesLoading ? (
                 <div className="text-center py-8">Loading invoices...</div>
+              ) : isLoadFailure(invoicesError) ? (
+                <LoadError error={invoicesError} fallback="Could not load invoices." onRetry={() => refetchInvoices()} />
               ) : invoices.length === 0 ? (
                 <Card>
                   <CardContent className="flex items-center justify-center py-12">

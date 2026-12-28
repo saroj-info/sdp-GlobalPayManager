@@ -17,12 +17,13 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { BILLING_TERMS_PLACEHOLDERS } from "@shared/billingTerms";
 import type { BillingTermsVersion } from "@shared/schema";
 import { BILLING_TERMS_CURRENT_KEY } from "@/features/contracts/components/billing-terms-dialog";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 const ADMIN_KEY = "/api/admin/billing-terms";
 

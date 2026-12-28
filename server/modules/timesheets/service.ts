@@ -1,10 +1,11 @@
 /** Timesheets: list, create, edit, submit and delete. */
 import { z } from "zod";
+import { logError } from "../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../emailService";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { fail, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
-import { issueApprovalToken, summarizeForApprover } from "../timesheet-approval";
+import { issueApprovalToken, summarizeForApprover } from "../timesheetApproval";
 import { isTimesheetEditable, resolveTimesheetAccess } from "./authorize";
 
 // Timesheet routes
@@ -341,7 +342,7 @@ export async function submitTimesheet({ params, actor }: { params: Record<string
         // Every day of the period (weekends included) for the email body.
         const summary = summarizeForApprover(ts, contract, worker);
 
-        // Single-use approve / reject links (modules/timesheet-approval/tokens.ts), issued
+        // Single-use approve / reject links (modules/timesheetApproval/tokens.ts), issued
         // BEFORE the send: a failed email leaves a harmless token behind, and a failed token
         // (for example the table not pushed yet) must not cost the approver the email itself.
         let approveLink: string | undefined;
@@ -360,7 +361,7 @@ export async function submitTimesheet({ params, actor }: { params: Record<string
           rejectLink = `${baseUrl}/timesheet-approval/${issued.rawToken}?action=reject`;
           linksExpireAt = issued.expiresAt;
         } catch (tokenError: any) {
-          console.error('[timesheet-submit] could not issue an approval link, sending the review link only:', tokenError?.message || tokenError);
+          logError('[timesheet-submit] could not issue an approval link, sending the review link only', tokenError);
         }
 
         const sent = await emailService.sendTimesheetSubmittedEmail({
@@ -377,13 +378,13 @@ export async function submitTimesheet({ params, actor }: { params: Record<string
           rejectLink,
           linksExpireAt,
         });
-        console.log(`[timesheet-submit] approval email ${sent ? 'sent' : 'NOT sent'} to ${approverEmail} (${approverRole || 'business'}) for timesheet ${id}`);
+        console.log(`[timesheet-submit] approval email ${sent ? 'sent' : 'NOT sent'} to the ${approverRole || 'business'} for timesheet ${id}`);
       } else {
         console.warn(`[timesheet-submit] no approver email resolved for timesheet ${id} (approverRole=${approverRole}). Skipping notification.`);
       }
     }
   } catch (notifyError: any) {
-    console.error('[timesheet-submit] failed to send approver notification:', notifyError?.message || notifyError);
+    logError('[timesheet-submit] failed to send approver notification', notifyError);
   }
 
   return ok({ message: "Timesheet submitted for approval" });

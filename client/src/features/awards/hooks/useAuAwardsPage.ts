@@ -9,7 +9,8 @@ import {
   type AwardDetailsPayload,
 } from "@/features/awards/lib/auAwardsPage";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export function useAuAwardsPage() {
   const { toast } = useToast();

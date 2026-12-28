@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Copy, ChevronDown, ChevronRight, HelpCircle, Building2, User, FileText, Landmark, Coins, Users2 } from 'lucide-react';
+import { Copy, ChevronDown, ChevronRight, HelpCircle, Building2, User, FileText, Landmark, Coins } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 
 interface VariableGroup {

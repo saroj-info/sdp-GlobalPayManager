@@ -69,7 +69,3 @@ export async function updateSdpUser(id: string, updates: any): Promise<User> {
     .returning();
   return user;
 }
-
-export async function getAllUsers(): Promise<User[]> {
-  return await db.select().from(users);
-}

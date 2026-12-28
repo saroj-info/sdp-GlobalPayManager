@@ -12,7 +12,6 @@
  * upsert persists the description into role_titles.
  */
 
-import { createHash } from "crypto";
 import { chatExtract, AiUpstreamError, isAiRoleSuggestEnabled } from "../openaiClient";
 import { checkAiTokenBudget, TOKEN_LIMIT_CODE, TOKEN_LIMIT_MESSAGE } from "../usage";
 import { resolveSearchScope } from "../search/authorize";
@@ -126,8 +125,4 @@ function safeParseFinal(content: string): any {
     }
     return null;
   }
-}
-
-export function hashPrompt(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }

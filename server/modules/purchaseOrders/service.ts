@@ -2,7 +2,7 @@
 import { insertPurchaseOrderSchema } from "@shared/schema";
 import { contractForViewer } from "../../lib/access";
 import { sdpCanAccessAny } from "../../lib/agentScope";
-import { fail, ok, type Result } from "../../lib/result";
+import { fail, failValidation, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
 import { contractAllows } from "./access";
 
@@ -39,11 +39,7 @@ export async function listPurchaseOrders({ actor, query }: { actor: any; query: 
 export async function createPurchaseOrder({ body, actor }: { body: any; actor: any }): Promise<Result> {
   const parsed = insertPurchaseOrderSchema.safeParse(body);
   if (!parsed.success) {
-    const firstError = parsed.error.errors[0];
-    return fail(400, {
-      message: firstError?.message || 'Invalid purchase order data',
-      errors: parsed.error.errors,
-    });
+    return failValidation(parsed.error);
   }
   if (!(await contractAllows(actor, parsed.data.contractId, 'write'))) {
     return fail(403, { message: "You do not have access to this contract" });
@@ -63,11 +59,7 @@ export async function updatePurchaseOrder({ params, actor, body }: { params: Rec
   // insert schema so callers can send just the fields they want to change.
   const parsed = insertPurchaseOrderSchema.omit({ contractId: true }).partial().safeParse(body);
   if (!parsed.success) {
-    const firstError = parsed.error.errors[0];
-    return fail(400, {
-      message: firstError?.message || 'Invalid purchase order data',
-      errors: parsed.error.errors,
-    });
+    return failValidation(parsed.error);
   }
   const po = await storage.updatePurchaseOrder(id, parsed.data as any);
   return ok(po);

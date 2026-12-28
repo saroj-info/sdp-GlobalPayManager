@@ -1,40 +1,16 @@
 /** Leave requests. */
-import type { Response } from "express";
+import { handle } from "../../middleware/errorHandler";
 import { sendResult } from "../../lib/result";
 import * as service from "./service";
 
-export async function listLeaveRequests(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listLeaveRequests({ actor: req.user }));
-  } catch (error: any) {
-    console.error("Error fetching leave requests:", error);
-    res.status(500).json({ message: "Failed to fetch leave requests" });
-  }
-}
+export const listLeaveRequests = handle("Failed to fetch leave requests", async (req, res) =>
+  sendResult(res, await service.listLeaveRequests({ actor: req.user })));
 
-export async function createLeaveRequest(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createLeaveRequest({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating leave request:", error);
-    res.status(400).json({ message: "Failed to create leave request" });
-  }
-}
+export const createLeaveRequest = handle("Failed to create leave request", async (req, res) =>
+  sendResult(res, await service.createLeaveRequest({ actor: req.user, body: req.body })));
 
-export async function decideLeaveRequest(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.decideLeaveRequest({ params: req.params, body: req.body, actor: req.user }));
-  } catch (error: any) {
-    console.error("Error updating leave request status:", error);
-    res.status(400).json({ message: "Failed to update leave request status" });
-  }
-}
+export const decideLeaveRequest = handle("Failed to update leave request status", async (req, res) =>
+  sendResult(res, await service.decideLeaveRequest({ params: req.params, body: req.body, actor: req.user })));
 
-export async function updateLeaveRequest(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.updateLeaveRequest({ params: req.params, actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error("Error editing leave request:", error);
-    res.status(400).json({ message: "Failed to edit leave request" });
-  }
-}
+export const updateLeaveRequest = handle("Failed to edit leave request", async (req, res) =>
+  sendResult(res, await service.updateLeaveRequest({ params: req.params, actor: req.user, body: req.body })));

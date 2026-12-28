@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Navigation } from "@/components/layout/navigation";
-import { CheckCircle, X, Star, Shield, Clock, DollarSign, Users, Building2, Zap, ArrowRight } from "lucide-react";
+import { CheckCircle, Star, Shield, Clock, DollarSign, Users, Building2, Zap, ArrowRight } from "lucide-react";
 import { Link } from "wouter";
 
 const FEATURES = {

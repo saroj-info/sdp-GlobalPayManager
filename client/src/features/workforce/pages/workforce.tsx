@@ -14,6 +14,8 @@ import { LayoutGrid, List, ArrowUpDown, Building2 } from "lucide-react";
 import { PageLoader } from "@/components/ui/loader";
 import { DataPagination } from "@/components/ui/data-pagination";
 import { apiRequest } from "@/lib/queryClient";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 // Map the page's `client` sort option onto the server's `business` sort key
 // (the server uses the column name, the page uses the user-facing label).
@@ -70,7 +72,7 @@ export default function Workforce() {
     sortBy: SORT_TO_SERVER[sortBy] ?? "created",
   }), [page, searchTerm, filterCountry, filterType, filterBusiness, sortBy]);
 
-  const { data: workerListData, isLoading: isLoadingWorkers } = useQuery<{
+  const { data: workerListData, isLoading: isLoadingWorkers, error: workersError, refetch: refetchWorkers } = useQuery<{
     items: any[]; total: number; page: number; pageSize: number;
   }>({
     queryKey: ["/api/workers/list", listParams],
@@ -238,7 +240,9 @@ export default function Workforce() {
           </div>
 
           {/* Workers Display - Card or List View */}
-          {viewMode === 'card' ? (
+          {isLoadFailure(workersError) && !workerListData ? (
+            <LoadError error={workersError} fallback="Could not load your workforce." onRetry={() => refetchWorkers()} />
+          ) : viewMode === 'card' ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {filteredAndSortedWorkers.length > 0 ? (
                 filteredAndSortedWorkers.map((worker: any) => (

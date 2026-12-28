@@ -20,6 +20,7 @@
 
 import crypto from "crypto";
 import type { Worker } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { storage } from "../../storage";
 import { emailService } from "../../emailService";
 
@@ -85,7 +86,7 @@ export function createWorkerInvitationService(deps: WorkerInvitationDeps) {
     try {
       sent = await deps.sendWorkerInvitationEmail(to, worker.firstName, rawToken, businessName);
     } catch (error: any) {
-      console.error(`[workforce] invitation email to ${to} threw: ${error?.message ?? String(error)}`);
+      logError("[workforce] invitation email failed", error);
       sent = false;
     }
 

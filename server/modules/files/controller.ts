@@ -1,8 +1,11 @@
 /** Uploaded objects and static assets. */
 import type { Request, Response } from "express";
 import path from "path";
+import { logError } from "../../lib/logger";
+import { sendError } from "../../lib/result";
+import { handle } from "../../middleware/errorHandler";
 import { resolveInside } from "../../lib/safePath";
-import { ObjectNotFoundError, ObjectStorageService } from "../../objectStorage";
+import { ObjectStorageService } from "../../lib/objectStorage/objectStorage";
 
 // Serve favicon
 export function getFavicon(req: Request, res: Response) {
@@ -11,7 +14,7 @@ export function getFavicon(req: Request, res: Response) {
   res.setHeader('Cache-Control', 'public, max-age=86400'); // Cache for 1 day
   res.sendFile(faviconPath, (err) => {
     if (err && !res.headersSent) {
-      console.error('Error serving favicon:', err);
+      logError('Error serving favicon', err);
       res.status(404).send('Favicon not found');
     }
   });
@@ -21,7 +24,7 @@ export function getFavicon(req: Request, res: Response) {
 export function getAttachedAsset(req: Request, res: Response) {
   const filename = req.params.filename;
   const filePath = resolveInside(path.join(process.cwd(), 'attached_assets'), filename);
-  if (!filePath) return res.status(404).json({ error: 'Asset file not found' });
+  if (!filePath) return sendError(res, 404, { message: 'Asset file not found' });
   
   // Set appropriate content type based on file extension
   if (filename.endsWith('.mp4') || filename.endsWith('.webm') || filename.endsWith('.ogg')) {
@@ -38,8 +41,8 @@ export function getAttachedAsset(req: Request, res: Response) {
   
   res.sendFile(filePath, (err) => {
     if (err && !res.headersSent) {
-      console.error('Error serving asset file:', err);
-      res.status(404).json({ error: 'Asset file not found' });
+      logError('Error serving asset file', err);
+      sendError(res, 404, { message: 'Asset file not found' });
     }
   });
 }
@@ -51,41 +54,33 @@ export function getVideoPoster(req: Request, res: Response) {
   res.setHeader('Content-Type', 'image/jpeg');
   res.sendFile(posterPath, (err) => {
     if (err && !res.headersSent) {
-      console.error('Error serving video poster:', err);
-      res.status(404).json({ error: 'Video poster not found' });
+      logError('Error serving video poster', err);
+      sendError(res, 404, { message: 'Video poster not found' });
     }
   });
 }
 
 // Object storage routes for payslip files
-export async function createUploadUrl(req: Request, res: Response) {
+export const createUploadUrl = handle("Failed to prepare the upload", async (req, res) => {
   const objectStorageService = new ObjectStorageService();
   const uploadURL = await objectStorageService.getObjectEntityUploadURL();
   res.json({ uploadURL });
-}
+});
 
-export async function getObject(req: Request, res: Response) {
+export const getObject = handle("Failed to open the file", async (req, res) => {
   const userId = req.user?.id;
   const objectStorageService = new ObjectStorageService();
-  try {
-    const objectFile = await objectStorageService.getObjectEntityFile(
-      req.path,
-    );
+  const objectFile = await objectStorageService.getObjectEntityFile(
+    req.path,
+  );
 
-    const canAccess = await objectStorageService.canAccessObjectEntity({
-      objectFile,
-      userId: userId,
-      requestedPermission: 'read' as any,
-    });
-    if (!canAccess) {
-      return res.sendStatus(403);
-    }
-    objectStorageService.downloadObject(objectFile, res);
-  } catch (error: any) {
-    console.error("Error checking object access:", error);
-    if (error instanceof ObjectNotFoundError) {
-      return res.sendStatus(404);
-    }
-    return res.sendStatus(500);
+  const canAccess = await objectStorageService.canAccessObjectEntity({
+    objectFile,
+    userId: userId,
+    requestedPermission: 'read' as any,
+  });
+  if (!canAccess) {
+    return res.sendStatus(403);
   }
-}
+  objectStorageService.downloadObject(objectFile, res);
+});

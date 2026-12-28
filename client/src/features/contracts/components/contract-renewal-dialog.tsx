@@ -13,8 +13,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { dateToDay, getDefaultRenewalDates, getDefaultRenewalName } from "@shared/contractLifecycle";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface ContractRenewalDialogProps {
   open: boolean;

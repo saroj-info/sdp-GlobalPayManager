@@ -164,7 +164,3 @@ export async function updateContractStatus(id: string, status: string): Promise<
     })
     .where(eq(contracts.id, id));
 }
-
-export async function getContracts(): Promise<Contract[]> {
-  return await db.select().from(contracts);
-}

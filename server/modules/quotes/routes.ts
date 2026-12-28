@@ -16,6 +16,8 @@
  *   POST   /api/quote-response/:token/feedback   { feedback } once, after an acceptance
  */
 import express, { type Express, type RequestHandler } from "express";
+import { logError } from "../../lib/logger";
+import { sendError } from "../../lib/result";
 import { apiRateLimiter } from "../../middleware/rateLimit";
 import * as controller from "./controller";
 
@@ -33,10 +35,10 @@ const rawPdfBody: RequestHandler = (req, res, next) => {
   parser(req, res, (err?: any) => {
     if (!err) return next();
     if (err.type === "entity.too.large") {
-      return res.status(413).json({ message: "The quote PDF must be 5 MB or smaller", code: "QUOTE_PDF_TOO_LARGE" });
+      return sendError(res, 413, { message: "The quote PDF must be 5 MB or smaller", code: "QUOTE_PDF_TOO_LARGE" });
     }
-    console.error("[quotes] pdf body:", err?.message ?? String(err));
-    return res.status(400).json({ message: "Could not read the quote PDF", code: "QUOTE_PDF_INVALID" });
+    logError("[quotes] pdf body", err);
+    return sendError(res, 400, { message: "Could not read the quote PDF", code: "QUOTE_PDF_INVALID" });
   });
 };
 

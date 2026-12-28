@@ -11,8 +11,8 @@
  * NO writes to business data ever happen from here.
  */
 
-import { createHash } from "crypto";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import { logError } from "../../../lib/logger";
 import { chatExtract, AiUpstreamError, isAiCountryIntelEnabled } from "../openaiClient";
 import { checkAiTokenBudget, TOKEN_LIMIT_CODE, TOKEN_LIMIT_MESSAGE } from "../usage";
 import { resolveSearchScope } from "../search/authorize";
@@ -198,7 +198,7 @@ export async function runCountryIntel(
       payload: { answer, grounded, followUp: followUp ?? null },
     });
   } catch (err) {
-    console.error("[ai/country-intel] persist turn failed:", (err as Error)?.message);
+    logError("[ai/country-intel] persist turn failed", err);
   }
 
   return {
@@ -228,8 +228,4 @@ function safeParseFinal(content: string): any {
   } catch {
     return null;
   }
-}
-
-export function hashPrompt(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }

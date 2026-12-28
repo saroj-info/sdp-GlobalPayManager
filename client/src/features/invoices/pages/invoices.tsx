@@ -19,7 +19,7 @@ export default function Invoices() {
     selectedInvoiceForPayment, setSelectedInvoiceForPayment, selectedInvoiceForDetails,
     setSelectedInvoiceForDetails, selectedMarginPayment, setSelectedMarginPayment, activeTab,
     setActiveTab, queryClient, user, isLoading, isHostClientBusiness, clientInvoices,
-    marginPayments, formatDate, canCreateInvoices,
+    marginPayments, canCreateInvoices,
   } = page;
 
 

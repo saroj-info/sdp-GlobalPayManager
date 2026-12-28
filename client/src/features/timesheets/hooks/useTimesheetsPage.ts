@@ -24,8 +24,9 @@ import {
 } from "@/features/timesheets/lib/timesheetsPage";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { describeTimesheetDecision } from "@shared/timesheetApproval";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export function useTimesheetsPage() {
   const [showCreateTimesheet, setShowCreateTimesheet] = useState(false);
@@ -122,7 +123,7 @@ export function useTimesheetsPage() {
     businessId: businessFilter || undefined,
   }), [timesheetsPage, openTimesheetId, statusFilter, searchQuery, countryFilter, hostClientFilter, businessFilter]);
 
-  const { data: timesheetListData, isLoading: isLoadingTimesheets } = useQuery<{
+  const { data: timesheetListData, isLoading: isLoadingTimesheets, error: timesheetsError, refetch: refetchTimesheets } = useQuery<{
     items: any[];
     total: number;
     page: number;
@@ -180,11 +181,6 @@ export function useTimesheetsPage() {
   const { data: workers = [] } = useQuery<any[]>({
     queryKey: ['/api/workers'],
     enabled: isAuthenticated && (isSDP || isBusiness),
-  });
-
-  const { data: countriesList = [] } = useQuery<any[]>({
-    queryKey: ['/api/countries'],
-    enabled: isAuthenticated && !isWorker,
   });
 
   const { data: selectedWorkerContracts = [] } = useQuery<any[]>({
@@ -765,6 +761,8 @@ export function useTimesheetsPage() {
     TIMESHEETS_PAGE_SIZE,
     timesheetListData,
     isLoadingTimesheets,
+    timesheetsError,
+    refetchTimesheets,
     timesheets,
     totalTimesheets,
     totalTimesheetPages,

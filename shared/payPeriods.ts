@@ -3,7 +3,7 @@
  *
  * Pure rules shared by the contract form, the pay date previews and the invoicing on timesheet
  * approval. A timesheet belongs to the pay period its LAST day falls in. A contract without a pay
- * frequency has no pay periods and keeps one set of invoices per timesheet (docs/pay-frequency.md).
+ * frequency has no pay periods and keeps one set of invoices per timesheet (docs/design/pay-frequency.md).
  *
  * Days are "YYYY-MM-DD" strings and the arithmetic is in UTC, so no time zone can move a week end.
  */

@@ -10,7 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
   AU_SET_OFF_ENTITLEMENTS,
@@ -30,6 +30,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface Props {
   contractId: string;

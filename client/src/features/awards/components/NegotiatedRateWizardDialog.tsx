@@ -16,7 +16,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { AuRosterPresetRow, RosterPresetShiftTemplate } from "@shared/auAwards";
 import {
@@ -40,6 +40,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export interface WizardNrcCheckResult {
   payCycle: "Weekly" | "Fortnightly";

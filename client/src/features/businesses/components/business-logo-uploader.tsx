@@ -14,7 +14,7 @@ import { useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Building2, ImageUp, Loader2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiRequest, apiUpload, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest, apiUpload } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
   BUSINESS_LOGO_ACCEPT,
@@ -24,6 +24,7 @@ import {
   detectImageType,
 } from "@shared/businessLogo";
 import type { Business } from "@shared/schema";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface BusinessLogoUploaderProps {
   business: Pick<Business, "id" | "name" | "logoUrl">;

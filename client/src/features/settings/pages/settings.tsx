@@ -7,11 +7,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { User, Upload, Save, Mail, Phone, MapPin } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { RolesCard } from "@/features/settings/components/RolesCard";
 import { markPromptedForBusinessProfile } from "@/features/businesses/lib/businessProfilePrompt";
 import sampleUserPhoto from "@assets/generated_images/Professional_business_headshot_8ca64f96.png";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export default function Settings() {
   const { toast } = useToast();
@@ -154,8 +155,6 @@ export default function Settings() {
       });
       
       if (response.ok) {
-        const result = await response.json();
-        
         toast({
           title: "Profile Picture Updated",
           description: "Your profile picture has been successfully updated.",

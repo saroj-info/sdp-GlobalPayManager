@@ -10,12 +10,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
+import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { insertPayslipSchema } from "@shared/schema";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { ObjectUploader } from "@/components/shared/ObjectUploader";
 import { WorkerCombobox } from "@/components/shared/pickers/WorkerCombobox";
 import { BusinessCombobox } from "@/components/shared/pickers/BusinessCombobox";
@@ -28,6 +27,8 @@ import type { UploadResult } from "@uppy/core";
 import type { Payslip, Worker, Business, User, Country } from "@shared/schema";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { useAuth } from "@/hooks/useAuth";
+import { extractApiErrorMessage, isLoadFailure } from "@/lib/apiError";
+import { LoadError } from "@/components/shared/LoadError";
 
 type PayslipWithDetails = Payslip & {
   worker: Worker & { country: Country };
@@ -105,7 +106,7 @@ export default function PayslipsPage() {
   });
 
   // Fetch payslips for SDP internal users
-  const { data: payslips = [], isLoading: isLoadingPayslips } = useQuery<PayslipWithDetails[]>({
+  const { data: payslips = [], isLoading: isLoadingPayslips, error: payslipsError, refetch: refetchPayslips } = useQuery<PayslipWithDetails[]>({
     queryKey: ["/api/payslips"],
   });
 
@@ -687,7 +688,13 @@ export default function PayslipsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {payslips.length === 0 ? (
+              {isLoadFailure(payslipsError) ? (
+                <TableRow>
+                  <TableCell colSpan={canUpload ? 10 : 9}>
+                    <LoadError error={payslipsError} fallback="Could not load payslips." onRetry={() => refetchPayslips()} />
+                  </TableCell>
+                </TableRow>
+              ) : payslips.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={canUpload ? 10 : 9} className="text-center text-muted-foreground py-8">
                     {isWorker || (isBusiness && !canUpload)

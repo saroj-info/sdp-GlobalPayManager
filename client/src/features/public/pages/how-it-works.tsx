@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Navigation } from "@/components/layout/navigation";
-import { ArrowRight, CheckCircle, Users, Building2, Shield, Globe, Clock, FileText, CreditCard, UserCheck, Search, MousePointer, Zap } from "lucide-react";
+import { ArrowRight, Users, Building2, Shield, Globe, Clock, FileText, CreditCard, UserCheck, Search, Zap } from "lucide-react";
 import { ContractIcon, PayrollIcon, ComplianceIcon, TeamManagementIcon, TimeTrackingIcon, GlobalCoverageIcon } from "@/components/ui/custom-icons";
 import { Link } from "wouter";
 import solutionSelectionImage from "@assets/generated_images/Solution_selection_process_illustration_13a32c74.png";

@@ -11,6 +11,7 @@
  * guardrail, not a hard quota.
  */
 
+import { logError } from "../../lib/logger";
 import { db } from "../../db";
 import { aiPromptLog, aiSettings } from "@shared/schema";
 import { and, eq, gte, sql } from "drizzle-orm";
@@ -62,7 +63,7 @@ export async function checkAiTokenBudget(scope: {
     return { allowed: used < limit, used, limit };
   } catch (err) {
     // Fail OPEN: a broken budget check must not take every AI feature down.
-    console.error("[ai/usage] budget check failed:", (err as Error)?.message ?? String(err));
+    logError("[ai/usage] budget check failed", err);
     return { allowed: true, used: 0, limit: null };
   }
 }

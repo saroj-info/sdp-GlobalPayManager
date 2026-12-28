@@ -14,6 +14,7 @@ import {
   type Invoice,
   type Worker,
 } from "@shared/schema";
+import { notFound } from "../lib/errors";
 import { db } from "../db";
 
 // Invoice operations
@@ -109,7 +110,7 @@ export async function createInvoiceFromTimesheet(timesheetId: string, invoiceDat
     .where(eq(timesheets.id, timesheetId));
 
   if (!timesheet) {
-    throw new Error('Timesheet not found');
+    throw notFound("Timesheet not found");
   }
 
   const worker = timesheet.workers!;

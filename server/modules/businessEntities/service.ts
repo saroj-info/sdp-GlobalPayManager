@@ -37,8 +37,8 @@ import {
 import { describeMissingBusinessDetails, getMissingBusinessDetails } from "@shared/businessProfile";
 import { storage } from "../../storage";
 import { emailService } from "../../emailService";
-import { ObjectStorageService } from "../../objectStorage";
-import { claimUploadedObject, isUploadOwnedBy, uploadInfo, type UploadInfo } from "../../uploadClaims";
+import { ObjectStorageService } from "../../lib/objectStorage/objectStorage";
+import { claimUploadedObject, isUploadOwnedBy, uploadInfo, type UploadInfo } from "../../lib/objectStorage/uploadClaims";
 import { canEditEntitiesAsSdp, resolveEntityBusiness } from "./authorize";
 import { businessEntitiesRepository as repo, type EntityRow } from "./repository";
 import type { AuthUser, EmployerCheckBlock, Result } from "./types";
@@ -198,7 +198,7 @@ async function notifyBusiness(entity: BusinessEntity, decision: "approved" | "re
 //
 // Upload: the client gets a signed PUT URL (POST /api/objects/upload), puts the
 // file, then calls storeDocument, which makes the caller the owner of the file
-// (server/uploadClaims.ts). On submit, every file not already on the request
+// (server/lib/objectStorage/uploadClaims.ts). On submit, every file not already on the request
 // must be owned by the caller, so a path someone else uploaded can never be
 // attached (and then downloaded through documentUrl). Files are served only
 // through documentUrl.

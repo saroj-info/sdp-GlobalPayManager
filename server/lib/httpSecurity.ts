@@ -1,5 +1,5 @@
-/** CORS, security headers and the last error handler. Mounted first / last in server/index.ts. */
-import type { ErrorRequestHandler, RequestHandler } from "express";
+/** CORS and security headers. Mounted first in server/index.ts. */
+import type { RequestHandler } from "express";
 import helmet from "helmet";
 
 /** Sites that may call the API from a browser. The app itself is same-origin and needs no entry. */
@@ -75,11 +75,3 @@ export function securityHeaders(production: boolean = process.env.NODE_ENV === "
     crossOriginResourcePolicy: { policy: "cross-origin" }, // logos are shown in emails
   });
 }
-
-/** Details go to the log. The client sees a message only for its own bad requests (4xx). */
-export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
-  const status = Number(err?.status ?? err?.statusCode) || 500;
-  if (status >= 500) console.error(`Unhandled error on ${req.method} ${req.path}:`, err?.stack ?? String(err));
-  if (res.headersSent) return next(err);
-  res.status(status).json({ message: status < 500 && err?.expose !== false ? err.message : "Internal Server Error" });
-};

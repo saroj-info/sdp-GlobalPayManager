@@ -5,6 +5,7 @@ import { Sidebar } from "./sidebar";
 import { Header } from "./header";
 import { BusinessProfileReminder } from "./BusinessProfileReminder";
 import { AuthenticatedLayoutProvider, useAuthenticatedLayout } from "@/contexts/AuthenticatedLayoutContext";
+import { ErrorBoundary } from "@/components/shared/ErrorBoundary";
 import { useAuth } from "@/hooks/useAuth";
 import { AiSearchModal } from "@/features/ai/components/ai-search-modal";
 
@@ -17,7 +18,7 @@ interface Country {
 function AuthenticatedLayoutContent({ children }: { children: ReactNode }) {
   const { headerMetadata, setCountries, commandBarOpen, setCommandBarOpen } = useAuthenticatedLayout();
   const { user, authReady, isAuthenticated } = useAuth();
-  const [, setLocation] = useLocation();
+  const [location, setLocation] = useLocation();
   const searchEnabled = (user as any)?.featureFlags?.aiSearchEnabled === true;
 
   // Nobody signed in → go to /login and come back here afterwards. Links in emails
@@ -111,7 +112,8 @@ function AuthenticatedLayoutContent({ children }: { children: ReactNode }) {
           description={headerMetadata.description || ""}
           accessibleCountries={countries}
         />
-        {children}
+        {/* A crash replaces the page only; opening another page starts fresh. */}
+        <ErrorBoundary key={location}>{children}</ErrorBoundary>
       </main>
       {searchEnabled && (
         <AiSearchModal open={commandBarOpen} onOpenChange={setCommandBarOpen} />

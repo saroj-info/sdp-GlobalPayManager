@@ -4,7 +4,7 @@
  * Calculates timesheet periods and payment dates based on contract configuration
  */
 
-import { addDays, addMonths, startOfWeek, endOfWeek, format, differenceInDays, isBefore, isAfter, startOfMonth, endOfMonth, getDay } from 'date-fns';
+import { addDays, format, differenceInDays, isAfter, endOfMonth, getDay } from 'date-fns';
 import { payPeriodFor, weekStartFromMethod, type PayPeriod, type PayPeriodContract } from './payPeriods';
 
 export interface TimesheetPeriodConfig {
@@ -40,18 +40,10 @@ function getDayIndex(dayName: string): number {
 }
 
 /**
- * Get day name from date
- */
-function getDayName(date: Date): string {
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  return days[getDay(date)];
-}
-
-/**
  * Calculate the timesheet period for a given reference date
  */
 export function calculatePeriod(config: TimesheetPeriodConfig, referenceDate: Date = new Date()): TimesheetPeriod {
-  const { frequency, firstTimesheetStartDate, calculationMethod } = config;
+  const { frequency } = config;
   
   switch (frequency) {
     case 'weekly':
@@ -172,7 +164,7 @@ function calculateWeeklyPeriod(config: TimesheetPeriodConfig, referenceDate: Dat
  * Calculate fortnightly period
  */
 function calculateFortnightlyPeriod(config: TimesheetPeriodConfig, referenceDate: Date): TimesheetPeriod {
-  const { firstTimesheetStartDate, calculationMethod } = config;
+  const { firstTimesheetStartDate } = config;
   
   // Calculate the number of weeks since the first period start
   const daysSinceFirst = differenceInDays(referenceDate, firstTimesheetStartDate);
@@ -309,39 +301,6 @@ function getApplicableDays(startDate: Date, endDate: Date): Date[] {
   }
   
   return days;
-}
-
-/**
- * Get upcoming payment schedule (next 6 payment dates)
- */
-export function getUpcomingPaymentSchedule(config: TimesheetPeriodConfig, count: number = 6): Date[] {
-  const schedule: Date[] = [];
-  let currentDate = new Date();
-  
-  for (let i = 0; i < count; i++) {
-    const period = calculatePeriod(config, currentDate);
-    if (period.paymentDate) {
-      schedule.push(period.paymentDate);
-    }
-    
-    // Move to next period based on frequency
-    switch (config.frequency) {
-      case 'weekly':
-        currentDate = addDays(currentDate, 7);
-        break;
-      case 'fortnightly':
-        currentDate = addDays(currentDate, 14);
-        break;
-      case 'semi_monthly':
-        currentDate = addDays(currentDate, 15); // Approximate
-        break;
-      case 'monthly':
-        currentDate = addMonths(currentDate, 1);
-        break;
-    }
-  }
-  
-  return schedule;
 }
 
 /**
@@ -578,12 +537,4 @@ export function countTimesheetPeriods(contract: PayPeriodContract, payPeriod: Pa
  */
 export function formatPeriod(period: TimesheetPeriod): string {
   return `${format(period.startDate, 'MMM d')} - ${format(period.endDate, 'MMM d, yyyy')}`;
-}
-
-/**
- * Format payment date for display
- */
-export function formatPaymentDate(date: Date | null): string {
-  if (!date) return 'Not configured';
-  return format(date, 'MMM d, yyyy (EEEE)');
 }

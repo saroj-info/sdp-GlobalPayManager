@@ -2,7 +2,7 @@
 import { insertPayItemSchema } from "@shared/schema";
 import { isSdpAdmin, sdpCanAccessAny } from "../../lib/agentScope";
 import { pick } from "../../lib/fields";
-import { fail, ok, type Result } from "../../lib/result";
+import { fail, failValidation, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
 
 // ─── Pay Items ────────────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ export async function createPayItem({ actor, body }: { actor: any; body: any }):
 
   const parsed = insertPayItemSchema.safeParse({ ...body, createdBy: userId });
   if (!parsed.success) {
-    return fail(400, { message: 'Invalid pay item data', errors: parsed.error.errors });
+    return failValidation(parsed.error);
   }
   const data = parsed.data;
 
@@ -84,7 +84,7 @@ export async function updatePayItem({ params, actor, body }: { params: Record<st
   // Only an SDP admin moves a row between businesses or to global.
   const parsedItem = insertPayItemSchema.partial().safeParse(body ?? {});
   if (!parsedItem.success) {
-    return fail(400, { message: 'Invalid pay item data', errors: parsedItem.error.errors });
+    return failValidation(parsedItem.error);
   }
   const update: any = pick(parsedItem.data, [
     'name', 'type', 'countryId', 'defaultAmount', 'defaultFrequency', 'defaultPaymentTrigger', 'isActive',

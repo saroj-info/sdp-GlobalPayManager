@@ -1,5 +1,6 @@
 /** Sends one email through Resend: sender address, headers and the last-send record. */
 import { Resend } from "resend";
+import { logError } from "../lib/logger";
 import { storage } from "../storage";
 import { type EmailOptions, type EmailTemplate } from "./types";
 
@@ -42,8 +43,7 @@ export async function renderEmailFromDatabase(
       };
     }
   } catch (error) {
-    console.warn(`⚠️ Failed to render template from database for key "${templateKey}":`, error);
-    console.log(`   Falling back to hardcoded template...`);
+    logError(`Failed to render template from database for key "${templateKey}", using the built-in template`, error);
   }
   return null;
 }
@@ -138,7 +138,7 @@ export async function sendEmail(options: EmailOptions): Promise<boolean> {
     });
 
     if (error) {
-      console.error('Failed to send email:', error);
+      logError('Failed to send email', error);
       return false;
     }
 
@@ -157,7 +157,7 @@ export async function sendEmail(options: EmailOptions): Promise<boolean> {
     
     return true;
   } catch (error) {
-    console.error('Failed to send email:', error);
+    logError('Failed to send email', error);
     
     // Track failed email audit for diagnostics
     const fromAddress = options.from || defaultFrom;
@@ -189,13 +189,13 @@ export async function testConnection(): Promise<boolean> {
     // Test with a simple API call to verify the key
     const { error } = await resend!.domains.list();
     if (error) {
-      console.error('Resend connection test failed:', error);
+      logError('Resend connection test failed', error);
       return false;
     }
     console.log('Resend connection verified');
     return true;
   } catch (error) {
-    console.error('Resend connection test failed:', error);
+    logError('Resend connection test failed', error);
     return false;
   }
 }

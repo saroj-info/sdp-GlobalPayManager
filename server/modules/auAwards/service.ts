@@ -1,3 +1,4 @@
+import { AppError, badRequest, conflict, forbidden, notFound } from "../../lib/errors";
 import {
   classifyPenaltyEmploymentBasis,
   fetchAwardAllowances,
@@ -11,6 +12,7 @@ import {
 import { buildAuPublicHolidaySeed } from "./auHolidaySeed";
 import { auAwardsRepository } from "./repository";
 import { sdpCanAccessAny } from "../../lib/agentScope";
+import { storage } from "../../storage";
 import {
   createEbaAllowanceSchema,
   createEbaClassificationSchema,
@@ -94,21 +96,29 @@ function toDecimalString(v: number | string | null | undefined): string | null {
 }
 
 /** An award / EBA that contracts point at cannot be deleted (HTTP 409). */
-export class AwardInUseError extends Error {
-  readonly code = "AWARD_IN_USE";
+export class AwardInUseError extends AppError {
   constructor(awardCode: string, contractCount?: number) {
     const who =
       contractCount === undefined
         ? "at least one contract"
         : `${contractCount} contract${contractCount === 1 ? "" : "s"}`;
-    super(`"${awardCode}" is used by ${who}, so it cannot be deleted.`);
-    this.name = "AwardInUseError";
+    super(409, `"${awardCode}" is used by ${who}, so it cannot be deleted.`, "AWARD_IN_USE");
   }
 }
 
 /** Postgres foreign-key violation; drizzle may wrap the driver error in `cause`. */
 function isForeignKeyViolation(err: any): boolean {
   return err?.code === "23503" || err?.cause?.code === "23503";
+}
+
+/** The contract assessment also serves the employing business, on its own contracts. */
+async function requireAssessmentAccess(user: AuAwardsUser, contractBusinessId: string) {
+  if (user.userType === "sdp_internal") {
+    if (!sdpCanAccessAny(user, contractBusinessId)) throw forbidden();
+    return;
+  }
+  const business = user.userType === "business_user" ? await storage.getPrimaryBusinessForUser(user.id) : undefined;
+  if (!business || business.id !== contractBusinessId) throw forbidden();
 }
 
 export const auAwardsService = {
@@ -194,7 +204,7 @@ export const auAwardsService = {
   ) {
     const awardCode = String(awardCodeInput || "").trim().toUpperCase();
     if (!/^MA\d{6}$/i.test(awardCode)) {
-      throw new Error(`Invalid Modern Award code "${awardCodeInput}". Expected format like MA000002.`);
+      throw badRequest(`Invalid Modern Award code "${awardCodeInput}". Expected format like MA000002.`);
     }
     const fy = parseFinancialYear(options?.financialYear || DEFAULT_FY);
     const includeNonAdult = Boolean(options?.includeNonAdult);
@@ -205,7 +215,7 @@ export const auAwardsService = {
       await this.syncCatalog(user);
       award = await auAwardsRepository.getAwardByCode(awardCode);
       if (!award) {
-        throw new Error(`Award ${awardCode} was not found in the Fair Work Commission catalog.`);
+        throw notFound(`Award ${awardCode} was not found in the Fair Work Commission catalog.`);
       }
     }
 
@@ -393,7 +403,7 @@ export const auAwardsService = {
   async verifyAwardRates(user: AuAwardsUser, awardCodeInput: string, verified: boolean) {
     const code = String(awardCodeInput || "").trim().toUpperCase();
     const updated = await auAwardsRepository.setAwardVerified(code, Boolean(verified), user.id);
-    if (!updated) throw new Error(`Award ${code} not found.`);
+    if (!updated) throw notFound(`Award ${code} not found.`);
     return updated;
   },
 
@@ -403,13 +413,13 @@ export const auAwardsService = {
     const parsed = createEbaSchema.parse(body);
     const code = parsed.code.toUpperCase();
     if (/^MA\d{6}$/i.test(code)) {
-      throw new Error(
+      throw badRequest(
         `Code "${code}" is reserved for Fair Work Modern Awards. Use a prefix such as EBA-...`,
       );
     }
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (existing) {
-      throw new Error(`An award or EBA with code "${code}" already exists.`);
+      throw conflict(`An award or EBA with code "${code}" already exists.`);
     }
     const fy = parseFinancialYear(parsed.financialYear || DEFAULT_FY);
     return auAwardsRepository.createEba({
@@ -429,16 +439,16 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const parsed = createEbaSchema.partial().omit({ code: true, financialYear: true }).parse(body);
     const updated = await auAwardsRepository.updateEba(code, parsed);
-    if (!updated) throw new Error(`Enterprise Agreement "${code}" not found.`);
+    if (!updated) throw notFound(`Enterprise Agreement "${code}" not found.`);
     return updated;
   },
 
   async deleteEba(codeInput: string) {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
-    if (!existing) throw new Error(`Enterprise Agreement "${code}" not found.`);
+    if (!existing) throw notFound(`Enterprise Agreement "${code}" not found.`);
     if (existing.instrumentType !== "eba") {
-      throw new Error("Fair Work Modern Awards cannot be deleted.");
+      throw badRequest("Fair Work Modern Awards cannot be deleted.");
     }
     const inUse = await auAwardsRepository.countContractsUsingAward(code);
     if (inUse > 0) throw new AwardInUseError(code, inUse);
@@ -456,7 +466,7 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (!existing || existing.instrumentType !== "eba") {
-      throw new Error(`Enterprise Agreement "${code}" not found.`);
+      throw notFound(`Enterprise Agreement "${code}" not found.`);
     }
     const parsed = createEbaClassificationSchema.parse(body);
     const fy = parseFinancialYear(parsed.financialYear || existing.latestSyncedFy || DEFAULT_FY);
@@ -482,10 +492,10 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (!existing || existing.instrumentType !== "eba") {
-      throw new Error(`Enterprise Agreement "${code}" not found.`);
+      throw notFound(`Enterprise Agreement "${code}" not found.`);
     }
     const ok = await auAwardsRepository.deleteEbaClassification(code, id);
-    if (!ok) throw new Error("Classification not found.");
+    if (!ok) throw notFound("Classification not found.");
     return { deleted: true };
   },
 
@@ -493,7 +503,7 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (!existing || existing.instrumentType !== "eba") {
-      throw new Error(`Enterprise Agreement "${code}" not found.`);
+      throw notFound(`Enterprise Agreement "${code}" not found.`);
     }
     const parsed = createEbaPenaltySchema.parse(body);
     const fy = parseFinancialYear(parsed.financialYear || existing.latestSyncedFy || DEFAULT_FY);
@@ -516,10 +526,10 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (!existing || existing.instrumentType !== "eba") {
-      throw new Error(`Enterprise Agreement "${code}" not found.`);
+      throw notFound(`Enterprise Agreement "${code}" not found.`);
     }
     const ok = await auAwardsRepository.deleteEbaPenalty(code, id);
-    if (!ok) throw new Error("Penalty rate not found.");
+    if (!ok) throw notFound("Penalty rate not found.");
     return { deleted: true };
   },
 
@@ -527,7 +537,7 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (!existing || existing.instrumentType !== "eba") {
-      throw new Error(`Enterprise Agreement "${code}" not found.`);
+      throw notFound(`Enterprise Agreement "${code}" not found.`);
     }
     const parsed = createEbaAllowanceSchema.parse(body);
     const fy = parseFinancialYear(parsed.financialYear || existing.latestSyncedFy || DEFAULT_FY);
@@ -549,10 +559,10 @@ export const auAwardsService = {
     const code = String(codeInput || "").trim().toUpperCase();
     const existing = await auAwardsRepository.getAwardByCode(code);
     if (!existing || existing.instrumentType !== "eba") {
-      throw new Error(`Enterprise Agreement "${code}" not found.`);
+      throw notFound(`Enterprise Agreement "${code}" not found.`);
     }
     const ok = await auAwardsRepository.deleteEbaAllowance(code, id);
-    if (!ok) throw new Error("Allowance not found.");
+    if (!ok) throw notFound("Allowance not found.");
     return { deleted: true };
   },
 
@@ -610,13 +620,13 @@ export const auAwardsService = {
       patch.verifiedAt = parsed.isVerified ? new Date() : null;
     }
     const updated = await auAwardsRepository.updatePublicHoliday(id, patch);
-    if (!updated) throw new Error("Public holiday not found.");
+    if (!updated) throw notFound("Public holiday not found.");
     return updated;
   },
 
   async deletePublicHoliday(id: string) {
     const ok = await auAwardsRepository.deletePublicHoliday(id);
-    if (!ok) throw new Error("Public holiday not found.");
+    if (!ok) throw notFound("Public holiday not found.");
     return { deleted: true };
   },
 
@@ -638,19 +648,13 @@ export const auAwardsService = {
   // ── Pre-Engagement Negotiated Rate Assessments (Phase 2) ───────────────────
 
   async getContractNegotiatedRateAssessment(
-    user: AuAwardsUser & { businessId?: string | null },
+    user: AuAwardsUser,
     contractId: string,
   ) {
     const ctx = await auAwardsRepository.getContractContext(contractId);
-    if (!ctx) throw new Error("Contract not found.");
+    if (!ctx) throw notFound("Contract not found.");
 
-    if (user.userType !== "sdp_internal") {
-      if (!user.businessId || ctx.contract.businessId !== user.businessId) {
-        throw new Error("Access denied.");
-      }
-    } else if (!sdpCanAccessAny(user, ctx.contract.businessId)) {
-      throw new Error("Access denied.");
-    }
+    await requireAssessmentAccess(user, ctx.contract.businessId);
 
     const [assessment, award, holidays] = await Promise.all([
       auAwardsRepository.getLatestAssessment(contractId),
@@ -698,19 +702,13 @@ export const auAwardsService = {
   },
 
   async saveContractNegotiatedRateAssessment(
-    user: AuAwardsUser & { businessId?: string | null },
+    user: AuAwardsUser,
     contractId: string,
     body: unknown,
   ) {
     const ctx = await auAwardsRepository.getContractContext(contractId);
-    if (!ctx) throw new Error("Contract not found.");
-    if (user.userType !== "sdp_internal") {
-      if (!user.businessId || ctx.contract.businessId !== user.businessId) {
-        throw new Error("Access denied.");
-      }
-    } else if (!sdpCanAccessAny(user, ctx.contract.businessId)) {
-      throw new Error("Access denied.");
-    }
+    if (!ctx) throw notFound("Contract not found.");
+    await requireAssessmentAccess(user, ctx.contract.businessId);
 
     const parsed = saveAssessmentSchema.parse(body);
     const workState = (parsed.workState || ctx.contract.auWorkState || "").toUpperCase();
@@ -845,13 +843,13 @@ export const auAwardsService = {
       parsed.reviewStatus === "approved" &&
       (!parsed.verifiedRates || !parsed.verifiedRules || !parsed.approvedContract)
     ) {
-      throw new Error(
+      throw badRequest(
         "To mark Approved by authorised reviewer, confirm that rates, award rules, and contractual set-off entitlements have all been reviewed.",
       );
     }
     const ctx = await auAwardsRepository.getContractContext(contractId);
-    if (!ctx) throw new Error("Contract not found.");
-    if (!sdpCanAccessAny(user, ctx.contract.businessId)) throw new Error("Access denied.");
+    if (!ctx) throw notFound("Contract not found.");
+    if (!sdpCanAccessAny(user, ctx.contract.businessId)) throw forbidden();
     const updated = await auAwardsRepository.updateAssessmentReview(contractId, {
       reviewStatus: parsed.reviewStatus,
       verifiedRates: parsed.verifiedRates,
@@ -861,7 +859,7 @@ export const auAwardsService = {
       reviewedByUserId: user.id,
     });
     if (!updated) {
-      throw new Error("Save a negotiated-rate calculation before recording reviewer sign-off.");
+      throw badRequest("Save a negotiated-rate calculation before recording reviewer sign-off.");
     }
     return { assessment: updated };
   },

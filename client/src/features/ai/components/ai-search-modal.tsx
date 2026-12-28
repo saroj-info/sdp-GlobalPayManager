@@ -31,10 +31,11 @@ import {
   Check,
   X,
 } from "lucide-react";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 type SearchMode = "find" | "ask" | "both";
 

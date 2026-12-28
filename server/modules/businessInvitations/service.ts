@@ -1,5 +1,6 @@
 /** A contractor invites a business, and the business approves the worker. */
 import { createBusinessInvitationInputSchema } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import {
   emailService,
   getBusinessInvitationTemplate,
@@ -81,9 +82,9 @@ export async function createBusinessInvitation({ actor, body }: { actor: any; bo
         token
       )
     });
-    console.log('Business invitation email sent to:', data.businessEmail);
+    console.log('Business invitation email sent');
   } catch (emailError: any) {
-    console.error('Failed to send business invitation email:', emailError);
+    logError('Failed to send business invitation email', emailError);
     // Continue anyway - they can share the link manually
   }
   
@@ -207,9 +208,9 @@ export async function registerInvitedBusiness({ params, body }: { params: Record
         firstName,
         'enterprise'
       );
-      console.log('Registration confirmation email sent to business:', businessEmail);
+      console.log('Registration confirmation email sent to the business');
     } catch (emailError: any) {
-      console.error('Failed to send registration confirmation email:', emailError);
+      logError('Failed to send registration confirmation email', emailError);
     }
   }
   
@@ -224,7 +225,7 @@ export async function registerInvitedBusiness({ params, body }: { params: Record
   const approvalToken = generateInviteToken();
   const approvalExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
   
-  const workerApproval = await storage.createWorkerApproval({
+  await storage.createWorkerApproval({
     workerId: invitation.contractorId,
     businessId: business.id,
     businessInvitationId: invitation.id,
@@ -245,10 +246,10 @@ export async function registerInvitedBusiness({ params, body }: { params: Record
           approvalToken
         )
       });
-      console.log('Worker approval request email sent to contractor:', contractor.email);
+      console.log(`Worker approval request email sent to contractor ${contractor.id}`);
     }
   } catch (emailError: any) {
-    console.error('Failed to send worker approval request email:', emailError);
+    logError('Failed to send worker approval request email', emailError);
   }
   
   return ok({

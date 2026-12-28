@@ -23,12 +23,12 @@ export function useInvoicesPage() {
   const { user } = useAuth();
 
   // Contractor invoices (existing functionality)
-  const { data: invoices = [], isLoading } = useQuery<Invoice[]>({
+  const { data: invoices = [], isLoading, error: invoicesError, refetch: refetchInvoices } = useQuery<Invoice[]>({
     queryKey: ["/api/invoices"],
   });
 
   // SDP invoices for business users
-  const { data: sdpInvoices = [], isLoading: isSdpLoading } = useQuery<SdpInvoice[]>({
+  const { data: sdpInvoices = [], isLoading: isSdpLoading, error: sdpInvoicesError, refetch: refetchSdpInvoices } = useQuery<SdpInvoice[]>({
     queryKey: ["/api/business/sdp-invoices"],
     enabled: user?.userType === 'business_user',
   });
@@ -41,25 +41,20 @@ export function useInvoicesPage() {
   const isHostClientBusiness = !!myBusiness?.parentBusinessId;
 
   // Client invoices raised BY this business TO their host clients — not relevant for host-client users
-  const { data: clientInvoices = [], isLoading: isClientInvoicesLoading } = useQuery<any[]>({
+  const { data: clientInvoices = [], isLoading: isClientInvoicesLoading, error: clientInvoicesError, refetch: refetchClientInvoices } = useQuery<any[]>({
     queryKey: ["/api/client-invoices"],
     enabled: user?.userType === 'business_user' && !isHostClientBusiness,
   });
 
   // Margin payments owed to / paid to this business by SDP — sourced from the
   // customer_billing invoices SDP raised on their behalf.
-  const { data: marginPayments = [], isLoading: isMarginPaymentsLoading } = useQuery<any[]>({
+  const { data: marginPayments = [], isLoading: isMarginPaymentsLoading, error: marginPaymentsError, refetch: refetchMarginPayments } = useQuery<any[]>({
     queryKey: ["/api/margin-payments", myBusiness?.id],
     queryFn: async () => {
       const res = await apiRequest("GET", `/api/margin-payments?businessId=${myBusiness?.id}`);
       return res.json();
     },
     enabled: user?.userType === 'business_user' && !isHostClientBusiness && !!myBusiness?.id,
-  });
-
-  const { data: timesheets = [] } = useQuery({
-    queryKey: ["/api/timesheets"],
-    enabled: user?.userType === 'worker',
   });
 
   // Sort contractor invoices based on selected sort option
@@ -122,15 +117,6 @@ export function useInvoicesPage() {
     },
   });
 
-  const createFromTimesheetMutation = useMutation({
-    mutationFn: async ({ timesheetId, data }: { timesheetId: string; data: any }) => {
-      await apiRequest("POST", `/api/invoices/from-timesheet/${timesheetId}`, data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
-    },
-  });
-
   const formatCurrency = (amount: string, currency: string) => {
     return new Intl.NumberFormat("en-US", {
       style: "currency",
@@ -148,16 +134,6 @@ export function useInvoicesPage() {
 
   const handleStatusUpdate = (invoiceId: string, newStatus: string) => {
     updateStatusMutation.mutate({ id: invoiceId, status: newStatus });
-  };
-
-  const handleCreateFromTimesheet = (timesheetId: string) => {
-    createFromTimesheetMutation.mutate({ 
-      timesheetId, 
-      data: { 
-        status: 'draft',
-        currency: 'USD'
-      } 
-    });
   };
 
   const canUpdateStatus = user?.userType === 'business_user' || user?.userType === 'sdp_internal';
@@ -203,6 +179,14 @@ export function useInvoicesPage() {
     isClientInvoicesLoading,
     marginPayments,
     isMarginPaymentsLoading,
+    invoicesError,
+    refetchInvoices,
+    sdpInvoicesError,
+    refetchSdpInvoices,
+    clientInvoicesError,
+    refetchClientInvoices,
+    marginPaymentsError,
+    refetchMarginPayments,
     sortedContractorInvoices,
     sortedSdpInvoices,
     INVOICES_PAGE_SIZE,

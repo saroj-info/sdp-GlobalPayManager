@@ -5,9 +5,12 @@ import { Loader } from "@/components/ui/loader";
 import { TabsContent } from "@/components/ui/tabs";
 import { formatPeriod } from "@/features/invoices/lib/invoicesPage";
 import type { InvoicesPageState } from "@/features/invoices/hooks/useInvoicesPage";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 export function MarginPaymentsTab({ page }: { page: InvoicesPageState }) {
-  const { isMarginPaymentsLoading, marginPayments, setSelectedMarginPayment } = page;
+  const { isMarginPaymentsLoading, marginPayments, setSelectedMarginPayment, marginPaymentsError, refetchMarginPayments,
+  } = page;
 
   return (
     <TabsContent value="margin" className="mt-6">
@@ -19,6 +22,8 @@ export function MarginPaymentsTab({ page }: { page: InvoicesPageState }) {
 
       {isMarginPaymentsLoading ? (
         <Loader />
+      ) : isLoadFailure(marginPaymentsError) ? (
+        <LoadError error={marginPaymentsError} fallback="Could not load margin payments." onRetry={() => refetchMarginPayments()} />
       ) : marginPayments.length === 0 ? (
         <Card>
           <CardContent className="text-center py-12 text-secondary-600">

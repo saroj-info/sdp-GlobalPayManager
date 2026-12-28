@@ -7,6 +7,7 @@ import { Navigation } from "@/components/layout/navigation";
 import { useToast } from "@/hooks/use-toast";
 import { useLocation, useParams } from "wouter";
 import { Eye, EyeOff, CheckCircle2 } from "lucide-react";
+import { extractApiErrorMessage, readApiError } from "@/lib/apiError";
 
 export default function ResetPassword() {
   const [password, setPassword] = useState("");
@@ -66,10 +67,10 @@ export default function ResetPassword() {
           setLocation('/login');
         }, 3000);
       } else {
-        const error = await response.json();
+        const error = await readApiError(response);
         toast({
           title: "Reset Failed",
-          description: error.message || "Invalid or expired reset token. Please request a new password reset.",
+          description: extractApiErrorMessage(error, "Invalid or expired reset token. Please request a new password reset."),
           variant: "destructive",
         });
       }

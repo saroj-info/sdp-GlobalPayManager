@@ -11,7 +11,6 @@ import { EmailPreviewDialog } from "@/features/settings/components/admin/EmailPr
 
 export default function AdminPage() {
   const page = useAdminPage();
-  const { templates } = page;
 
 
   const getEmploymentTypeBadge = (type: string) => {

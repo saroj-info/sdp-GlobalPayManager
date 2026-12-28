@@ -9,6 +9,7 @@
 
 import OpenAI from "openai";
 import type { ChatCompletion, ChatCompletionMessageParam, ChatCompletionTool } from "openai/resources/chat/completions";
+import { AppError } from "../../lib/errors";
 
 const DEFAULT_EXTRACT_MODEL = "gpt-5.6-terra";
 const DEFAULT_PREVIEW_MODEL = "gpt-5.6-terra";
@@ -25,10 +26,9 @@ function getClient(): OpenAI {
   return client;
 }
 
-export class AiUpstreamError extends Error {
-  constructor(public code: string, message: string, public cause?: unknown) {
-    super(message);
-    this.name = "AiUpstreamError";
+export class AiUpstreamError extends AppError {
+  constructor(code: string, message: string, readonly cause?: unknown) {
+    super(502, message, code);
   }
 }
 

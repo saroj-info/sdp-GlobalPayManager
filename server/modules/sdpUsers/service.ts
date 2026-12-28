@@ -2,13 +2,14 @@
 import bcrypt from "bcrypt";
 import * as OTPAuth from "otpauth";
 import { insertSdpUserInviteSchema } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../emailService";
 import { generateInviteToken, SDP_INVITE_TTL_MS } from "../../lib/inviteTokens";
 import { toPublicUser } from "../../lib/publicUser";
 import { fail, ok, type Result } from "../../lib/result";
 import { canManageSdpRole, checkSdpUserUpdate, updateSdpUserSchema } from "../../lib/sdpUsers";
 import { storage } from "../../storage";
-import * as twoFactorAuth from "../../twoFactorAuth";
+import * as twoFactorAuth from "../auth/twoFactor/twoFactorAuth";
 
 // Invite new SDP user
 export async function inviteSdpUser({ actor, body }: { actor: any; body: any }): Promise<Result> {
@@ -55,7 +56,7 @@ export async function inviteSdpUser({ actor, body }: { actor: any; body: any }):
       data.sdpRole
     );
   } catch (emailError: any) {
-    console.error('Failed to send invitation email:', emailError);
+    logError('Failed to send invitation email', emailError);
     // Continue anyway - they can copy the link
   }
   
@@ -187,9 +188,9 @@ export async function acceptSdpUserInvite({ body }: { body: any }): Promise<Resu
   if (user.email) {
     try {
       await emailService.sendSdpAccountReadyEmail(user.email, invite.firstName);
-      console.log('SDP account-ready email sent to:', user.email);
+      console.log(`SDP account-ready email sent to user ${user.id}`);
     } catch (emailError: any) {
-      console.error('Failed to send SDP account-ready email:', emailError);
+      logError('Failed to send SDP account-ready email', emailError);
     }
   }
   
@@ -261,7 +262,7 @@ export async function resendInvite({ params, actor }: { params: Record<string, s
   try {
     sent = await emailService.sendSdpUserInvite(invite.email, token, actor.name, invite.sdpRole);
   } catch (emailError: any) {
-    console.error('Failed to resend invitation email:', emailError?.message || emailError);
+    logError('Failed to resend invitation email', emailError);
   }
   if (!sent) {
     await storage.updateSdpUserInvite(invite.id, previous);

@@ -24,20 +24,6 @@ const PAY_ITEM_TYPE_LABELS: Record<string, string> = {
   retirement_benefits: "Retirement Benefits",
 };
 
-const FREQUENCY_LABELS: Record<string, string> = {
-  annual: "Annual",
-  monthly: "Monthly",
-  hourly: "Hourly",
-  daily: "Daily",
-  per_occurrence: "Per Occurrence",
-};
-
-const TRIGGER_LABELS: Record<string, string> = {
-  scheduled: "Scheduled",
-  timesheet_period: "Per Timesheet",
-  event_triggered: "Event",
-};
-
 export default function PayItemsPage() {
   usePageHeader("Pay Items", "Reusable compensation building blocks for contracts");
   const { user } = useAuth();

@@ -1,5 +1,5 @@
 /** Payslip rows as sent to the client. */
-import { ObjectStorageService } from "../../objectStorage";
+import { ObjectStorageService } from "../../lib/objectStorage/objectStorage";
 import { businessEntitiesService } from "../businessEntities";
 
 // Payslip routes for SDP internal users

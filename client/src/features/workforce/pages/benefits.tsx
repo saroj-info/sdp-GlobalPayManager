@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { Gift, DollarSign, Heart, Shield, Plane, Car, Clock, MapPin, Phone, Mail, PiggyBank, Calendar, BookOpen } from "lucide-react";

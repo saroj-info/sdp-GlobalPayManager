@@ -4,11 +4,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { confirmationBadgeClass } from "@/features/contracts/lib/contractsPage";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import {
   type HostClientConfirmationStatus,
   HOST_CLIENT_CONFIRMATION_LABELS,
 } from "@shared/contractLifecycle";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 /** Host client confirmation panel in the contract summary (Customer Work only). */
 export function HostClientConfirmationPanel({ contract, canUpdate, showNote, onUpdate }: {

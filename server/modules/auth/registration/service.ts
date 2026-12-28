@@ -2,8 +2,10 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { z } from "zod";
+import { logError } from "../../../lib/logger";
 import { emailService } from "../../../emailService";
 import { fail, ok, type Result } from "../../../lib/result";
+import { hashToken } from "../../../lib/tokens";
 import { storage } from "../../../storage";
 import { workerInvitations } from "../../workforce";
 
@@ -117,7 +119,7 @@ export async function signup({ body }: { body: any }): Promise<Result> {
     try {
       await emailService.sendEmailVerification(data.email, data.firstName, emailVerificationToken);
     } catch (emailError: any) {
-      console.error('Failed to send verification email after invite signup:', emailError);
+      logError('Failed to send verification email after invite signup', emailError);
     }
 
     return ok({
@@ -155,7 +157,7 @@ export async function signup({ body }: { body: any }): Promise<Result> {
   const emailVerificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const userType = data.accountType === 'contractor' ? 'worker' : 'business_user';
 
-  let user, worker, business;
+  let user;
   try {
     user = await storage.upsertUser({
       id: userId,
@@ -172,7 +174,7 @@ export async function signup({ body }: { body: any }): Promise<Result> {
 
     // If contractor self-signup (no invite), create a new worker record
     if (data.accountType === 'contractor') {
-      worker = await storage.createWorker({
+      await storage.createWorker({
         userId: userId,
         firstName: data.firstName,
         lastName: data.lastName,
@@ -188,7 +190,7 @@ export async function signup({ body }: { body: any }): Promise<Result> {
 
     if (data.accountType === 'enterprise' || data.accountType === 'agency') {
       if (data.company) {
-        business = await storage.createBusiness({
+        await storage.createBusiness({
           name: data.company,
           ownerId: userId,
           accessibleCountries: countryId ? [countryId] : []
@@ -197,11 +199,11 @@ export async function signup({ body }: { body: any }): Promise<Result> {
     }
 
   } catch (dbError: any) {
-    console.error("Database error during signup:", dbError);
+    logError("Database error during signup", dbError);
     try {
       if (user) await storage.updateUserAndEndSessions(user.id, { isActive: false });
     } catch (cleanupError: any) {
-      console.error("Error during signup cleanup:", cleanupError);
+      logError("Error during signup cleanup", cleanupError);
     }
     return fail(500, {
       message: "Failed to create account. Please try again.",
@@ -217,7 +219,7 @@ export async function signup({ body }: { body: any }): Promise<Result> {
     // after the user verifies their email — see /api/verify-email/:token below.
     await emailService.sendEmailVerification(data.email, data.firstName, emailVerificationToken);
   } catch (emailError: any) {
-    console.error('Failed to send welcome or verification email:', emailError);
+    logError('Failed to send welcome or verification email', emailError);
   }
 
   return ok({
@@ -263,10 +265,7 @@ export async function resendVerification({ body }: { body: any }): Promise<Resul
     const tokenCreatedAt = new Date(user.emailVerificationExpiresAt.getTime() - 24 * 60 * 60 * 1000);
     const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
     
-    console.log(`Rate limit check - Token created: ${tokenCreatedAt}, Five minutes ago: ${fiveMinutesAgo}`);
-    
     if (tokenCreatedAt > fiveMinutesAgo) {
-      console.log('Rate limit triggered - too soon to resend');
       return fail(429, { 
         message: "Please wait a few minutes before requesting another verification email." 
       });
@@ -293,9 +292,49 @@ export async function resendVerification({ body }: { body: any }): Promise<Resul
       emailVerificationToken
     );
   } catch (emailError: any) {
-    console.error('Failed to send verification email:', emailError);
+    logError('Failed to send verification email', emailError);
     // Still return success to prevent email enumeration
   }
 
   return ok(genericResponse);
+}
+
+/** Confirms a login email change from the link sent to the new address. Returns the query for the login page. */
+export async function confirmEmailChange(token: string): Promise<string> {
+  const user = await storage.getUserByPendingEmailToken(hashToken(token));
+  if (!user?.pendingEmail || !user.pendingEmailExpiresAt || user.pendingEmailExpiresAt < new Date()) {
+    return "verification_error=invalid";
+  }
+  const taken = await storage.getUserByEmail(user.pendingEmail);
+  if (taken && taken.id !== user.id) return "verification_error=invalid";
+  await storage.updateUserAndEndSessions(user.id, {
+    email: user.pendingEmail,
+    emailVerified: true,
+    pendingEmail: null,
+    pendingEmailTokenHash: null,
+    pendingEmailExpiresAt: null,
+  });
+  return "verified=true";
+}
+
+/** Verifies a new account's email address. Returns the query for the login page. */
+export async function verifyEmail(token: string): Promise<string> {
+  const user = await storage.getUserByEmailVerificationToken(hashToken(token));
+  if (!user) return "verification_error=invalid";
+  if (user.emailVerificationExpiresAt && new Date() > user.emailVerificationExpiresAt) {
+    return `verification_error=expired&email=${encodeURIComponent(user.email || '')}`;
+  }
+  if (user.emailVerified) return "verified=already";
+
+  await storage.updateSdpUser(user.id, { emailVerified: true });
+
+  // Contractors get their welcome email at signup; business users only once the address is confirmed.
+  if (user.userType === 'business_user' && user.email && user.firstName) {
+    try {
+      await emailService.sendBusinessRegistrationConfirmation(user.email, user.firstName, 'enterprise');
+    } catch (error) {
+      logError('Failed to send post-verification welcome email', error);
+    }
+  }
+  return "verified=true";
 }

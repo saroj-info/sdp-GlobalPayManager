@@ -1,5 +1,5 @@
 /** Timesheets, their entries, attachments and expenses. */
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   businesses,
@@ -13,7 +13,6 @@ import {
   type Business,
   type InsertTimesheet,
   type InsertTimesheetAttachment,
-  type InsertTimesheetEntry,
   type InsertTimesheetExpense,
   type Timesheet,
   type TimesheetAttachment,
@@ -26,7 +25,6 @@ import { sumEntryHours, toTimesheetEntryRow, type UpdateTimesheetInput } from ".
 
 // Timesheet operations
 export async function getTimesheetsByWorker(workerId: string): Promise<(Timesheet & { entries: TimesheetEntry[]; attachments: TimesheetAttachment[]; countryId?: string; countryName?: string })[]> {
-  const customerBusinesses = alias(businesses, 'customer_businesses');
   const timesheetData = await db
     .select({
       timesheets,
@@ -206,7 +204,7 @@ export async function updateTimesheetStatus(
   approvedBy?: string,
   rejectionReason?: string,
   // How the decision was made ('app' | 'email_link') and by which address — written on
-  // approve and reject alike; see modules/timesheet-approval/service.ts.
+  // approve and reject alike; see modules/timesheetApproval/service.ts.
   decision?: { approvedVia?: string | null; approvedByEmail?: string | null },
 ): Promise<void> {
   const updateData: any = {
@@ -240,22 +238,6 @@ export async function updateTimesheetStatus(
     .update(timesheets)
     .set(updateData)
     .where(eq(timesheets.id, timesheetId));
-}
-
-export async function createTimesheetEntry(entry: InsertTimesheetEntry): Promise<TimesheetEntry> {
-  const [created] = await db.insert(timesheetEntries).values(entry).returning();
-  return created;
-}
-
-export async function updateTimesheetEntry(entryId: string, hoursWorked: string, description?: string): Promise<void> {
-  await db
-    .update(timesheetEntries)
-    .set({
-      hoursWorked,
-      description,
-      updatedAt: new Date(),
-    })
-    .where(eq(timesheetEntries.id, entryId));
 }
 
 export async function updateTimesheet(timesheetId: string, data: UpdateTimesheetInput): Promise<Timesheet> {

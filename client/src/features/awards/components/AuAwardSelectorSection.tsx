@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { AU_JURISDICTIONS } from "@shared/auAwards";
 import { extractAuStateFromAddress, findAwardClassification, type AuRateMode } from "@shared/auRateCalculation";
@@ -19,6 +19,7 @@ import {
   Scale,
   Search,
 } from "lucide-react";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export interface AuAwardListItem {
   code: string;

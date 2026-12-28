@@ -3,7 +3,8 @@
  * Strictly HTTP concerns: parse query → call service → translate result to response.
  */
 
-import type { Response } from "express";
+import { sendError, sendFailure } from "../../lib/result";
+import { handle } from "../../middleware/errorHandler";
 import { listContracts } from "./listService";
 import type { ContractListQuery, SortKey } from "./types";
 
@@ -31,20 +32,15 @@ function parseQuery(req: any): ContractListQuery {
   };
 }
 
-export async function listContractsPage(req: any, res: Response) {
-  try {
-    const userId = req.user?.id;
-    const userType = req.user?.userType;
-    if (!userId) return res.status(401).json({ message: "Unauthorized" });
+export const listContractsPage = handle("Failed to list contracts", async (req, res) => {
+  const userId = req.user?.id;
+  const userType = req.user?.userType;
+  if (!userId) return sendError(res, 401, { message: "Unauthorized" });
 
-    const result = await listContracts(
-      { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles, sdpRole: req.user?.sdpRole ?? null, accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [] },
-      parseQuery(req),
-    );
-    if (!result.ok) return res.status(result.status).json({ message: result.message });
-    return res.json(result.data);
-  } catch (error: any) {
-    console.error("[contracts] Error listing contracts:", error);
-    return res.status(500).json({ message: "Failed to list contracts" });
-  }
-}
+  const result = await listContracts(
+    { id: userId, userType, activeRole: req.user?.activeRole, availableRoles: req.user?.availableRoles, sdpRole: req.user?.sdpRole ?? null, accessibleBusinessIds: req.user?.accessibleBusinessIds ?? [] },
+    parseQuery(req),
+  );
+  if (!result.ok) return sendFailure(res, result);
+  return res.json(result.data);
+});

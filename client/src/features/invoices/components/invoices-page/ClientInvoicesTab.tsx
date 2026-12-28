@@ -11,11 +11,13 @@ import { InvoiceParties } from "@/features/invoices/components/invoices-page/Inv
 import { statusIcons } from "@/features/invoices/components/invoices-page/statusIcons";
 import { statusColors, type InvoiceSource } from "@/features/invoices/lib/invoicesPage";
 import type { InvoicesPageState } from "@/features/invoices/hooks/useInvoicesPage";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 export function ClientInvoicesTab({ page }: { page: InvoicesPageState }) {
   const {
     isClientInvoicesLoading, clientInvoices, clientViewMode, setClientViewMode, clientPagination,
-    setSelectedInvoiceForDetails, formatDate, INVOICES_PAGE_SIZE,
+    setSelectedInvoiceForDetails, formatDate, INVOICES_PAGE_SIZE, clientInvoicesError, refetchClientInvoices,
   } = page;
 
   return (
@@ -46,6 +48,8 @@ export function ClientInvoicesTab({ page }: { page: InvoicesPageState }) {
       </div>
       {isClientInvoicesLoading ? (
         <Loader fullPage label="Loading client invoices" />
+      ) : isLoadFailure(clientInvoicesError) ? (
+        <LoadError error={clientInvoicesError} fallback="Could not load client invoices." onRetry={() => refetchClientInvoices()} />
       ) : clientInvoices.length === 0 ? (
         <Card>
           <CardContent className="py-12 text-center">

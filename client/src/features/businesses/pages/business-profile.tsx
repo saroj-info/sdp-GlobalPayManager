@@ -22,7 +22,7 @@ import { BusinessDetailsForm } from "@/features/businesses/components/business-d
 import { BusinessLogoUploader } from "@/features/businesses/components/business-logo-uploader";
 import { EmployingEntityRequest, invalidateEntityQueries } from "@/features/businesses/components/employing-entity-request";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
@@ -34,6 +34,7 @@ import {
   type UpdateBusinessProfileInput,
 } from "@shared/businessProfile";
 import type { Business } from "@shared/schema";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export default function BusinessProfile() {
   const { user, isAuthenticated, authReady } = useAuth();

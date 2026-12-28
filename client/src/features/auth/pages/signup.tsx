@@ -9,6 +9,7 @@ import { Navigation } from "@/components/layout/navigation";
 import { ChevronLeft, Building2, Users, Globe, CheckCircle, Mail, Clock, Eye, EyeOff } from "lucide-react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
+import { extractApiErrorMessage, readApiError } from "@/lib/apiError";
 
 export default function Signup() {
   const [, setLocation] = useLocation();
@@ -87,7 +88,6 @@ export default function Signup() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [signupSuccess, setSignupSuccess] = useState(false);
-  const [signupData, setSignupData] = useState<any>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
@@ -104,8 +104,7 @@ export default function Signup() {
       fetch(`/api/worker-invite/${encodeURIComponent(token)}`)
         .then(async (res) => {
           if (!res.ok) {
-            const body = await res.json().catch(() => ({}));
-            setInviteError(body.message || 'Invalid or expired invitation link.');
+            setInviteError(extractApiErrorMessage(await readApiError(res), 'Invalid or expired invitation link.'));
             return;
           }
           const prefill = await res.json();
@@ -264,26 +263,19 @@ export default function Signup() {
         body: JSON.stringify({ ...formData, ...(inviteToken ? { inviteToken } : {}) }),
       });
 
-      const result = await response.json();
-
       if (!response.ok) {
-        console.error('Signup failed:', result);
-        
-        if (result.errors && result.errors.length > 0) {
-          const errorMessages = result.errors.map((error: any) => {
-            if (error.path && error.path.includes('email')) {
-              return 'Please enter a valid email address (e.g., name@example.com)';
-            }
-            return error.message;
-          });
-          alert(`Please fix the following:\n• ${errorMessages.join('\n• ')}`);
+        const error = await readApiError(response);
+        if (error.errors.length > 0) {
+          const lines = error.errors.map(({ field, message }) =>
+            field === 'email' ? 'Please enter a valid email address (e.g., name@example.com)' : message);
+          alert(`Please fix the following:\n• ${lines.join('\n• ')}`);
         } else {
-          alert(result.message || 'Signup failed. Please try again.');
+          alert(extractApiErrorMessage(error, 'Signup failed. Please try again.'));
         }
         return;
       }
 
-      setSignupData(result);
+
       setSignupSuccess(true);
     } catch (error) {
       console.error('Signup error:', error);

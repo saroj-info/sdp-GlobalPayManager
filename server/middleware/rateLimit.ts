@@ -1,4 +1,5 @@
 import { RequestHandler } from "express";
+import { sendError } from "../lib/result";
 import { named } from "./named";
 
 // In-memory store for rate limiting (use Redis in production for distributed systems)
@@ -62,7 +63,7 @@ export function twoFARateLimiter(
       // Rate limit exceeded
       const remainingTime = Math.ceil((entry.resetTime - now) / 1000);
       
-      return res.status(429).json({
+      return sendError(res, 429, {
         message: `Too many verification attempts. Please try again in ${remainingTime} seconds.`,
         retryAfter: remainingTime,
       });
@@ -111,7 +112,7 @@ export function apiRateLimiter(
     if (entry.count >= maxRequests) {
       const remainingTime = Math.ceil((entry.resetTime - now) / 1000);
       
-      return res.status(429).json({
+      return sendError(res, 429, {
         message: `Rate limit exceeded. Please try again in ${remainingTime} seconds.`,
         retryAfter: remainingTime,
       });

@@ -4,7 +4,7 @@
  *
  * No sign-in. The token in the URL is single-use and bound to one submission; the server
  * never changes state on the GET, only on the confirm POST below (mail scanners open links).
- * Server side: server/modules/timesheet-approval/{tokens,controller}.ts.
+ * Server side: server/modules/timesheetApproval/{tokens,controller}.ts.
  */
 
 import { useEffect, useState } from "react";

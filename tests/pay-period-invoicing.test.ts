@@ -8,8 +8,8 @@ import {
   mergeIntoDraft,
   planPayPeriodCharges,
   type InvoiceCoverage,
-} from "../server/modules/timesheet-approval/payPeriodPlan";
-import { computeCustomerBilling, computePercentageBase } from "../server/modules/timesheet-approval/calculations";
+} from "../server/modules/timesheetApproval/payPeriodPlan";
+import { computeCustomerBilling, computePercentageBase } from "../server/modules/timesheetApproval/calculations";
 
 const contract = {
   payFrequency: "monthly",

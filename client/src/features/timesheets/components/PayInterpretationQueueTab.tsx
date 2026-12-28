@@ -21,7 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { canBulkConfirm } from "@shared/payInterpretation";
@@ -41,6 +41,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 const fmtCurrency = (n: number | string | null | undefined, currency = "AUD") => {
   const num = Number(n ?? 0);

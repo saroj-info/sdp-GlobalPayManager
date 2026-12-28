@@ -40,7 +40,6 @@ export async function generateSDPBrochure() {
 
   // Colors from SDP branding - Using Orange theme
   const primaryOrange = [255, 127, 39];    // #FF7F27 - Main brand color
-  const darkOrange = [230, 100, 20];       // Darker orange for accents
   const darkGray = [51, 51, 51];           // #333333
   const lightGray = [128, 128, 128];       // #808080
   const white = [255, 255, 255];

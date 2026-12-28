@@ -16,7 +16,7 @@ import {
   trustDevice,
   verifyBackupCode,
   verifyTOTPCode,
-} from "../../../twoFactorAuth";
+} from "./twoFactorAuth";
 
 // Check if user has 2FA enabled
 export async function getStatus({ actor }: { actor: any }): Promise<Result> {

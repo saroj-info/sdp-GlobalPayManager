@@ -15,8 +15,9 @@ import {
   type BillingTermsPlaceholders,
 } from "@shared/billingTerms";
 import type { BillingTermsVersion, Business, Country, ContractBillingTermsAcceptance } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { storage } from "../../storage";
-import { isUploadOwnedBy } from "../../uploadClaims";
+import { isUploadOwnedBy } from "../../lib/objectStorage/uploadClaims";
 import { repository, type BillingTermsRepository } from "./repository";
 import type { AcceptanceContext, AcceptanceRow, RenderedTerms, Result, ValidatedAcceptance } from "./types";
 
@@ -24,7 +25,7 @@ export interface BillingTermsDeps {
   repo: BillingTermsRepository;
   getBusinessById(id: string): Promise<Business | undefined>;
   getCountryById(id: string): Promise<Country | undefined>;
-  /** The uploaded object at `path` was claimed by `userId` (server/uploadClaims.ts). */
+  /** The uploaded object at `path` was claimed by `userId` (server/lib/objectStorage/uploadClaims.ts). */
   isUploadOwnedBy(path: string, userId: string): Promise<boolean>;
   now?: () => Date;
 }
@@ -107,7 +108,7 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
     if (input.termsVersionId !== published.id) {
       return fail(409, "SDP's billing terms were updated. Please review and accept the current version.", 'BILLING_TERMS_OUTDATED', extra);
     }
-    // The signed copy must be a file the caller uploaded (server/uploadClaims.ts).
+    // The signed copy must be a file the caller uploaded (server/lib/objectStorage/uploadClaims.ts).
     if (input.signedDocumentPath && !(callerUserId && await deps.isUploadOwnedBy(input.signedDocumentPath, callerUserId))) {
       return fail(400, "The signed copy could not be attached. Upload it again.", 'BILLING_TERMS_INVALID');
     }
@@ -218,7 +219,7 @@ export function createBillingTermsService(deps: BillingTermsDeps) {
         changedBy: ctx.recordedByUserId,
       });
     } catch (e: any) {
-      console.error("[billing-terms] change-log write failed:", e?.message ?? String(e));
+      logError("[billing-terms] change-log write failed", e);
     }
     console.log(`[billing-terms] acceptance recorded contract=${ctx.contractId} ${label}`);
     return row;

@@ -156,15 +156,6 @@ export async function getSessionWithMessages(
   };
 }
 
-/** Count of messages currently persisted in the session — used to detect "first turn". */
-export async function countSessionMessages(sessionId: string): Promise<number> {
-  const [row] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(aiSearchMessages)
-    .where(eq(aiSearchMessages.sessionId, sessionId));
-  return Number(row?.n ?? 0);
-}
-
 /** Append a message and bump the session's lastMessageAt. Ownership is assumed to have been validated by the caller. */
 export async function appendMessage(params: {
   sessionId: string;

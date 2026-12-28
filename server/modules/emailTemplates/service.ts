@@ -17,7 +17,7 @@ export async function listDefinitions(): Promise<Result> {
 export async function getDefinition({ params }: { params: Record<string, string> }): Promise<Result> {
   const definition = await storage.getEmailTemplateDefinitionByKey(params.key);
   if (!definition) {
-    return fail(404, { error: 'Email template definition not found' });
+    return fail(404, { message: 'Email template definition not found' });
   }
   return ok(definition);
 }
@@ -45,7 +45,7 @@ export async function getPublishedTemplate({ query, params }: { query: any; para
   );
   
   if (!template) {
-    return fail(404, { error: 'Published email template not found' });
+    return fail(404, { message: 'Published email template not found' });
   }
   
   return ok(template);
@@ -55,7 +55,7 @@ export async function getPublishedTemplate({ query, params }: { query: any; para
 export async function createTemplate({ actor, body }: { actor: any; body: any }): Promise<Result> {
   const user = actor;
   if (!user?.id) {
-    return fail(401, { error: 'User not authenticated' });
+    return fail(401, { message: 'User not authenticated' });
   }
 
   const templateData = {
@@ -77,7 +77,7 @@ export async function updateTemplate({ params, body }: { params: Record<string, 
 export async function publishTemplate({ actor, params }: { actor: any; params: Record<string, string> }): Promise<Result> {
   const user = actor;
   if (!user?.id) {
-    return fail(401, { error: 'User not authenticated' });
+    return fail(401, { message: 'User not authenticated' });
   }
 
   const template = await storage.publishEmailTemplate(params.id, user.id);
@@ -94,7 +94,7 @@ export async function listVersions({ params }: { params: Record<string, string> 
 export async function createVersion({ actor, body, params }: { actor: any; body: any; params: Record<string, string> }): Promise<Result> {
   const user = actor;
   if (!user?.id) {
-    return fail(401, { error: 'User not authenticated' });
+    return fail(401, { message: 'User not authenticated' });
   }
 
   const versionData = {
@@ -130,7 +130,7 @@ export async function renderTemplate({ body, params }: { body: any; params: Reco
   });
   
   if (!rendered) {
-    return fail(404, { error: 'Template not found or could not be rendered' });
+    return fail(404, { message: 'Template not found or could not be rendered' });
   }
   
   return ok(rendered);
@@ -141,7 +141,7 @@ export async function sendTestEmail({ body, params }: { body: any; params: Recor
   const { to, variables = {}, locale = 'en', scopeType = 'global', scopeId } = body;
   
   if (!to) {
-    return fail(400, { error: 'Recipient email address is required' });
+    return fail(400, { message: 'Recipient email address is required' });
   }
   
   const rendered = await storage.renderEmailTemplate(params.key, variables, {
@@ -151,7 +151,7 @@ export async function sendTestEmail({ body, params }: { body: any; params: Recor
   });
   
   if (!rendered) {
-    return fail(404, { error: 'Template not found or could not be rendered' });
+    return fail(404, { message: 'Template not found or could not be rendered' });
   }
   
   const success = await emailService.sendEmail({
@@ -164,6 +164,6 @@ export async function sendTestEmail({ body, params }: { body: any; params: Recor
   if (success) {
     return ok({ message: 'Test email sent successfully' });
   } else {
-    return fail(500, { error: 'Failed to send test email' });
+    return fail(500, { message: 'Failed to send test email' });
   }
 }

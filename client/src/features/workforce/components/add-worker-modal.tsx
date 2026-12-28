@@ -11,6 +11,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { Building2 } from "lucide-react";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface AddWorkerModalProps {
   open: boolean;
@@ -100,18 +101,9 @@ export function AddWorkerModal({ open, onOpenChange, countries }: AddWorkerModal
       });
     },
     onError: (error: any) => {
-      let errorMessage = "Failed to add worker. Please try again.";
-      try {
-        const errorText = error?.message || '';
-        const jsonMatch = errorText.match(/\d+: (.*)/);
-        if (jsonMatch) {
-          const parsed = JSON.parse(jsonMatch[1]);
-          errorMessage = parsed.message || parsed.details || errorMessage;
-        }
-      } catch {}
       toast({
         title: "Error",
-        description: errorMessage,
+        description: extractApiErrorMessage(error, "Failed to add worker. Please try again."),
         variant: "destructive",
       });
     },

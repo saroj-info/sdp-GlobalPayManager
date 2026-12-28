@@ -14,8 +14,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { recordAcknowledgmentSchema, type RecordAcknowledgmentInput } from "@shared/contractLifecycle";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface RecordAcknowledgmentDialogProps {
   open: boolean;

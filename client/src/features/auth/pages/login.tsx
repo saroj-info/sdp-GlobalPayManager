@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocation, Link } from "wouter";
 import { CheckCircle, AlertCircle, Info, Eye, EyeOff } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { extractApiErrorMessage, readApiError } from "@/lib/apiError";
 
 // Where to go after a successful sign-in (`?redirect=`), set by AuthenticatedLayout when a
 // visitor who is not signed in opens a protected page, e.g. from an email link. Only a path
@@ -132,8 +133,8 @@ export default function Login() {
           window.location.href = redirectTo || '/dashboard';
         }
       } else {
-        const error = await response.json();
-        if (response.status === 403 && error.requiresEmailVerification) {
+        const error = await readApiError(response);
+        if (response.status === 403 && error.body?.requiresEmailVerification) {
           toast({
             title: "Account unverified",
             description: "Please verify your email address before logging in. Check your inbox for the verification link.",
@@ -146,7 +147,7 @@ export default function Login() {
         } else {
           toast({
             title: "Login Failed",
-            description: error.message || "Invalid credentials",
+            description: extractApiErrorMessage(error),
             variant: "destructive",
           });
         }

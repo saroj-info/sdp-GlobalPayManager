@@ -4,7 +4,7 @@ import test from "node:test";
 import path from "node:path";
 import { resolveInside } from "../server/lib/safePath";
 import { localObjectPath, signLocalUploadURL, sniffContentType, verifyLocalUpload } from "../server/lib/localUploads";
-import { isObjectPath } from "../server/objectStorage";
+import { isObjectPath } from "../server/lib/objectStorage/objectStorage";
 
 test("resolveInside keeps a name inside its folder", () => {
   const root = path.resolve("attached_assets");
@@ -40,8 +40,8 @@ test("only object paths are signed, and unknown content is never shown inline", 
 
 /** Object storage replaced by a map of fake files: { metadata, timeCreated, owner }. */
 test("a file can be claimed only by whoever just uploaded it", async (t) => {
-  const { ObjectStorageService, ObjectNotFoundError } = await import("../server/objectStorage");
-  const { claimUploadedObject, isUploadOwnedBy, DOCUMENT_LIMITS } = await import("../server/uploadClaims");
+  const { ObjectStorageService, ObjectNotFoundError } = await import("../server/lib/objectStorage/objectStorage");
+  const { claimUploadedObject, isUploadOwnedBy, DOCUMENT_LIMITS } = await import("../server/lib/objectStorage/uploadClaims");
   const previous = process.env.USE_LOCAL_OBJECT_STORAGE;
   process.env.USE_LOCAL_OBJECT_STORAGE = "false";
   t.after(() => {

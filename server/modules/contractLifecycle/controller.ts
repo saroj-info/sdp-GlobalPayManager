@@ -1,14 +1,8 @@
 /** Request handlers; the URLs and access checks are in routes.ts. */
-import type { Response } from "express";
-import { storage } from "../../storage";
-import { ObjectStorageService } from "../../objectStorage";
-import { claimUploadedObject, UPLOAD_CODE } from "../../uploadClaims";
-import { contractLifecycleService as svc } from "./service";
-import type { AuthUser, Result } from "./types";
-
-function sendError(res: any, r: Extract<Result<unknown>, { ok: false }>) {
-  return res.status(r.status).json({ message: r.message, ...(r.code ? { code: r.code } : {}), ...(r.extra ?? {}) });
-}
+import { sendError, sendFailure } from "../../lib/result";
+import { handle } from "../../middleware/errorHandler";
+import { claimConfirmationUpload, contractLifecycleService as svc, getConfirmationDownloadUrl } from "./service";
+import type { AuthUser } from "./types";
 
 function toAuthUser(req: any): AuthUser | null {
   const u = req.user;
@@ -21,126 +15,63 @@ function toAuthUser(req: any): AuthUser | null {
   };
 }
 
-// Same read gate as the billing-terms routes: SDP, the employing business or
-// the host-client business may read.
-async function canReadContract(user: any, contract: any): Promise<boolean> {
-  if (user?.userType === 'sdp_internal') return true;
-  const business = await storage.getPrimaryBusinessForUser(user?.id);
-  return !!business && (contract.businessId === business.id || contract.customerBusinessId === business.id);
-}
+export const renewContract = handle("Failed to renew the contract", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await svc.renewContract(user, req.params.id, req.body ?? {});
+  if (!result.ok) return sendFailure(res, result);
+  return res.status(201).json(result.data);
+});
 
-export async function renewContract(req: any, res: Response) {
-  try {
-    const user = toAuthUser(req);
-    if (!user) return res.status(401).json({ message: "Unauthorized" });
-    const result = await svc.renewContract(user, req.params.id, req.body ?? {});
-    if (!result.ok) return sendError(res, result);
-    return res.status(201).json(result.data);
-  } catch (error: any) {
-    console.error("[contract-lifecycle] renew failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to renew the contract" });
-  }
-}
+export const extendContract = handle("Failed to extend the contract", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await svc.extendContract(user, req.params.id, req.body ?? {});
+  if (!result.ok) return sendFailure(res, result);
+  return res.json(result.data);
+});
 
-export async function extendContract(req: any, res: Response) {
-  try {
-    const user = toAuthUser(req);
-    if (!user) return res.status(401).json({ message: "Unauthorized" });
-    const result = await svc.extendContract(user, req.params.id, req.body ?? {});
-    if (!result.ok) return sendError(res, result);
-    return res.json(result.data);
-  } catch (error: any) {
-    console.error("[contract-lifecycle] extend failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to extend the contract" });
-  }
-}
+export const saveHostClientConfirmation = handle("Failed to save the host client confirmation", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await svc.setHostClientConfirmation(user, req.params.id, req.body ?? {});
+  if (!result.ok) return sendFailure(res, result);
+  return res.json(result.data);
+});
 
-export async function saveHostClientConfirmation(req: any, res: Response) {
-  try {
-    const user = toAuthUser(req);
-    if (!user) return res.status(401).json({ message: "Unauthorized" });
-    const result = await svc.setHostClientConfirmation(user, req.params.id, req.body ?? {});
-    if (!result.ok) return sendError(res, result);
-    return res.json(result.data);
-  } catch (error: any) {
-    console.error("[contract-lifecycle] host-client-confirmation failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to save the host client confirmation" });
-  }
-}
+export const recordAcknowledgment = handle("Failed to record the acknowledgment", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await svc.recordAcknowledgment(user, req.params.id, req.body ?? {});
+  if (!result.ok) return sendFailure(res, result);
+  return res.json(result.data);
+});
 
-export async function recordAcknowledgment(req: any, res: Response) {
-  try {
-    const user = toAuthUser(req);
-    if (!user) return res.status(401).json({ message: "Unauthorized" });
-    const result = await svc.recordAcknowledgment(user, req.params.id, req.body ?? {});
-    if (!result.ok) return sendError(res, result);
-    return res.json(result.data);
-  } catch (error: any) {
-    console.error("[contract-lifecycle] acknowledgment failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to record the acknowledgment" });
-  }
-}
+export const checkDeletion = handle("Failed to check the contract", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await svc.getDeletionCheck(user, req.params.id);
+  if (!result.ok) return sendFailure(res, result);
+  res.setHeader("Cache-Control", "no-store");
+  return res.json(result.data);
+});
 
-export async function checkDeletion(req: any, res: Response) {
-  try {
-    const user = toAuthUser(req);
-    if (!user) return res.status(401).json({ message: "Unauthorized" });
-    const result = await svc.getDeletionCheck(user, req.params.id);
-    if (!result.ok) return sendError(res, result);
-    res.setHeader("Cache-Control", "no-store");
-    return res.json(result.data);
-  } catch (error: any) {
-    console.error("[contract-lifecycle] deletion-check failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to check the contract" });
-  }
-}
+export const deleteContract = handle("Failed to delete the contract", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await svc.deleteContract(user, req.params.id);
+  if (!result.ok) return sendFailure(res, result);
+  return res.status(204).end();
+});
 
-export async function deleteContract(req: any, res: Response) {
-  try {
-    const user = toAuthUser(req);
-    if (!user) return res.status(401).json({ message: "Unauthorized" });
-    const result = await svc.deleteContract(user, req.params.id);
-    if (!result.ok) return sendError(res, result);
-    return res.status(204).end();
-  } catch (error: any) {
-    console.error("[contract-lifecycle] delete failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to delete the contract" });
-  }
-}
+export const claimConfirmationDocument = handle("Failed to store the confirmation file", async (req, res) => {
+  const user = toAuthUser(req);
+  if (!user) return sendError(res, 401, { message: "Unauthorized" });
+  const result = await claimConfirmationUpload(user, req.body?.documentURL);
+  return result.ok ? res.json(result.data) : sendFailure(res, result);
+});
 
-// ACL for a file uploaded through POST /api/objects/upload. The path is tied
-// to a contract when the confirmation is saved.
-export async function claimConfirmationDocument(req: any, res: Response) {
-  try {
-    const user = req.user;
-    if (!user?.id) return res.status(401).json({ message: "Unauthorized" });
-    if (user.userType !== 'sdp_internal' && user.userType !== 'business_user') {
-      return res.status(403).json({ message: "Your account cannot upload a confirmation file." });
-    }
-    // Claims only a fresh upload and never overwrites another owner (server/uploadClaims.ts).
-    const claimed = await claimUploadedObject(user.id, req.body?.documentURL, {
-      maxBytes: 10 * 1024 * 1024,
-      sizeMessage: "Files must be 10 MB or smaller.",
-    });
-    if (!claimed.ok) return res.status(claimed.status).json({ message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
-    return res.json({ objectPath: claimed.data.objectPath });
-  } catch (error: any) {
-    console.error("[contract-lifecycle] confirmation document ACL failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to store the confirmation file" });
-  }
-}
-
-export async function getConfirmationDocumentUrl(req: any, res: Response) {
-  try {
-    const contract = await storage.getContract(req.params.id);
-    if (!contract) return res.status(404).json({ message: "Contract not found", code: 'CONTRACT_NOT_FOUND' });
-    if (!(await canReadContract(req.user, contract))) return res.status(403).json({ message: "Unauthorized" });
-    const path = (contract as any).hostClientConfirmationDocumentPath as string | null | undefined;
-    if (!path) return res.status(404).json({ message: "No confirmation file on file", code: 'NO_DOCUMENT' });
-    const url = await new ObjectStorageService().getDownloadURL(path);
-    return res.json({ url });
-  } catch (error: any) {
-    console.error("[contract-lifecycle] document-url failed:", error?.message ?? String(error));
-    return res.status(500).json({ message: "Failed to generate download URL" });
-  }
-}
+export const getConfirmationDocumentUrl = handle("Failed to generate download URL", async (req, res) => {
+  const result = await getConfirmationDownloadUrl(req.user, req.params.id);
+  return result.ok ? res.json(result.data) : sendFailure(res, result);
+});

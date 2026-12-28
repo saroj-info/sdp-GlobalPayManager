@@ -7,9 +7,9 @@ import {
 import {
   doesContractRequireInterpretation,
   registerPayInterpreter,
-} from "../server/modules/pay-interpretation/registry";
-import { auPayInterpreterPlugin } from "../server/modules/pay-interpretation/auPlugin";
-import { buildPayableLines, computeOverrideTotals } from "../server/modules/pay-interpretation/payable";
+} from "../server/modules/payInterpretation/registry";
+import { auPayInterpreterPlugin } from "../server/modules/payInterpretation/auPlugin";
+import { buildPayableLines, computeOverrideTotals } from "../server/modules/payInterpretation/payable";
 import { canBulkConfirm, fitInterpretationLine, INTERPRETATION_LINE_LIMITS } from "../shared/payInterpretation";
 
 // Representative MA000002 synced FWC penalty rows (matching actual DB values)

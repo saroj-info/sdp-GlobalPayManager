@@ -4,6 +4,7 @@
  * Auth header: Ocp-Apim-Subscription-Key (primary key with secondary key fallback)
  */
 
+import { AppError, badRequest } from "../../lib/errors";
 const FWC_BASE_URL = "https://api.fwc.gov.au/api/v1";
 const PAGE_LIMIT = 100;
 const MAX_PAGES = 100; // safety guard (10,000 records max per endpoint)
@@ -21,13 +22,13 @@ export function parseFinancialYear(fy: string): ParsedFinancialYear {
   const trimmed = String(fy || "").trim();
   const match = trimmed.match(/^(\d{4})-(\d{2}|\d{4})$/);
   if (!match) {
-    throw new Error(`Invalid financial year "${fy}". Expected format like "2026-27".`);
+    throw badRequest(`Invalid financial year "${fy}". Expected format like "2026-27".`);
   }
   const startYear = Number(match[1]);
   const endPart = match[2];
   const endYear = endPart.length === 2 ? Math.floor(startYear / 100) * 100 + Number(endPart) : Number(endPart);
   if (endYear !== startYear + 1 || startYear < 2020 || startYear > 2050) {
-    throw new Error(`Invalid financial year "${fy}". End year must immediately follow start year.`);
+    throw badRequest(`Invalid financial year "${fy}". End year must immediately follow start year.`);
   }
   const shortEnd = String(endYear).slice(-2);
   return {
@@ -80,7 +81,7 @@ function getApiKeys(): string[] {
   if (process.env.FWC_API_PRIMARY_KEY) keys.push(process.env.FWC_API_PRIMARY_KEY);
   if (process.env.FWC_API_SECONDARY_KEY) keys.push(process.env.FWC_API_SECONDARY_KEY);
   if (keys.length === 0) {
-    throw new Error("FWC API credentials are not configured (FWC_API_PRIMARY_KEY missing).");
+    throw new AppError(503, "FWC API credentials are not configured (FWC_API_PRIMARY_KEY missing).");
   }
   return keys;
 }
@@ -117,7 +118,7 @@ async function fetchJsonWithKeyFallback<T>(url: string): Promise<T> {
 
       if (!res.ok) {
         const body = await res.text().catch(() => "");
-        throw new Error(`FWC API HTTP ${res.status}: ${body.slice(0, 200)}`);
+        throw new AppError(502, `FWC API HTTP ${res.status}: ${body.slice(0, 200)}`);
       }
 
       return (await res.json()) as T;

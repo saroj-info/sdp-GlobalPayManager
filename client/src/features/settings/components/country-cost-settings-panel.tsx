@@ -22,7 +22,7 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import type { Country } from "@shared/schema";
@@ -38,6 +38,7 @@ import {
   type CountryCostsResponse,
 } from "@shared/countryCosts";
 import { AutoGrowTextarea, LINE_CELL_LABEL, LINE_ROW_BOX, LINE_ROW_GRID } from "@/features/quotes/components/cost-lines-table";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 const ADMIN_PREFIX = "/api/admin/country-costs";
 const COUNTRY_WIDE = "";

@@ -3,7 +3,6 @@ import { desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import {
   businesses,
-  contractBillingLines,
   contracts,
   countries,
   purchaseOrders,
@@ -22,6 +21,7 @@ import {
   type SelectSdpInvoiceType,
   type User,
 } from "@shared/schema";
+import { badRequest, conflict, notFound } from "../lib/errors";
 import { db } from "../db";
 import { toUserRef } from "../lib/publicUser";
 import { getContractBillingLines } from "./contractLines";
@@ -180,7 +180,7 @@ export async function createSdpInvoiceFromTimesheet(timesheetId: string, invoice
     .where(eq(timesheets.id, timesheetId));
 
   if (!timesheet) {
-    throw new Error('Timesheet not found');
+    throw notFound("Timesheet not found");
   }
 
   const contract = timesheet.contracts!;
@@ -197,7 +197,7 @@ export async function createSdpInvoiceFromTimesheet(timesheetId: string, invoice
   const rateType = contract.rateType || 'hourly';
   const rate = parseFloat(contract.rate);
   if (!contract.rate || isNaN(rate) || rate <= 0) {
-    throw new Error(`Contract ${contract.id} has no valid rate set — cannot generate invoice`);
+    throw badRequest("The contract has no valid rate, so no invoice can be created.");
   }
   let subtotal = 0;
 
@@ -207,7 +207,7 @@ export async function createSdpInvoiceFromTimesheet(timesheetId: string, invoice
       return sum + (isNaN(d) ? 0 : d);
     }, 0);
     if (totalDays <= 0) {
-      throw new Error(`Timesheet ${timesheetId} has no daysWorked recorded in entries — cannot generate invoice`);
+      throw badRequest("The timesheet has no days, so no invoice can be created.");
     }
     subtotal = totalDays * rate;
   } else if (rateType === 'annual') {
@@ -219,7 +219,7 @@ export async function createSdpInvoiceFromTimesheet(timesheetId: string, invoice
       return sum + (isNaN(h) ? 0 : h);
     }, 0);
     if (totalHours <= 0) {
-      throw new Error(`Timesheet ${timesheetId} has no hoursWorked recorded in entries — cannot generate invoice`);
+      throw badRequest("The timesheet has no hours, so no invoice can be created.");
     }
     subtotal = totalHours * rate;
   }
@@ -273,7 +273,7 @@ export async function createSdpInvoiceFromTimesheet(timesheetId: string, invoice
   // Determine SDP entity (country) - use worker's country as default
   const fromCountryId = worker.countryId || contract.countryId;
   if (!fromCountryId) {
-    throw new Error('Unable to determine SDP entity country');
+    throw badRequest("The worker and the contract have no country, so no invoice can be created.");
   }
 
   // Generate invoice number
@@ -345,14 +345,13 @@ export async function updateSdpInvoice(id: string, updates: Partial<InsertSdpInv
     .returning();
   
   if (!updated) {
-    throw new Error(`SDP Invoice with id ${id} not found`);
+    throw notFound("Invoice not found");
   }
   
   return updated;
 }
 
 export async function markSdpInvoiceAsSent(id: string): Promise<void> {
-  console.log(`Marking invoice ${id} as sent...`);
   const [updated] = await db
     .update(sdpInvoices)
     .set({ 
@@ -365,14 +364,12 @@ export async function markSdpInvoiceAsSent(id: string): Promise<void> {
     .returning();
   
   if (!updated) {
-    throw new Error(`Failed to mark invoice ${id} as sent - invoice not found`);
+    throw notFound("Invoice not found");
   }
   
-  console.log(`Invoice ${id} marked as sent successfully, new status: ${updated.status}`);
 }
 
 export async function markSdpInvoiceAsPaid(id: string, paidAmount: string, paidDate?: Date): Promise<void> {
-  console.log(`Marking invoice ${id} as paid...`);
   const [updated] = await db
     .update(sdpInvoices)
     .set({
@@ -386,10 +383,9 @@ export async function markSdpInvoiceAsPaid(id: string, paidAmount: string, paidD
     .returning();
 
   if (!updated) {
-    throw new Error(`Failed to mark invoice ${id} as paid - invoice not found`);
+    throw notFound("Invoice not found");
   }
 
-  console.log(`Invoice ${id} marked as paid successfully, new status: ${updated.status}`);
 }
 
 /**
@@ -402,9 +398,9 @@ export async function markSdpInvoiceAsPaid(id: string, paidAmount: string, paidD
  */
 export async function markSdpInvoiceAsUnpaid(id: string): Promise<void> {
   const current = await getSdpInvoiceById(id);
-  if (!current) throw new Error(`Invoice ${id} not found`);
+  if (!current) throw notFound("Invoice not found");
   if (current.status !== 'paid') {
-    throw new Error(`Only paid invoices can be marked unpaid (current: ${current.status})`);
+    throw conflict(`Only paid invoices can be marked unpaid (current: ${current.status})`);
   }
 
   const now = new Date();
@@ -458,10 +454,6 @@ export async function updateSdpInvoiceLineItems(invoiceId: string, lineItems: Om
   // Delete existing line items and insert new ones (atomic operation)
   await db.delete(sdpInvoiceLineItems).where(eq(sdpInvoiceLineItems.invoiceId, invoiceId));
   return await createSdpInvoiceLineItems(invoiceId, lineItems);
-}
-
-export async function deleteSdpInvoiceLineItems(invoiceId: string): Promise<void> {
-  await db.delete(sdpInvoiceLineItems).where(eq(sdpInvoiceLineItems.invoiceId, invoiceId));
 }
 
 // SDP Invoice Timesheets junction (consolidated invoices)

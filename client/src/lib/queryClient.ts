@@ -1,42 +1,8 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { apiFetch, readApiError } from "./apiError";
 
 async function throwIfResNotOk(res: Response) {
-  if (!res.ok) {
-    const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
-  }
-}
-
-// throwIfResNotOk throws `"<status>: <raw body>"`. Recover the server's human
-// {message} when the body is JSON; fall back to the raw text.
-export function extractApiErrorMessage(err: unknown, fallback = "Something went wrong."): string {
-  const raw = err instanceof Error ? err.message : String(err ?? "");
-  const match = raw.match(/^\d{3}:\s*([\s\S]*)$/);
-  const body = match ? match[1] : raw;
-  try {
-    const parsed = JSON.parse(body);
-    if (typeof parsed?.message === "string" && parsed.message) return parsed.message;
-  } catch {
-    // not JSON — fall through to the raw text
-  }
-  return body || fallback;
-}
-
-/**
- * The server's JSON error body ({ message, code, ... }) from a thrown
- * "<status>: <body>" error, or null when the body was not JSON. Use it when a
- * handler needs `code` or extra fields (e.g. the deletion blockers on a 409).
- */
-export function extractApiErrorBody(err: unknown): Record<string, any> | null {
-  const raw = err instanceof Error ? err.message : String(err ?? "");
-  const match = raw.match(/^\d{3}:\s*([\s\S]*)$/);
-  const body = match ? match[1] : raw;
-  try {
-    const parsed = JSON.parse(body);
-    return parsed && typeof parsed === "object" ? parsed : null;
-  } catch {
-    return null;
-  }
+  if (!res.ok) throw await readApiError(res);
 }
 
 // Triggered whenever a request to a protected endpoint comes back 401.
@@ -85,7 +51,7 @@ export async function apiRequest(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     method,
     headers,
     body: data ? JSON.stringify(data) : undefined,
@@ -110,7 +76,7 @@ export async function apiUpload(method: "PUT" | "POST", url: string, file: Blob)
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(url, {
+  const res = await apiFetch(url, {
     method,
     headers,
     body: file,
@@ -137,7 +103,7 @@ export const getQueryFn: <T>(options: {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
-    const res = await fetch(queryKey.join("/") as string, {
+    const res = await apiFetch(queryKey.join("/") as string, {
       headers,
       credentials: 'include', // Include session cookies
       cache: 'no-store', // Prevent browser caching

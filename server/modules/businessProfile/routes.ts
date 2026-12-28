@@ -12,6 +12,7 @@
  */
 import express, { type Express, type RequestHandler } from "express";
 import { BUSINESS_LOGO_MAX_BYTES, BUSINESS_LOGO_TYPES } from "@shared/businessLogo";
+import { sendError } from "../../lib/result";
 import * as controller from "./controller";
 
 /**
@@ -24,10 +25,10 @@ const rawImageBody: RequestHandler = (req, res, next) => {
   parser(req, res, (err?: any) => {
     if (!err) return next();
     if (err.type === "entity.too.large") {
-      return res.status(413).json({ message: "The logo must be 1 MB or smaller", code: "LOGO_TOO_LARGE" });
+      return sendError(res, 413, { message: "The logo must be 1 MB or smaller", code: "LOGO_TOO_LARGE" });
     }
     console.error(`[businesses] logo body: ${err?.message ?? String(err)}`);
-    return res.status(400).json({ message: "Could not read the uploaded image", code: "LOGO_BODY_INVALID" });
+    return sendError(res, 400, { message: "Could not read the uploaded image", code: "LOGO_BODY_INVALID" });
   });
 };
 

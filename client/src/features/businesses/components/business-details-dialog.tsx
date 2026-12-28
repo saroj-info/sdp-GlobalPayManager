@@ -8,10 +8,11 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { BusinessDetailsForm, type BusinessDetailsFormBusiness } from "@/features/businesses/components/business-details-form";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { UpdateBusinessProfileInput } from "@shared/businessProfile";
 import type { Business } from "@shared/schema";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface BusinessDetailsDialogProps {
   business: (BusinessDetailsFormBusiness & { id: string }) | null;

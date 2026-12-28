@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
 import { sanitizeRedirect } from "../client/src/features/auth/lib/safeRedirect";
-import { clientErrorMessage, pgErrorCode } from "../server/lib/dbError";
+import { pgErrorCode } from "../server/lib/dbError";
 import { isOriginAllowed } from "../server/lib/httpSecurity";
 import { containsPattern } from "../server/lib/like";
 import { isSessionCurrent } from "../server/lib/sessionState";
@@ -73,14 +73,10 @@ test("CORS: the app's own addresses, and localhost only in development", () => {
   assert.equal(isOriginAllowed("http://localhost.evil.com", { NODE_ENV: "development" } as any), false);
 });
 
-test("database errors are recognised through Drizzle's wrapper and never shown", () => {
+test("database errors are recognised through Drizzle's wrapper", () => {
   const wrapped = Object.assign(new Error("Failed query: select secret"), { cause: { code: "23505" } });
   assert.equal(pgErrorCode(wrapped), "23505");
   assert.equal(pgErrorCode({ code: "23503" }), "23503");
-  assert.equal(clientErrorMessage(wrapped, "Could not save"), "Could not save");
-  assert.equal(clientErrorMessage(Object.assign(new Error("duplicate key"), { code: "23505" }), "Could not save"), "Could not save");
-  assert.equal(clientErrorMessage(new Error("Pick a worker"), "Could not save"), "Pick a worker");
-  assert.equal(clientErrorMessage(undefined, "Could not save"), "Could not save");
 });
 
 test("search text is matched literally", () => {

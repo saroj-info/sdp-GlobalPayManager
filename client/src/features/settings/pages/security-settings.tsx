@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -17,7 +17,7 @@ import { TwoFAEnrollmentModal } from "@/features/auth/components/twofa-enrollmen
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
-import { Shield, ShieldCheck, ShieldAlert, RefreshCw, Trash2, Download, Eye, Copy, Check, AlertTriangle, ChevronDown, History } from "lucide-react";
+import { Shield, ShieldCheck, ShieldAlert, RefreshCw, Trash2, Download, Copy, Check, AlertTriangle, ChevronDown, History } from "lucide-react";
 import { format } from "date-fns";
 
 interface TwoFAStatus {

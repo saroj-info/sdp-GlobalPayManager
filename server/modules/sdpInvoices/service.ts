@@ -1,11 +1,12 @@
 /** SDP invoices: list, create, edit and status. */
 import { normaliseContractStatus } from "@shared/contractHelpers";
 import { sdpInvoiceStatusEnum } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { pick } from "../../lib/fields";
 import { fail, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
-import { loadInvoiceTimesheets } from "../timesheet-approval";
+import { loadInvoiceTimesheets } from "../timesheetApproval";
 import { canBillBusiness, filterSdpInvoices, poMatchesBusiness } from "./access";
 
 // SDP Invoice routes (for billing businesses)
@@ -271,7 +272,7 @@ export async function createSdpInvoice({ actor, body }: { actor: any; body: any 
         await storage.updatePurchaseOrderInvoicedAmount(purchaseOrderId, totalAmount);
       }
     } catch (poErr: any) {
-      console.error('Failed to link PO to invoice:', poErr);
+      logError('Failed to link PO to invoice', poErr);
     }
   }
   
@@ -311,7 +312,7 @@ export async function createSdpInvoiceFromTimesheet({ actor, params, body }: { a
         await storage.updatePurchaseOrderInvoicedAmount(purchaseOrderId, parseFloat(invoice.totalAmount));
       }
     } catch (poErr: any) {
-      console.error('Failed to link PO on from-timesheet invoice:', poErr);
+      logError('Failed to link PO on from-timesheet invoice', poErr);
     }
   }
   
@@ -441,7 +442,7 @@ export async function createConsolidatedInvoice({ actor, body }: { actor: any; b
         await storage.updatePurchaseOrderInvoicedAmount(purchaseOrderId, totalAmount);
       }
     } catch (poErr: any) {
-      console.error('Failed to link PO on consolidated invoice:', poErr);
+      logError('Failed to link PO on consolidated invoice', poErr);
     }
   }
 
@@ -472,7 +473,7 @@ export async function retractInvoice({ params }: { params: Record<string, string
   if ((invoice as any).purchaseOrderId) {
     try {
       await storage.updatePurchaseOrderInvoicedAmount((invoice as any).purchaseOrderId, -parseFloat(invoice.totalAmount));
-    } catch (poErr: any) { console.error('PO reversal failed:', poErr); }
+    } catch (poErr: any) { logError('PO reversal failed', poErr); }
   }
   const updated = await storage.getSdpInvoiceById(id);
   return ok(updated);
@@ -490,7 +491,7 @@ export async function deleteSdpInvoice({ params }: { params: Record<string, stri
   if ((invoice as any).purchaseOrderId) {
     try {
       await storage.updatePurchaseOrderInvoicedAmount((invoice as any).purchaseOrderId, -parseFloat(invoice.totalAmount));
-    } catch (poErr: any) { console.error('PO reversal on delete failed:', poErr); }
+    } catch (poErr: any) { logError('PO reversal on delete failed', poErr); }
   }
   await storage.deleteSdpInvoiceById(id);
   return ok({ success: true });

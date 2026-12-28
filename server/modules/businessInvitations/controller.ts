@@ -1,49 +1,19 @@
 /** A contractor invites a business, and the business approves the worker. */
-import type { Response } from "express";
+import { handle } from "../../middleware/errorHandler";
 import { sendResult } from "../../lib/result";
 import * as service from "./service";
 
-export async function createBusinessInvitation(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.createBusinessInvitation({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    console.error("Error creating business invitation:", error);
-    res.status(400).json({ message: "Failed to create business invitation" });
-  }
-}
+export const createBusinessInvitation = handle("Failed to create business invitation", async (req, res) =>
+  sendResult(res, await service.createBusinessInvitation({ actor: req.user, body: req.body })));
 
-export async function listBusinessInvitations(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.listBusinessInvitations({ actor: req.user }));
-  } catch (error: any) {
-    console.error("Error fetching business invitations:", error);
-    res.status(500).json({ message: "Failed to fetch business invitations" });
-  }
-}
+export const listBusinessInvitations = handle("Failed to fetch business invitations", async (req, res) =>
+  sendResult(res, await service.listBusinessInvitations({ actor: req.user })));
 
-export async function getBusinessInvitation(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.getBusinessInvitation({ params: req.params }));
-  } catch (error: any) {
-    console.error("Error fetching business invitation:", error);
-    res.status(500).json({ message: "Failed to fetch business invitation" });
-  }
-}
+export const getBusinessInvitation = handle("Failed to fetch business invitation", async (req, res) =>
+  sendResult(res, await service.getBusinessInvitation({ params: req.params })));
 
-export async function registerInvitedBusiness(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.registerInvitedBusiness({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error processing business registration:", error);
-    res.status(400).json({ message: "Failed to process registration" });
-  }
-}
+export const registerInvitedBusiness = handle("Failed to process registration", async (req, res) =>
+  sendResult(res, await service.registerInvitedBusiness({ params: req.params, body: req.body })));
 
-export async function decideWorkerApproval(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.decideWorkerApproval({ params: req.params, body: req.body }));
-  } catch (error: any) {
-    console.error("Error processing worker approval:", error);
-    res.status(500).json({ message: "Failed to process approval" });
-  }
-}
+export const decideWorkerApproval = handle("Failed to process approval", async (req, res) =>
+  sendResult(res, await service.decideWorkerApproval({ params: req.params, body: req.body })));

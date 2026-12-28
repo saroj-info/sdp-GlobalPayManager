@@ -2,16 +2,13 @@
  * Internal types for the quotes module. Wire shapes live in shared/quotes.ts.
  */
 import type { PublicQuote, QuoteResponseAction, QuoteStatus } from "@shared/quotes";
+export type { ServiceResult as Result } from "../../lib/result";
 
 export interface AuthUser {
   id: string;
   userType: string;
   sdpRole?: string | null;
 }
-
-export type Result<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; message: string; code?: string; extra?: Record<string, unknown> };
 
 export type QuoteSortBy = "updated" | "number" | "country";
 

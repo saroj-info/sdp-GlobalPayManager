@@ -3,16 +3,14 @@
  * Rules and wire schemas: shared/employerEntity.ts.
  */
 
+export type { ServiceResult as Result } from "../../lib/result";
+
 export interface AuthUser {
   id: string;
   userType: string; // the active (effective) role
   sdpRole?: string | null;
   accessibleBusinessIds?: string[] | null;
 }
-
-export type Result<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; message: string; code?: string };
 
 export type EntityAccessMode = "read" | "write";
 

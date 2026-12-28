@@ -3,10 +3,10 @@ import { eq, inArray } from "drizzle-orm";
 import {
   businessEntities,
   payItems,
-  remunerationLines,
   thirdPartyBusinesses,
   type ContractTemplate,
 } from "@shared/schema";
+import { notFound } from "../lib/errors";
 import { db } from "../db";
 import { getBusinessById } from "./businesses";
 import { getRemunerationLinesByContractId } from "./contractLines";
@@ -82,7 +82,7 @@ export async function generateUniversalContract(
   const worker = await getWorkerById(workerId);
   
   if (!template || !business || !worker) {
-    throw new Error('Template, business, or worker not found');
+    throw notFound("Template, business, or worker not found");
   }
 
   // Employer (who the contract names as the employing entity). From the saved
@@ -100,7 +100,7 @@ export async function generateUniversalContract(
     employerSource.sdpEntityId || employerSource.countryId || business.accessibleCountries?.[0] || 'us',
   );
   if (!country) {
-    throw new Error('Country data not found');
+    throw notFound("Country not found");
   }
   let ownEntity: typeof businessEntities.$inferSelect | undefined;
   if (employerSource.employerType === 'business_entity' && employerSource.businessEntityId) {

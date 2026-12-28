@@ -2,6 +2,7 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { z } from "zod";
+import { logError } from "../../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../../emailService";
 import { fail, ok, type Result } from "../../../lib/result";
 import { hashToken } from "../../../lib/tokens";
@@ -55,9 +56,9 @@ export async function requestPasswordReset({ body }: { body: any }): Promise<Res
       user.firstName ?? '',
       resetLink
     );
-    console.log('Password reset email sent to:', user.email);
+    console.log(`Password reset email sent to user ${user.id}`);
   } catch (emailError: any) {
-    console.error('Failed to send password reset email:', emailError);
+    logError('Failed to send password reset email', emailError);
     // Don't reveal to user that email failed - they'll retry if they don't receive it
   }
 

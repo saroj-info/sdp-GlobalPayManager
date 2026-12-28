@@ -51,7 +51,7 @@ export async function submitContactForm({ body }: { body: any }): Promise<Result
       `;
 
   // Send email to SDP team
-  const emailSent = await emailService.sendEmail({
+  await emailService.sendEmail({
     to: 'team@sdpglobalpay.com',
     subject: contactSubject,
     html: contactHtml,

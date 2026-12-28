@@ -8,10 +8,10 @@ import { emailService } from "../../emailService";
 import { toPublicUser } from "../../lib/publicUser";
 import { fail, ok, type Result } from "../../lib/result";
 import { hashToken, newToken } from "../../lib/tokens";
-import { computeAvailableRoles, createAuthToken, tokenFieldsFor } from "../../middleware/jwtAuth";
-import { ObjectStorageService } from "../../objectStorage";
+import { createAuthToken, tokenFieldsFor } from "../../middleware/jwtAuth";
+import { ObjectStorageService } from "../../lib/objectStorage/objectStorage";
 import { storage } from "../../storage";
-import { claimUploadedObject, UPLOAD_CODE } from "../../uploadClaims";
+import { claimUploadedObject, UPLOAD_CODE } from "../../lib/objectStorage/uploadClaims";
 import { findEmailConflict, normalizeEmail } from "../workforce";
 
 // Profile Management Routes
@@ -152,7 +152,6 @@ export async function updateProfile({ actor, body }: { actor: any; body: any }):
       })
       .where(drizzleEq(workersTable.userId, user.id));
 
-    const availableRoles = computeAvailableRoles(updatedUser as any);
     const { token } = createAuthToken(tokenFieldsFor(updatedUser!, (user as any).activeRole ?? updatedUser!.userType ?? undefined));
     reissuedToken = token;
   }

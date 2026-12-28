@@ -9,6 +9,7 @@ import { Building2, Users, ExternalLink, ArrowLeft, Mail, CheckCircle2, XCircle,
 import { useLocation } from "wouter";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { readApiError } from "@/lib/apiError";
 
 interface BusinessUser {
   id: string;
@@ -141,7 +142,7 @@ export default function BusinessUsersPage() {
       });
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        throw await readApiError(response);
       }
       
       return response.json();

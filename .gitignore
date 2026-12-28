@@ -34,9 +34,7 @@ vite.config.ts.*
 client/CLAUDE.md
 server/CLAUDE.md
 .claude/
-AI_INTEGRATION_PLAN
-AI_INTEGRATION_PLAN.md
-AI_CONTRACT_DRAFTING.md
-AI_CONTRACT_WIZARD_PARITY_PLAN.md
-
-SECURITY_AUDIT.md
+# Local context docs (moved from the root on 2026-12-24)
+/docs/features/
+/docs/design/ai-integration.md
+/docs/security/

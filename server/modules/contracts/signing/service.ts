@@ -1,6 +1,7 @@
 /** Sending, viewing, signing and recalling a contract. */
 import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
 import { buildContractSummary } from "@shared/contractSummary";
+import { logError } from "../../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../../emailService";
 import { withoutClientBilling, withoutClientRate } from "../../../lib/access";
 import { fail, ok, type Result } from "../../../lib/result";
@@ -273,7 +274,7 @@ export async function sendForSigning({ params, actor }: { params: Record<string,
       }
     }
   } catch (regenErr: any) {
-    console.error('[contract] re-render before send-for-signing failed:', regenErr?.message);
+    logError('[contract] re-render before send-for-signing failed', regenErr);
     // fall through — sending still proceeds with whatever document is on the contract row
   }
 

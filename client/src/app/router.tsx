@@ -4,7 +4,6 @@ import { useAuth } from "@/hooks/useAuth";
 import { AuthenticatedLayout } from "@/components/layout/AuthenticatedLayout";
 import Landing from "@/features/public/pages/landing";
 import Signup from "@/features/auth/pages/signup";
-import BusinessSetup from "@/features/businesses/pages/business-setup";
 import Dashboard from "@/features/dashboard/pages/dashboard";
 import Workforce from "@/features/workforce/pages/workforce";
 import Contracts from "@/features/contracts/pages/contracts";
@@ -86,7 +85,7 @@ function AuthLoadingSkeleton() {
 }
 
 export function Router() {
-  const { user, isAuthenticated, authReady } = useAuth();
+  const { isAuthenticated, authReady } = useAuth();
 
   return (
     <Switch>

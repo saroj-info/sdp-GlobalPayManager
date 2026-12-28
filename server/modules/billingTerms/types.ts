@@ -1,15 +1,12 @@
 import type { BillingTermsTriggerMode, BillingTermsAcceptanceInput, BillingTermsPlaceholders } from "@shared/billingTerms";
 import type { BillingTermsVersion, ContractBillingTermsAcceptance } from "@shared/schema";
+export type { ServiceResult as Result } from "../../lib/result";
 
 export interface AuthUser {
   id: string;
   userType: string;
   sdpRole?: string | null;
 }
-
-export type Result<T> =
-  | { ok: true; data: T }
-  | { ok: false; status: number; message: string; code?: string; extra?: Record<string, unknown> };
 
 export interface RenderedTerms {
   versionId: string;

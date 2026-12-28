@@ -24,7 +24,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ObjectUploader } from "@/components/shared/ObjectUploader";
-import { apiRequest, extractApiErrorMessage, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import {
   BUSINESS_ENTITY_STATUS_LABEL,
@@ -43,6 +43,7 @@ import {
   type EntityDocumentKind,
   type EntityHistoryEntry,
 } from "@shared/employerEntity";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 export type EntityView = {
   id: string;

@@ -124,8 +124,6 @@ export function SdpRemunerationPanel({ contract }: { contract: any }) {
   const ctcMismatch = isSalary && remunLines.length > 0 && !ctcMatch;
 
   const typeLabels: Record<string, string> = { base_salary: 'Base Salary/Rate', allowance: 'Allowance', bonus: 'Bonus', commission: 'Commission', overtime: 'Overtime', other: 'Other' };
-  const freqLabels: Record<string, string> = { annual: 'Annual', monthly: 'Monthly', hourly: 'Hourly', daily: 'Daily', per_occurrence: 'Per Occurrence' };
-  const triggerLabels: Record<string, string> = { scheduled: 'Scheduled', timesheet_period: 'Per Timesheet', event_triggered: 'Event' };
 
   return (
     <div className="border border-green-200 rounded-lg overflow-hidden">

@@ -17,7 +17,8 @@
  */
 import crypto from "crypto";
 import bcrypt from "bcrypt";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, inArray, sql } from "drizzle-orm";
+import { logError } from "../../lib/logger";
 import { db } from "../../db";
 import { storage } from "../../storage";
 import { emailService } from "../../emailService";
@@ -141,7 +142,7 @@ export async function provisionQuoteWorkerLogin(
     const email = normalizeEmail(worker.email);
     if (!email) return { loginEmailSent: null };
     if (await storage.getUserByEmail(email)) {
-      console.warn(`[quotes] a login already exists for ${email}; quote ${quote.quoteNumber} worker left unlinked`);
+      console.warn(`[quotes] a login already exists for this email; quote ${quote.quoteNumber} worker left unlinked`);
       return { loginEmailSent: null };
     }
 
@@ -171,7 +172,7 @@ export async function provisionQuoteWorkerLogin(
     if (!sent) console.error(`[quotes] login email for worker ${worker.id} (quote ${quote.quoteNumber}) not sent`);
     return { loginEmailSent: sent };
   } catch (error: any) {
-    console.error(`[quotes] login provisioning for quote ${quoteId} failed:`, error?.message ?? String(error));
+    logError(`[quotes] login provisioning for quote ${quoteId} failed`, error);
     return { loginEmailSent: false };
   }
 }

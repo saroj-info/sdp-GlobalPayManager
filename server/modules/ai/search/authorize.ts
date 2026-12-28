@@ -11,7 +11,7 @@
 
 import { storage } from "../../../storage";
 import { effectiveRole } from "../../../middleware/jwtAuth";
-import type { AuthUser, SearchScope, CallerRole } from "./types";
+import type { AuthUser, SearchScope } from "./types";
 
 export async function resolveSearchScope(user: AuthUser): Promise<SearchScope> {
   const role = effectiveRole(user);
@@ -33,9 +33,4 @@ export async function resolveSearchScope(user: AuthUser): Promise<SearchScope> {
   }
 
   return { kind: "denied", status: 403, message: "Not authorized to use AI search" };
-}
-
-export function callerRoleFromScope(scope: SearchScope): CallerRole {
-  if (scope.kind === "denied") return "worker";
-  return scope.role;
 }

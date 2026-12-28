@@ -5,9 +5,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { User, Settings, LogOut, Building2, Key, ChevronDown, Shield, Eye, EyeOff, Search, Globe } from "lucide-react";
+import { Settings, LogOut, Building2, Key, ChevronDown, Shield, Eye, EyeOff, Search, Globe } from "lucide-react";
 import { CountryIntelModal } from "@/features/countries/components/country-intel-modal";
-import sampleUserPhoto from "@assets/generated_images/Professional_business_headshot_8ca64f96.png";
 import { useAuth } from "@/hooks/useAuth";
 import { useLocation } from "wouter";
 import { handleLogout, apiRequest } from "@/lib/queryClient";
@@ -15,6 +14,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { useAuthenticatedLayout } from "@/contexts/AuthenticatedLayoutContext";
 import { requiresBusinessProfile } from "@shared/businessProfile";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 interface HeaderProps {
   title: string;
@@ -54,15 +54,7 @@ export function Header({ title, description, accessibleCountries = [] }: HeaderP
       setPwForm({ currentPassword: "", newPassword: "", confirmPassword: "" });
     },
     onError: (error: any) => {
-      let msg = error?.message || "Failed to update password.";
-      try {
-        const jsonStart = msg.indexOf('{');
-        if (jsonStart !== -1) {
-          const parsed = JSON.parse(msg.substring(jsonStart));
-          msg = parsed.message || msg;
-        }
-      } catch {}
-      toast({ title: "Update Failed", description: msg, variant: "destructive" });
+      toast({ title: "Update Failed", description: extractApiErrorMessage(error, "Failed to update password."), variant: "destructive" });
     },
   });
 
@@ -137,11 +129,6 @@ export function Header({ title, description, accessibleCountries = [] }: HeaderP
       return businessName.charAt(0).toUpperCase();
     }
     return "U";
-  };
-
-  const getUserProfileImage = () => {
-    const userData = user as any;
-    return userData?.profileImageUrl || sampleUserPhoto;
   };
 
   return (

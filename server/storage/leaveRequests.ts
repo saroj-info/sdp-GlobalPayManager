@@ -10,6 +10,7 @@ import {
   type LeaveRequest,
   type Worker,
 } from "@shared/schema";
+import { notFound } from "../lib/errors";
 import { db } from "../db";
 
 // Leave request operations
@@ -68,7 +69,7 @@ export async function updateLeaveRequest(id: string, updates: Partial<InsertLeav
     .set({ ...updates, updatedAt: new Date() } as any)
     .where(eq(leaveRequests.id, id))
     .returning();
-  if (!updated) throw new Error(`Leave request ${id} not found`);
+  if (!updated) throw notFound("Leave request not found");
   return updated;
 }
 

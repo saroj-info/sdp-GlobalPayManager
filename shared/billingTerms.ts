@@ -1,7 +1,7 @@
 /**
  * SDP Billing Terms — shared rules used by the server (enforcement) and the
  * client (UX). A business must accept these terms on every contract where SDP
- * acts as the billing entity. See CLAUDE.md → "SDP Billing Terms".
+ * acts as the billing entity. See docs/features/billing-terms.md.
  */
 import { z } from "zod";
 

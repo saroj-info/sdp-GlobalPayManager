@@ -1,8 +1,8 @@
 /** Signed-in user, login, logout and switching between roles. */
 import type { Request, Response } from "express";
-import { z } from "zod";
-import { isAuAwardsEnabled, isPayInterpretationEnabled } from "../../featureFlags";
-import { sendResult } from "../../lib/result";
+import { handle } from "../../middleware/errorHandler";
+import { isAuAwardsEnabled, isPayInterpretationEnabled } from "../../lib/featureFlags";
+import { sendError, sendResult } from "../../lib/result";
 import { getUserFromToken } from "../../middleware/jwtAuth";
 import { isAiEnabled } from "../ai";
 import { isAiCountryIntelEnabled } from "../ai/countryIntel";
@@ -12,7 +12,7 @@ import { businessesService } from "../businessProfile";
 import * as service from "./service";
 
 // JWT-based auth endpoint for getting current user
-export async function getCurrentUser(req: any, res: Response) {
+export const getCurrentUser = handle("Failed to load your account", async (req, res) => {
   const authHeader = req.headers.authorization;
   
   // Try JWT auth first
@@ -33,23 +33,11 @@ export async function getCurrentUser(req: any, res: Response) {
     }
   }
 
-  return res.status(401).json({ message: 'Unauthorized - No token' });
-}
+  return sendError(res, 401, { message: 'Unauthorized - No token' });
+});
 
-export async function login(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.login({ body: req.body, ip: req.ip || req.connection.remoteAddress || 'unknown', cookies: req.cookies }));
-  } catch (error: any) {
-    console.error("Login error:", error);
-    if (error instanceof z.ZodError) {
-      return res.status(400).json({ 
-        message: "Invalid input", 
-        errors: error.errors 
-      });
-    }
-    res.status(500).json({ message: "Unable to process login. Please try again." });
-  }
-}
+export const login = handle("Unable to process login. Please try again.", async (req, res) =>
+  sendResult(res, await service.login({ body: req.body, ip: req.ip || req.connection.remoteAddress || 'unknown', cookies: req.cookies })));
 
 // Logout endpoint
 // The client drops its token; there is nothing to end here. (A trusted browser stays trusted.)
@@ -57,35 +45,11 @@ export function logout(_req: Request, res: Response) {
   res.json({ message: "Logout successful" });
 }
 
-export async function switchRole(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.switchRole({ body: req.body, actor: req.user }));
-  } catch (error: any) {
-    console.error('Switch role error:', error?.message || error);
-    return res.status(500).json({ message: 'Failed to switch role' });
-  }
-}
+export const switchRole = handle("Failed to switch role", async (req, res) =>
+  sendResult(res, await service.switchRole({ body: req.body, actor: req.user })));
 
-export async function setupBusiness(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.setupBusiness({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      return res.status(400).json({ message: 'Validation error', errors: error.errors });
-    }
-    console.error('Setup business error:', error?.message || error);
-    return res.status(500).json({ message: 'Failed to set up business' });
-  }
-}
+export const setupBusiness = handle("Failed to set up business", async (req, res) =>
+  sendResult(res, await service.setupBusiness({ actor: req.user, body: req.body })));
 
-export async function setupWorker(req: any, res: Response) {
-  try {
-    return sendResult(res, await service.setupWorker({ actor: req.user, body: req.body }));
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      return res.status(400).json({ message: 'Validation error', errors: error.errors });
-    }
-    console.error('Setup worker error:', error?.message || error);
-    return res.status(500).json({ message: 'Failed to set up worker profile' });
-  }
-}
+export const setupWorker = handle("Failed to set up worker profile", async (req, res) =>
+  sendResult(res, await service.setupWorker({ actor: req.user, body: req.body })));

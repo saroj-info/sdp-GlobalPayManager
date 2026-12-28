@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Navigation } from "@/components/layout/navigation";
 import { ArrowRight, Users, Building2, UserCheck, Globe, CheckCircle, Star, Shield, Clock, DollarSign, Heart, TrendingUp } from "lucide-react";
 import globalMapImage from "@assets/image_1755584088045.png";

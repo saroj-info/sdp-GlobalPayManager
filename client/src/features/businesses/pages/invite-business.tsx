@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
-import { Send, Building2, Mail, MessageSquare, Calendar, CheckCircle, Clock, ExternalLink } from "lucide-react";
+import { Send, Building2, Mail, MessageSquare, Calendar, CheckCircle, Clock } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { z } from "zod";

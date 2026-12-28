@@ -2,9 +2,9 @@
 import { insertPayslipSchema } from "@shared/schema";
 import { isSdpAdmin, sdpCanAccessAny } from "../../lib/agentScope";
 import { fail, ok, type Result } from "../../lib/result";
-import { ObjectStorageService } from "../../objectStorage";
+import { ObjectStorageService } from "../../lib/objectStorage/objectStorage";
 import { storage } from "../../storage";
-import { claimUploadedObject, DOCUMENT_LIMITS, UPLOAD_CODE } from "../../uploadClaims";
+import { claimUploadedObject, DOCUMENT_LIMITS, UPLOAD_CODE } from "../../lib/objectStorage/uploadClaims";
 import { businessEntitiesService } from "../businessEntities";
 import { isWorkerLinkedToBusiness } from "../workforce/associations";
 import { businessOwnsPayslip } from "./access";
@@ -262,4 +262,17 @@ export async function deletePayslip({ actor, params }: { actor: any; params: Rec
 
   await storage.deletePayslip(id);
   return ok({ ok: true });
+}
+
+/** Takes ownership of an uploaded payslip file, before it is saved on a payslip. */
+export async function claimPayslipDocument({ actor, body }: { actor: any; body: any }): Promise<Result> {
+  if (!body.payslipURL) return fail(400, { message: "payslipURL is required" });
+  if (!actor?.id) return fail(401, { message: "Unauthorized" });
+  const user = await storage.getUser(actor.id);
+  if (!user || (user.userType !== 'sdp_internal' && actor.userType !== 'business_user')) {
+    return fail(403, { message: "Access denied." });
+  }
+  const claimed = await claimUploadedObject(actor.id, body.payslipURL, DOCUMENT_LIMITS);
+  if (!claimed.ok) return fail(claimed.status, { message: claimed.message, code: UPLOAD_CODE[claimed.reason] });
+  return ok({ objectPath: claimed.data.objectPath });
 }

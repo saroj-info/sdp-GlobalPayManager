@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
-import { Search, Plus, Edit, Trash2, FileText, DollarSign, AlertCircle } from "lucide-react";
+import { Search, Edit, Trash2, FileText } from "lucide-react";
 import { PurchaseOrderDetailsModal } from "@/features/contracts/components/purchase-order-details-modal";
 
 function statusVariant(status: string): "default" | "secondary" | "destructive" | "outline" {

@@ -1,43 +1,6 @@
 /** Which tax, pension and business number fields each country asks for. */
 import { z } from "zod";
 
-// Country-specific field configurations
-export const getCountryTaxFields = (countryId: string) => {
-  switch (countryId) {
-    case 'au':
-      return [
-        { name: 'taxFileNumber', label: 'Tax File Number (TFN)', placeholder: '123 456 789', required: true },
-        { name: 'abn', label: 'Australian Business Number (ABN)', placeholder: '12 345 678 901', required: false },
-        { name: 'acn', label: 'Australian Company Number (ACN)', placeholder: '123 456 789', required: false },
-        { name: 'gstRegistered', label: 'GST Registered', type: 'checkbox' },
-        { name: 'gstNumber', label: 'GST Number', placeholder: '12 345 678 901', required: false }
-      ];
-    case 'nz':
-      return [
-        { name: 'irdNumber', label: 'IRD Number', placeholder: '123-456-789', required: true }
-      ];
-    case 'us':
-      return [
-        { name: 'ssn', label: 'Social Security Number (SSN)', placeholder: '123-45-6789', required: true },
-        { name: 'ein', label: 'Employer Identification Number (EIN)', placeholder: '12-3456789', required: false }
-      ];
-    case 'uk':
-      return [
-        { name: 'niNumber', label: 'National Insurance Number', placeholder: 'AB123456C', required: true },
-        { name: 'utrNumber', label: 'Unique Taxpayer Reference (UTR)', placeholder: '1234567890', required: false }
-      ];
-    case 'ca':
-      return [
-        { name: 'sin', label: 'Social Insurance Number (SIN)', placeholder: '123 456 789', required: true },
-        { name: 'businessNumber', label: 'Business Number', placeholder: '123456789RP0001', required: false }
-      ];
-    default:
-      return [
-        { name: 'taxFileNumber', label: 'Tax Identification Number', placeholder: 'Enter tax ID', required: true }
-      ];
-  }
-};
-
 export const getCountryPensionFields = (countryId: string) => {
   switch (countryId) {
     case 'au':

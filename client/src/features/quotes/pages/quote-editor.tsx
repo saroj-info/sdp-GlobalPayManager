@@ -22,7 +22,7 @@ import { BusinessCombobox } from "@/components/shared/pickers/BusinessCombobox";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { downloadQuotePdf } from "@/features/quotes/lib/generateQuotePdf";
 import type { Country, Quote } from "@shared/schema";
 import {
@@ -46,6 +46,7 @@ import { ContractWizardModal } from "@/features/contracts/components/contract-wi
 import {
   defaultComparisonFor, draftFx, draftProblem, draftToInput, draftToPayload, emptyDraft, fxFieldsFor, quoteRowToDraft, type QuoteDraft,
 } from "@/features/quotes/lib/quote-draft";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 const QUOTES_PREFIX = "/api/quotes";
 

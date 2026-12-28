@@ -5,12 +5,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { BillingTermsDialog } from "@/features/contracts/components/billing-terms-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   requiresBillingTerms,
   type BillingTermsAcceptanceView,
   type BillingTermsAcceptanceInput,
 } from "@shared/billingTerms";
+import { extractApiErrorMessage } from "@/lib/apiError";
 
 // Audit log of contract field edits. Renders the latest changes (worker rate,
 // client billing rate, etc.) with old → new values, who changed it, and when.

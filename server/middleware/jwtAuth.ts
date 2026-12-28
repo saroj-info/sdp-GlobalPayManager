@@ -1,6 +1,8 @@
 import jwt from 'jsonwebtoken';
 import { RequestHandler } from 'express';
 import type { User } from '@shared/schema';
+import { logError } from "../lib/logger";
+import { sendError } from "../lib/result";
 import { sdpCanAccessAny } from '../lib/agentScope';
 import { named } from './named';
 import { getSessionState, isSessionCurrent } from '../lib/sessionState';
@@ -113,12 +115,9 @@ export function verifyToken(token: string): JWTPayload | null {
     const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JWTPayload;
     return payload;
   } catch (error) {
-    if (error instanceof jwt.TokenExpiredError) {
-      console.log('Token expired');
-    } else if (error instanceof jwt.JsonWebTokenError) {
-      console.log('Invalid token');
-    } else {
-      console.error('Token verification error:', error);
+    // An expired or forged token is an everyday case (TokenExpiredError is a JsonWebTokenError).
+    if (!(error instanceof jwt.JsonWebTokenError)) {
+      logError('Token verification error', error);
     }
     return null;
   }
@@ -144,23 +143,23 @@ export const jwtAuthMiddleware: RequestHandler = async (req, res, next) => {
   const authHeader = req.headers.authorization;
   
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Unauthorized - No token' });
+    return sendError(res, 401, { message: 'Unauthorized - No token' });
   }
 
   const token = authHeader.replace('Bearer ', '');
   const payload = verifyToken(token);
 
   if (!payload || payload.type !== 'auth') {
-    return res.status(401).json({ message: 'Unauthorized - Invalid token' });
+    return sendError(res, 401, { message: 'Unauthorized - Invalid token' });
   }
 
   try {
     if (!isSessionCurrent(payload.tokenVersion, await getSessionState(payload.id))) {
-      return res.status(401).json({ message: 'Unauthorized - Session ended' });
+      return sendError(res, 401, { message: 'Unauthorized - Session ended' });
     }
   } catch (error: any) {
-    console.error('Session check failed:', error?.message || error);
-    return res.status(503).json({ message: 'Service temporarily unavailable. Please try again.' });
+    logError('Session check failed', error);
+    return sendError(res, 503, { message: 'Service temporarily unavailable. Please try again.' });
   }
 
   // Attach user to request (matching expected format with userId field).
@@ -251,26 +250,19 @@ export const requireSdpRole = (allowedRoles: string | string[]): RequestHandler 
     const user = req.user;
 
     if (!user) {
-      return res.status(401).json({ message: 'Unauthorized' });
+      return sendError(res, 401, { message: 'Unauthorized' });
     }
 
     if (user.userType !== 'sdp_internal') {
-      return res.status(403).json({ message: 'Access denied - SDP internal users only' });
+      return sendError(res, 403, { message: 'Access denied - SDP internal users only' });
     }
 
     if (!roles.includes(user.sdpRole)) {
-      return res.status(403).json({ message: 'Access denied - Insufficient role permissions' });
+      return sendError(res, 403, { message: 'Access denied - Insufficient role permissions' });
     }
 
     next();
   });
-};
-
-// Utility functions for scope checking
-export const canAccessCountry = (user: any, countryId: string): boolean => {
-  if (user.userType !== 'sdp_internal') return false;
-  if (!user.accessibleCountries || user.accessibleCountries.length === 0) return true; // Empty means all
-  return user.accessibleCountries.includes(countryId);
 };
 
 export const canAccessBusiness = (user: any, businessId: string): boolean => {

@@ -132,6 +132,6 @@ export interface AuthUser extends Omit<User, 'country'> {
   };
 }
 
-// Quotes (SDP cost quotes) — see client/CLAUDE.md → Quotes
+// Quotes (SDP cost quotes) — see docs/features/quotes.md
 export type { Quote, QuoteFeeDefault, FxRateSnapshot } from "@shared/schema";
 export type { QuoteListResult, QuoteDefaultsResponse, FxRatesResponse } from "@shared/quotes";

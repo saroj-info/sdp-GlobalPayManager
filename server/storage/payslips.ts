@@ -13,6 +13,7 @@ import {
   type User,
   type Worker,
 } from "@shared/schema";
+import { notFound } from "../lib/errors";
 import { db } from "../db";
 import { toUserRef } from "../lib/publicUser";
 
@@ -96,7 +97,7 @@ export async function updatePayslip(id: string, updates: Partial<InsertPayslip>)
     .set({ ...updates, updatedAt: new Date() } as any)
     .where(eq(payslips.id, id))
     .returning();
-  if (!updated) throw new Error(`Payslip ${id} not found`);
+  if (!updated) throw notFound("Payslip not found");
   return updated;
 }
 

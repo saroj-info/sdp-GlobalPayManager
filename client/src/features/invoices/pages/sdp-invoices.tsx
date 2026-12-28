@@ -4,11 +4,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePageHeader } from "@/contexts/AuthenticatedLayoutContext";
-import { Plus, FileText, Clock, DollarSign, CheckCircle, XCircle, AlertCircle, Building, Globe, Edit, Send, Mail, ArrowRight, Download, RefreshCw, RotateCcw, LayoutGrid, List, Search, Layers, Trash2, Ban } from "lucide-react";
+import { Plus, FileText, Clock, DollarSign, CheckCircle, XCircle, AlertCircle, Building, Edit, Send, Mail, ArrowRight, Download, RefreshCw, RotateCcw, LayoutGrid, List, Search, Layers, Trash2, Ban } from "lucide-react";
 import { PageLoader } from "@/components/ui/loader";
 import { generateInvoicePdf } from "@/features/invoices/lib/generateInvoicePdf";
 import { apiRequest } from "@/lib/queryClient";
@@ -22,8 +22,10 @@ import { DataPagination } from "@/components/ui/data-pagination";
 import { usePagination } from "@/hooks/usePagination";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import { User, Country, Business, Timesheet } from "@shared/schema";
+import { User, Country, Business } from "@shared/schema";
 import { InvoicePayPeriodNote, missingTimesheets, type InvoicePayPeriod } from "@/features/invoices/components/invoice-pay-period";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 interface LineItem {
   id?: string;
@@ -176,7 +178,7 @@ export default function SdpInvoices() {
 
   const isSdpUser = user?.userType === 'sdp_internal';
 
-  const { data: sdpInvoices = [], isLoading } = useQuery<SdpInvoice[]>({
+  const { data: sdpInvoices = [], isLoading, error: loadError, refetch } = useQuery<SdpInvoice[]>({
     queryKey: ["/api/sdp-invoices", selectedCountry, selectedBusiness],
     queryFn: async () => {
       const params = new URLSearchParams();
@@ -199,23 +201,9 @@ export default function SdpInvoices() {
     enabled: isSdpUser,
   });
 
-  const { data: timesheets = [] } = useQuery<Timesheet[]>({
-    queryKey: ["/api/timesheets"],
-    enabled: isSdpUser,
-  });
-
   const updateStatusMutation = useMutation({
     mutationFn: async ({ id, status, notes }: { id: string; status: string; notes?: string }) => {
       await apiRequest("PATCH", `/api/sdp-invoices/${id}/status`, { status, notes });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/sdp-invoices"] });
-    },
-  });
-
-  const createFromTimesheetMutation = useMutation({
-    mutationFn: async ({ timesheetId, data }: { timesheetId: string; data: any }) => {
-      await apiRequest("POST", `/api/sdp-invoices/from-timesheet/${timesheetId}`, data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/sdp-invoices"] });
@@ -383,16 +371,6 @@ export default function SdpInvoices() {
     handleStatusUpdate(invoice.id, 'issued');
   };
 
-  const handleCreateFromTimesheet = (timesheetId: string) => {
-    createFromTimesheetMutation.mutate({ 
-      timesheetId, 
-      data: { 
-        status: 'draft',
-        currency: 'USD'
-      } 
-    });
-  };
-
   const handleEditInvoice = (invoice: SdpInvoice) => {
     setSelectedInvoiceForEdit(invoice);
     setShowEditModal(true);
@@ -428,14 +406,6 @@ export default function SdpInvoices() {
     setSelectedInvoiceForPayment(null);
     queryClient.invalidateQueries({ queryKey: ["/api/sdp-invoices"] });
   };
-
-  // Get approved timesheets that haven't been invoiced by SDP yet
-  const availableTimesheets = timesheets.filter((ts: any) => 
-    ts.status === 'approved' && 
-    !sdpInvoices.some(inv =>
-      inv.timesheetId === ts.id ||
-      (inv.status !== 'cancelled' && inv.payPeriod?.timesheetIds.includes(ts.id)))
-  );
 
   // Category counts for tab badges
   const sdpOwnInvoices = useMemo(() =>
@@ -494,6 +464,14 @@ export default function SdpInvoices() {
 
   if (isLoading) {
     return <PageLoader label="Loading SDP invoices" />;
+  }
+
+  if (isLoadFailure(loadError)) {
+    return (
+      <div className="p-6">
+        <LoadError error={loadError} fallback="Could not load SDP invoices." onRetry={() => refetch()} />
+      </div>
+    );
   }
 
   return (

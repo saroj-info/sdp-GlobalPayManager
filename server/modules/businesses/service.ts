@@ -2,6 +2,7 @@
 import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { insertBusinessSchema } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { emailService } from "../../emailService";
 import { filterBusinessesForSdp, isSdpAdmin, sdpCanAccessAny } from "../../lib/agentScope";
 import { pick } from "../../lib/fields";
@@ -156,13 +157,13 @@ export async function createHostClient({ actor, body }: { actor: any; body: any 
         try {
           await storage.updateBusiness(hostClient.id, { ownerId: newUser.id } as any);
         } catch (ownerErr: any) {
-          console.warn('Could not update host client ownerId to new user:', ownerErr);
+          logError('Could not update host client ownerId to new user', ownerErr);
         }
         loginCreated = true;
         loginEmailSent = await emailService.sendHostClientCredentialsEmail(cleanedEmail, firstName, hostClient.name, tempPassword);
       }
     } catch (loginErr: any) {
-      console.error('Host client login provisioning failed (host client still created):', loginErr);
+      logError('Host client login provisioning failed (host client still created)', loginErr);
     }
   }
 

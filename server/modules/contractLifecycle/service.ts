@@ -39,9 +39,11 @@ import {
   renewContractSchema,
   SIGNED_ON_BEHALF,
 } from "@shared/contractLifecycle";
+import { logError as log } from "../../lib/logger";
 import { storage } from "../../storage";
 import { sdpCanAccessAny } from "../../lib/agentScope";
-import { isUploadOwnedBy } from "../../uploadClaims";
+import { ObjectStorageService } from "../../lib/objectStorage/objectStorage";
+import { claimUploadedObject, isUploadOwnedBy, UPLOAD_CODE } from "../../lib/objectStorage/uploadClaims";
 import { checkBusinessProfileForContract, type ContractProfileBlock } from "../businessProfile";
 import { businessEntitiesService, type EmployerCheckBlock } from "../businessEntities";
 import { deactivateAssociation, isWorkerLinkedToBusiness, upsertContractAssociation } from "../workforce/associations";
@@ -78,7 +80,7 @@ export interface ContractLifecycleDeps {
   /** Normalises and validates employerType / businessEntityId on `data` in place. */
   checkEmployerForContract(input: { data: Record<string, any>; businessId: string | null | undefined; countryId: string | null | undefined; billingMode: string | null | undefined }): Promise<EmployerCheckBlock | null>;
   getContractTemplateById(id: string): Promise<ContractTemplate | undefined>;
-  /** The uploaded object at `path` was claimed by `userId` (server/uploadClaims.ts). */
+  /** The uploaded object at `path` was claimed by `userId` (server/lib/objectStorage/uploadClaims.ts). */
   isUploadOwnedBy(path: string, userId: string): Promise<boolean>;
   createContract(row: InsertContract): Promise<Contract>;
   updateContract(id: string, updates: Partial<InsertContract>): Promise<Contract>;
@@ -111,8 +113,7 @@ export interface ContractLifecycleDeps {
 const fail = (status: number, message: string, code?: string, extra?: Record<string, unknown>): Result<never> =>
   ({ ok: false, status, message, code, extra });
 
-const logError = (what: string, error: unknown) =>
-  console.error(`[contract-lifecycle] ${what}:`, (error as any)?.message ?? String(error));
+const logError = (what: string, error: unknown) => log(`[contract-lifecycle] ${what}`, error);
 
 /** Columns copied from the source contract onto a renewal unchanged. */
 const COPIED_COLUMNS = [
@@ -697,3 +698,32 @@ export const contractLifecycleService = createContractLifecycleService({
   countContractsForWorkerAndBusiness,
   deactivateAssociation,
 });
+
+/**
+ * Takes ownership of a file uploaded through POST /api/objects/upload. It is tied to a
+ * contract when the confirmation is saved.
+ */
+export async function claimConfirmationUpload(user: AuthUser, documentURL: unknown): Promise<Result<{ objectPath: string }>> {
+  if (user.userType !== 'sdp_internal' && user.userType !== 'business_user') {
+    return fail(403, "Your account cannot upload a confirmation file.");
+  }
+  const claimed = await claimUploadedObject(user.id, documentURL as any, {
+    maxBytes: 10 * 1024 * 1024,
+    sizeMessage: "Files must be 10 MB or smaller.",
+  });
+  if (!claimed.ok) return fail(claimed.status, claimed.message, UPLOAD_CODE[claimed.reason]);
+  return { ok: true, data: { objectPath: claimed.data.objectPath } };
+}
+
+/** For SDP, the employing business and the host client. */
+export async function getConfirmationDownloadUrl(user: any, contractId: string): Promise<Result<{ url: string }>> {
+  const contract: any = await storage.getContract(contractId);
+  if (!contract) return fail(404, "Contract not found", 'CONTRACT_NOT_FOUND');
+  if (user?.userType !== 'sdp_internal') {
+    const business = await storage.getPrimaryBusinessForUser(user?.id);
+    if (!business || (contract.businessId !== business.id && contract.customerBusinessId !== business.id)) return fail(403, "Unauthorized");
+  }
+  const path: string | null | undefined = contract.hostClientConfirmationDocumentPath;
+  if (!path) return fail(404, "No confirmation file on file", 'NO_DOCUMENT');
+  return { ok: true, data: { url: await new ObjectStorageService().getDownloadURL(path) } };
+}

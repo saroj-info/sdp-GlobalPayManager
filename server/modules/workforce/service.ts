@@ -3,12 +3,13 @@ import { desc, eq as drizzleEq } from "drizzle-orm";
 import { z } from "zod";
 import { normaliseContractStatus } from "@shared/contractHelpers";
 import { insertWorkerSchema, updateWorkerSchema, users as usersTable, workerChangeLog } from "@shared/schema";
+import { logError } from "../../lib/logger";
 import { db as drizzleDb } from "../../db";
 import { emailService } from "../../emailService";
 import { canAccessWorker } from "../../lib/access";
 import { sdpCanAccessAny } from "../../lib/agentScope";
 import { pick } from "../../lib/fields";
-import { fail, ok, type Result } from "../../lib/result";
+import { fail, failValidation, ok, type Result } from "../../lib/result";
 import { storage } from "../../storage";
 import { deactivateAssociation } from "./associations";
 import { diffWorkerFields, logWorkerChanges, maskSensitive, TRACKED_WORKER_FIELDS } from "./changeLog";
@@ -237,10 +238,10 @@ export async function createWorker({ actor, body }: { actor: any; body: any }): 
         const result = await workerInvitations.issueInvitation(worker);
         worker = result.worker;
         invitationEmailSent = result.sent;
-        if (result.sent) console.log(`Third-party worker invitation sent to ${result.to}`);
-        else console.error(`Third-party worker invitation could not be sent to ${result.to}`);
+        if (result.sent) console.log('Third-party worker invitation sent');
+        else console.error('Third-party worker invitation could not be sent');
       } catch (emailError: any) {
-        console.error('Failed to send third-party worker invitation:', emailError?.message || emailError);
+        logError('Failed to send third-party worker invitation', emailError);
         invitationEmailSent = false;
       }
     } else {
@@ -268,10 +269,10 @@ export async function createWorker({ actor, body }: { actor: any; body: any }): 
         const result = await workerInvitations.issueInvitation(worker);
         worker = result.worker;
         invitationEmailSent = result.sent;
-        if (result.sent) console.log(`Worker invitation email sent to ${result.to}`);
-        else console.error(`Worker invitation email could not be sent to ${result.to}`);
+        if (result.sent) console.log('Worker invitation email sent');
+        else console.error('Worker invitation email could not be sent');
       } catch (emailError: any) {
-        console.error('Failed to send worker invitation email:', emailError?.message || emailError);
+        logError('Failed to send worker invitation email', emailError);
         invitationEmailSent = false;
       }
     } else {
@@ -320,7 +321,7 @@ export async function updateMyWorkerProfile({ actor, body }: { actor: any; body:
     { ...(body ?? {}), ...(body?.businessStructure === '' ? { businessStructure: null } : {}) },
   );
   if (!parsedProfile.success) {
-    return fail(400, { message: 'Validation error', errors: parsedProfile.error.errors });
+    return failValidation(parsedProfile.error);
   }
   const updates: Record<string, any> = parsedProfile.data;
   // Finishing the onboarding form is the one flag the worker sets itself.
@@ -387,15 +388,7 @@ export async function updateWorker({ actor: caller, params, body }: { actor: any
   }
 
   // Whitelist the incoming shape. Anything not in the schema is dropped.
-  let updates: Record<string, any>;
-  try {
-    updates = updateWorkerSchema.parse(body) as Record<string, any>;
-  } catch (e: any) {
-    if (e instanceof z.ZodError) {
-      return fail(400, { message: 'Validation error', errors: e.errors });
-    }
-    throw e;
-  }
+  const updates = updateWorkerSchema.parse(body) as Record<string, any>;
 
   // workerType guard: can't switch engagement type while live contracts exist.
   if (
@@ -432,10 +425,10 @@ export async function updateWorker({ actor: caller, params, body }: { actor: any
       const result = await workerInvitations.issueInvitation(updatedWorker);
       updatedWorker = result.worker;
       invitation = { resent: result.sent, to: result.to };
-      if (result.sent) console.log(`Worker invitation re-sent to ${result.to} after an email change`);
-      else console.error(`Worker invitation could not be re-sent to ${result.to} after an email change`);
+      if (result.sent) console.log('Worker invitation re-sent after an email change');
+      else console.error('Worker invitation could not be re-sent after an email change');
     } catch (inviteErr: any) {
-      console.error('Failed to re-send worker invitation after email change:', inviteErr?.message || inviteErr);
+      logError('Failed to re-send worker invitation after email change', inviteErr);
       invitation = { resent: false, to: updatedWorker.email };
     }
   }
@@ -473,11 +466,11 @@ export async function updateWorker({ actor: caller, params, body }: { actor: any
           });
         }
       } catch (emailErr: any) {
-        console.error('Failed to send worker profile-updated email:', emailErr?.message || emailErr);
+        logError('Failed to send worker profile-updated email', emailErr);
       }
     }
   } catch (logErr: any) {
-    console.error('Failed to write worker change-log:', logErr?.message || logErr);
+    logError('Failed to write worker change-log', logErr);
   }
 
   return ok({ ...updatedWorker, invitation });
@@ -610,7 +603,7 @@ export async function resendWorkerInvitation({ params, actor }: { params: Record
   try {
     result = await workerInvitations.issueInvitation(worker);
   } catch (error: any) {
-    console.error('Error issuing worker invitation:', error?.message || error);
+    logError('Error issuing worker invitation', error);
     return fail(500, { message: 'Failed to resend invitation' });
   }
   if (!result.sent) {
@@ -619,6 +612,6 @@ export async function resendWorkerInvitation({ params, actor }: { params: Record
       code: 'EMAIL_SEND_FAILED',
     });
   }
-  console.log(`Worker invitation resent to ${result.to}`);
+  console.log('Worker invitation resent');
   return ok({ message: `Invitation email sent to ${result.to}`, worker: result.worker, expiresAt: result.expiresAt });
 }

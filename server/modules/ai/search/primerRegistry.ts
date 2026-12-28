@@ -23,6 +23,7 @@ import { readFileSync, readdirSync, existsSync } from "fs";
 import { join } from "path";
 import { fileURLToPath } from "url";
 import { dirname } from "path";
+import { logError } from "../../../lib/logger";
 import type { CallerRole } from "./types";
 
 // Search order for the primers/ directory:
@@ -118,11 +119,11 @@ function loadIndex(): PrimerFront[] {
         out.push(front);
         BODY_CACHE.set(slug, { ...front, body });
       } catch (err) {
-        console.error(`[ai/search] failed to read primer ${name}:`, (err as Error)?.message);
+        logError(`[ai/search] failed to read primer ${name}`, err);
       }
     }
   } catch (err) {
-    console.error(`[ai/search] failed to list primers dir:`, (err as Error)?.message);
+    logError(`[ai/search] failed to list primers dir`, err);
   }
   INDEX = out;
   return INDEX;
@@ -147,9 +148,4 @@ export function getPrimer(slug: string, role: CallerRole): Primer | null {
   if (!primer) return null;
   if (!primer.audience.includes("*") && !primer.audience.includes(role)) return null;
   return primer;
-}
-
-export function primerIndexHash(role: CallerRole): string {
-  const idx = listPrimersForRole(role);
-  return idx.map((p) => `${p.slug}:${p.updated}`).join("|");
 }

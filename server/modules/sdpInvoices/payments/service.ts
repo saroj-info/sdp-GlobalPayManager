@@ -1,9 +1,10 @@
 /** Sending an SDP invoice and paying it, through Stripe or by hand. */
+import { logError } from "../../../lib/logger";
 import { emailService, getEmailBaseUrl } from "../../../emailService";
 import { fail, ok, type Result } from "../../../lib/result";
 import { stripe } from "../../../lib/stripe";
 import { storage } from "../../../storage";
-import { loadInvoiceTimesheets } from "../../timesheet-approval";
+import { loadInvoiceTimesheets } from "../../timesheetApproval";
 
 // Public invoice view route — no authentication required
 // Allows host clients (and anyone with the link) to view invoice details
@@ -270,7 +271,7 @@ export async function sendInvoice({ params }: { params: Record<string, string> }
       await storage.updateSdpInvoice(id, { stripePaymentLink } as any);
       console.log(`Generated Stripe Payment Link for unregistered host client invoice ${invoice.invoiceNumber}`);
     } catch (stripeErr: any) {
-      console.error('Failed to generate Stripe Payment Link:', stripeErr);
+      logError('Failed to generate Stripe Payment Link', stripeErr);
       // Don't block sending — payment link is optional
     }
   }
@@ -408,7 +409,7 @@ export async function resendInvoice({ params }: { params: Record<string, string>
       stripePaymentLink = paymentLink.url;
       await storage.updateSdpInvoice(id, { stripePaymentLink } as any);
     } catch (stripeErr: any) {
-      console.error('Failed to generate Stripe Payment Link on resend:', stripeErr);
+      logError('Failed to generate Stripe Payment Link on resend', stripeErr);
     }
   }
 

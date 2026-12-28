@@ -246,8 +246,7 @@ export function CreateSdpInvoiceModal({ onClose, onSuccess }: CreateSdpInvoiceMo
   // Update cross-border status when country or business changes.
   // (GST rate is no longer auto-populated — operator types it explicitly, or leaves it blank for no tax.)
   useEffect(() => {
-    const selectedFromCountry = countries.find((c: any) => c.id === fromCountryId);
-    const selectedBusiness = businesses.find((b: any) => b.id === toBusinessId);
+      const selectedBusiness = businesses.find((b: any) => b.id === toBusinessId);
 
     if (selectedFromCountry && selectedBusiness) {
       // Determine business country (use primary country or first accessible)

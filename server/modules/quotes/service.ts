@@ -16,6 +16,7 @@
  * add feedback once after an acceptance. Every answer emails the SDP user who
  * sent the quote (fallback SDP_NOTIFY_EMAIL).
  */
+import { logError } from "../../lib/logger";
 import { storage } from "../../storage";
 import { emailService } from "../../emailService";
 import { fxService, type FxResult } from "../fx";
@@ -255,9 +256,9 @@ export function createQuotesService(deps: QuotesDeps) {
       const sender = quote.sentByUserId ? await deps.getUser(quote.sentByUserId) : undefined;
       const to = sender?.email?.trim() || deps.notifyFallbackEmail();
       const sent = await deps.sendQuoteResponseEmail({ ...args, to, quote: toPublicQuote(normaliseStoredQuote(quote)) });
-      if (!sent) console.error(`[quotes] ${args.kind} notification for ${quote.quoteNumber} not sent to ${to}`);
+      if (!sent) console.error(`[quotes] ${args.kind} notification for ${quote.quoteNumber} not sent`);
     } catch (error: any) {
-      console.error(`[quotes] ${args.kind} notification for ${quote.quoteNumber} failed:`, error?.message ?? String(error));
+      logError(`[quotes] ${args.kind} notification for ${quote.quoteNumber} failed`, error);
     }
   }
 
@@ -451,12 +452,12 @@ export function createQuotesService(deps: QuotesDeps) {
           expiresAt,
         });
       } catch (error: any) {
-        console.error(`[quotes] send email for ${existing.quoteNumber} threw:`, error?.message ?? String(error));
+        logError(`[quotes] send email for ${existing.quoteNumber} threw`, error);
         sent = false;
       }
       if (!sent) {
         await deps.repo.update(id, previous);
-        console.error(`[quotes] quote ${existing.quoteNumber} email not sent to ${to}; send round rolled back`);
+        console.error(`[quotes] quote ${existing.quoteNumber} email not sent; send round rolled back`);
         return fail(502, "EMAIL_SEND_FAILED", "The quote email could not be sent, so nothing was changed. Check the email settings and try again.");
       }
       return ok(toClientQuote(updated));

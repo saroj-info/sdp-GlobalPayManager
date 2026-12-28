@@ -10,7 +10,7 @@ import { getInitialFormData } from "@/features/contracts/lib/contractWizardForm"
 import { describeHostClientLogin } from "@/features/contracts/lib/hostClientLogin";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, queryClient, extractApiErrorMessage } from "@/lib/queryClient";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { isAuEmployeeContract, DEFAULT_NRC_MULTIPLIERS } from "@shared/auRateCalculation";
 import {
   type BillingTermsAcceptanceInput,
@@ -21,13 +21,13 @@ import {
 import { getMissingBusinessDetails, describeMissingBusinessDetails } from "@shared/businessProfile";
 import { calculateFirstTimesheetStartDate } from "@shared/contractHelpers";
 import { getEngagementTypes } from "@shared/engagementTypes";
+import { extractApiErrorBody, extractApiErrorMessage } from "@/lib/apiError";
 
 export function useContractWizard({ open, onOpenChange, workers: workersProp, countries, editMode = false, existingContract = null, preselectedWorkerId, prefill = null, onCreated }: ContractWizardModalProps) {
   const [step, setStep] = useState(1);
   const [workerSearch, setWorkerSearch] = useState('');
   const [workerViewMode, setWorkerViewMode] = useState<'list' | 'card'>('list');
   const [showPeriodPreview, setShowPeriodPreview] = useState(false);
-  const [showMultipleRates, setShowMultipleRates] = useState(false);
   const [projectRateLines, setProjectRateLines] = useState<any[]>([]);
   const [auClientRateUpliftEnabled, setAuClientRateUpliftEnabled] = useState(false);
   const [auClientBaseRate, setAuClientBaseRate] = useState('');
@@ -44,7 +44,7 @@ export function useContractWizard({ open, onOpenChange, workers: workersProp, co
   const isSDPInternal = (user as any)?.userType === 'sdp_internal';
 
   // Fetch host clients for customer work selection
-  const { data: hostClients = [], isLoading: hostClientsLoading, refetch: refetchHostClients } = useQuery<any[]>({
+  const { data: hostClients = [] } = useQuery<any[]>({
     queryKey: ['/api/businesses/host-clients'],
     enabled: open,
   });
@@ -609,7 +609,7 @@ export function useContractWizard({ open, onOpenChange, workers: workersProp, co
     mutationFn: async (data: any) => {
       let contractId: string;
       if (editMode && existingContract) {
-        const resp = await apiRequest('PUT', `/api/contracts/${existingContract.id}`, data);
+        await apiRequest('PUT', `/api/contracts/${existingContract.id}`, data);
         contractId = existingContract.id;
       } else {
         workerLoginEmailSentRef.current = null;
@@ -735,7 +735,6 @@ export function useContractWizard({ open, onOpenChange, workers: workersProp, co
       setPurchaseOrderLines([]);
       setTierDiscountLines([]);
       setTierDiscountsHydrated(false);
-      setShowMultipleRates(false);
       setShowPurchaseOrders(false);
       setBillingTermsAcceptance(null);
       setBillingTermsVersion(null);
@@ -755,24 +754,8 @@ export function useContractWizard({ open, onOpenChange, workers: workersProp, co
       if (!editMode && contractId) onCreated?.(contractId);
     },
     onError: (error) => {
-      let errorMessage = editMode ? "Failed to update contract. Please try again." : "Failed to create contract. Please try again.";
-      let errorCode: string | undefined;
-      
-      try {
-        const errorText = error.message || '';
-        const jsonStart = errorText.indexOf('{');
-        if (jsonStart !== -1) {
-          const parsed = JSON.parse(errorText.substring(jsonStart));
-          if (parsed.details) {
-            errorMessage = parsed.details;
-          } else if (parsed.message) {
-            errorMessage = parsed.message;
-          }
-          errorCode = parsed.code;
-        }
-      } catch (e) {
-        // Use default message if parsing fails
-      }
+      const errorMessage = extractApiErrorMessage(error, editMode ? "Failed to update contract. Please try again." : "Failed to create contract. Please try again.");
+      const errorCode = extractApiErrorBody(error)?.code;
 
       // Billing terms were updated, invalid or not published: clear the stale
       // acceptance, stay on the final step and (when possible) re-open the dialog.
@@ -1057,15 +1040,6 @@ export function useContractWizard({ open, onOpenChange, workers: workersProp, co
 
     createContractMutation.mutate(contractData);
   };
-
-  const estimatedCost = formData.rate ? 
-    new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: formData.currency,
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(parseFloat(formData.rate) * 1.15) // 15% markup for demonstration
-    : '$0';
 
   const selectedCountry = countries.find(c => c.id === formData.countryId);
 

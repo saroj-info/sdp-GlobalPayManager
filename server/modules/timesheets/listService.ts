@@ -1,6 +1,7 @@
 /** Orchestrator: authorize → fetch (paginated + counts) → enrich → tag. */
 
 import { withoutAcknowledgmentNote } from "@shared/contractLifecycle";
+import { logError } from "../../lib/logger";
 import { storage } from "../../storage";
 import { resolveTimesheetListScope } from "./authorize";
 import { fetchTimesheetList } from "./listRepository";
@@ -8,8 +9,8 @@ import type { AuthUser, ListTimesheetsResult, TimesheetListQuery } from "./types
 import {
   doesContractRequireInterpretation,
   payInterpretationRepository,
-} from "../pay-interpretation";
-import { isPayInterpretationEnabled } from "../../featureFlags";
+} from "../payInterpretation";
+import { isPayInterpretationEnabled } from "../../lib/featureFlags";
 
 /**
  * For business users we mark each row as `isProvided` (worker provided to this business
@@ -76,7 +77,7 @@ export async function listTimesheets(user: AuthUser, query: TimesheetListQuery):
         items.map((t: any) => t.id),
       );
     } catch (err: any) {
-      console.error("[timesheets] pay interpretation badges skipped:", err?.message);
+      logError("[timesheets] pay interpretation badges skipped", err);
     }
     items = items.map((t: any) => ({
       ...t,

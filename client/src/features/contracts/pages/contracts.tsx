@@ -21,6 +21,8 @@ import { ContractsGrid } from "@/features/contracts/components/contracts-page/Co
 import { ContractsTable } from "@/features/contracts/components/contracts-page/ContractsTable";
 import { ContractDetailsDialog } from "@/features/contracts/components/contract-details/ContractDetailsDialog";
 import { ContractDocumentDialog } from "@/features/contracts/components/contract-details/ContractDocumentDialog";
+import { LoadError } from "@/components/shared/LoadError";
+import { isLoadFailure } from "@/lib/apiError";
 
 export default function ContractsPage() {
   const page = useContractsPage();
@@ -31,7 +33,7 @@ export default function ContractsPage() {
     acknowledgeTarget, setAcknowledgeTarget, setShowContractDetails, isEditingContract,
     setIsEditingContract, setFilterBusiness, setFilterStatus, preselectedWorkerId,
     setPreselectedWorkerId, viewMode, setSortBy, contractsPage, setContractsPage,
-    CONTRACTS_PAGE_SIZE, user, isAuthenticated, isLoading, contractListData, isLoadingContracts,
+    CONTRACTS_PAGE_SIZE, user, isAuthenticated, isLoading, contractListData, isLoadingContracts, contractsError, refetchContracts,
     selectedContract, totalContracts, totalContractPages, openQuickAction, closeQuickAction,
     workers, countries, showRecallDialog, setShowRecallDialog, contractToRecall,
     setContractToRecall, showRenegotiateDialog, setShowRenegotiateDialog, contractToRenegotiate,
@@ -108,7 +110,9 @@ export default function ContractsPage() {
           <ContractsToolbar page={page} />
 
           {/* Contracts Display - Card or List View */}
-          {viewMode === 'card' ? (
+          {isLoadFailure(contractsError) && !contractListData ? (
+            <LoadError error={contractsError} fallback="Could not load contracts." onRetry={() => refetchContracts()} />
+          ) : viewMode === 'card' ? (
             <ContractsGrid page={page} renderViewWithActions={renderViewWithActions} />
           ) : (
             /* List View */
