@@ -12,8 +12,9 @@ Where this document and the specification differ, follow this document. Where ne
 2. Work in this repository. It already holds the main app; payroll becomes a second program beside it. Do not start a new codebase.
 3. Before a step, check that its open questions (part 8) are answered. Do not guess an answer.
 4. After every change run `npm run check` and `npm test`. Both must pass. Never delete or weaken a test to make it pass.
-5. Never run a database push yourself. Say when one is needed and which one, and let the owner run it.
-6. Never ask for a secret in chat, and never print one. The owner enters secrets by hand (`docs/guides/payroll-replit-setup.md`).
+5. Never change a database yourself. For the **main** database write an SQL script in `scripts/sql/` that only adds things and can be run twice; the owner reviews and runs it. For the **payroll** database say when `npm run payroll:db:push` is needed.
+6. Work in the Dev projects only. Production follows when Dev works.
+7. Never ask for a secret in chat, and never print one. The owner enters secrets by hand (`docs/guides/payroll-replit-setup.md`).
 
 ## 2. What we are building
 
@@ -1216,7 +1217,7 @@ Never send tax, bank or retirement details this way.
    - The first five are required on a new item. An older item may stay without them, but a value that is set cannot be cleared.
    - Add the missing categories to `payItemTypeEnum`, after the existing ones: `additional_earnings`, `paid_leave`, `tax`, `employer_statutory_costs`, `other_employer_costs`, `non_cash_benefits`, `termination_payments`, `adjustments`, `provisions`. Do not rename or remove a value.
    - Suggest cash impact, contribution type and recipient from the category; the user may change them.
-4. Ask the owner to run `npm run db:push` **before** this code is published. Contract and pay item queries read the new columns, so without them those pages fail.
+4. Write the SQL script for these changes: new types, new category values, new empty columns and new indexes. No drop, rename, change of type, delete or update. It must match `shared/schema.ts` exactly. The owner runs it **before** this code is published. Contract and pay item queries read the new columns, so without them those pages fail.
 
 **Check:** each row of the suggestion table; a business user and a worker never receive the two settings; an invoice made before and after the change is the same; a duplicate code is refused; an old pay item can still be saved.
 **Done when:** SDP can save the settings on a contract and create a complete pay item.
@@ -1230,7 +1231,7 @@ Never send tax, bank or retirement details this way.
 
 | File | What it does |
 |---|---|
-| `index.ts`, `config.ts` | Start and settings. Refuses to start when a setting is missing, and when it finds a secret of the main app (`JWT_SECRET`, `SESSION_SECRET`, `TOTP_ENCRYPTION_KEY`, `PAYROLL_PASS_PRIVATE_KEY`). Listens on `PORT`, and logs `[payroll-au] serving on port …` |
+| `index.ts`, `config.ts` | Start and settings. Refuses to start when a setting is missing, and when it finds a secret of the main app (`JWT_SECRET`, `TOTP_ENCRYPTION_KEY`, `PAYROLL_PASS_PRIVATE_KEY`). Replit adds its own `SESSION_SECRET` to a new project: ignore it, never use it. Listens on `PORT`, and logs `[payroll-au] serving on port …` |
 | `app.ts` | Routes. `GET /health` is public and answers `{ region, status }`. Everything under `/api` needs a pass, a route added later included. `GET /api/status` gives the region and the database state |
 | `access.ts` | Checks the pass (401 `PAYROLL_PASS_INVALID`). Browser calls only from `MAIN_APP_URL` (403 `ORIGIN_NOT_ALLOWED`), with the matching CORS answers |
 | `encryption.ts` | `createFieldCipher(key)` with `encrypt(value, context)` and `decrypt(stored, context)`: AES-256-GCM, a new random IV each time, the context as additional authenticated data, stored as `v1:<iv>:<tag>:<data>` |
@@ -1350,7 +1351,7 @@ export const payrollAuditLog = pgTable("payroll_audit_log", {
 
 1. Legal employers, pay groups and pay calendars. Reuse the period rules in `shared/payPeriods.ts`.
 2. The input sending of part 6, and the gaps listed there.
-3. Remuneration packages and components with dates and approval. Show the unallocated amount; a package can only be approved when it is zero. A salary shared between contracts is allocated, never paid twice.
+3. Remuneration packages and components with dates and approval. Propose a breakdown from a template per country and the approved rules: package, base salary, employer super, unallocated amount. Keep parts of the agreed package apart from extra employer costs. Show the unallocated amount; a package can only be approved when it is zero. A salary shared between contracts is allocated, never paid twice.
 4. Opening balances with their as-at date.
 5. Leave types, settings and balances. A worker's setting beats the employer's, which beats the country's. The balance is always the sum of `payroll_leave_transactions`.
 6. Pay item settings, calculation bases and the mapping between them (spec 7). Example bases: PAYG Taxable Earnings, Superannuation Qualifying Earnings, Payroll Tax Wages per state, Workers Compensation Wages per state.
@@ -1412,12 +1413,16 @@ export const payrollAuditLog = pgTable("payroll_audit_log", {
 
 2. **Prepare:** find the next period, the workers and their inputs, calculate, compare with the last run, list the issues. When an input changes, recalculate the draft.
 3. **Issues** (spec 14.5). Blocked: no verified bank account, negative net pay, possible duplicate, pay below the award minimum, missing setup. Check: large change, new or leaving worker, bank account changed since the last run, manual line. The limits for "large" can be set.
-4. **Hold a worker:** release their inputs and show their pay deadline. They go into a later run.
-5. **Screens:** list of runs; one run with totals and Ready / Check / Blocked; one worker with lines, explanation and last pay; approval; the employer's approval page.
-6. **Outputs after approval:** payslips published on their date, the bank file, journals. Each is made in one transaction with its unique key, so a double click cannot make two.
-7. **After something was sent:** no editing. Correct it in an adjustment or off-cycle run.
-8. An employer other than SDP needs a valid row in `payroll_employer_authorities` before its first run.
-9. Payroll must never create a client invoice. The main app already makes it from the approved timesheet; only link to it.
+4. **Scope:** a run covers a pay group, selected workers or one worker. Types: regular, off-cycle, bonus, termination, adjustment.
+5. **Tax or super override:** needs its own permission and a reason.
+6. **Hold a worker:** release their inputs and show their pay deadline. They go into a later run.
+7. **Dashboard** (spec 16.1): upcoming runs and workers due to be paid; runs waiting for review or approval; timesheets, leave and expenses waiting for a decision; incomplete setup and calculation issues; recent bank or salary changes; failed payments; upcoming deadlines and outputs not yet accepted.
+8. **Reminders:** remind the approver when an approval is due, and tell the next responsible person when it is late. Start them from a scheduled deployment. Never approve automatically.
+9. **Screens:** list of runs; one run with totals and Ready / Check / Blocked; one worker with lines, explanation and last pay; approval; the employer's approval page.
+10. **Outputs after approval:** payslips published on their date, the bank file, journals. Each is made in one transaction with its unique key, so a double click cannot make two.
+11. **After something was sent:** no editing. Correct it in an adjustment or off-cycle run.
+12. An employer other than SDP needs a valid row in `payroll_employer_authorities` before its first run.
+13. Payroll must never create a client invoice. The main app already makes it from the approved timesheet; only link to it.
 
 **Check:** the person who edited cannot approve; a change after approval removes it; two people approving at once give one approval; the same timesheet cannot be paid in two runs; the file total equals the net pay; a held worker is not in the file; an employer sees only its own runs.
 **Done when:** a full test run goes from Draft to Closed with test data.
@@ -1468,7 +1473,7 @@ Paste one at a time into Replit Agent, in the **main project**. Check the result
 
 **Step 1**
 
-> Build only step 1 of `docs/plans/payroll-build.md`. Follow part 4. Write the tests under "Check". Invoicing must not change. Do not push any database; tell me when I have to. Stop when "Done when" is met and report what you could not check.
+> Build only step 1 of `docs/plans/payroll-build.md`. Follow part 4. Write the tests under "Check". Invoicing must not change. Do not touch any database: write the SQL script and show it to me. Stop when "Done when" is met and report what you could not check.
 
 **Step 2**
 

@@ -31,7 +31,7 @@ You end up with two Replit projects from the same GitHub repository:
 2. Get the answer from your lawyer: which worker details must stay in Australia?
 3. Make sure you can change the DNS records of `sdpglobalpay.com`.
 4. In the main project, paste the prompts from part 10 of the build document: first "read and plan", then step 1, then step 2.
-5. After step 1, run `npm run db:push` in the main project's Shell. Read what it wants to change. Stop if it wants to delete anything.
+5. After step 1, Replit gives you an SQL script. Have it reviewed, then run it on the Dev database. It may only add things.
 6. When step 2 is finished, push the code from the main project to GitHub.
 
 ## B. Make the keys
@@ -126,7 +126,7 @@ Contracts, timesheets and invoices must work as before.
 ## After every later step
 
 1. Replit Agent works **only in the main project**. Push from there to GitHub, then pull in `sdp-payroll-au`.
-2. When Replit says the payroll tables changed, run `npm run payroll:db:push` in `sdp-payroll-au`. When it says the main tables changed, run `npm run db:push` in the main project. Never swap them.
+2. When Replit says the payroll tables changed, run `npm run payroll:db:push` in `sdp-payroll-au`. When the main tables changed, review and run its SQL script on the main database. Never swap them.
 3. Publish payroll first, then the main app.
 4. Stop when Replit warns about data loss.
 5. Enter real worker details only in the live website, and only after the lawyer has answered and Replit has confirmed in writing where backups and logs are kept.
